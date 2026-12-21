@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "airken"
+version = "0.1.0"
+description = "Controle o Windows com gestos, usando o celular como câmera"
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+  "mediapipe>=1.5,<2",
+  "aiortc>=1.18,<2",
+  "aiohttp>=3.14,<4",
+  "cryptography>=50",
+  "numpy>=2",
+  "qrcode>=8",
+  "PySide6-Essentials>=6.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.14"]
+
+[project.scripts]
+airken = "airken.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/airken"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = ["windows: exige um desktop Windows real"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

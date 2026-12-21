@@ -1,0 +1,98 @@
+"""Configuração persistida em JSON. Valores desconhecidos ou inválidos viram o padrão."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+
+def data_dir() -> Path:
+    if override := os.environ.get("AIRKEN_HOME"):
+        base = Path(override)
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "airken"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "airken"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+@dataclass(slots=True)
+class CaptureConfig:
+    port: int = 8443
+    host: str = ""  # IP anunciado no QR; vazio = detectar
+    width: int = 1280
+    height: int = 720
+    fps: int = 60  # pedido ao celular; ele pode entregar menos
+
+
+@dataclass(slots=True)
+class VisionConfig:
+    delegate: str = "auto"  # auto | gpu | cpu
+    num_hands: int = 1  # 2 obriga a rodar o detector de palma sempre que só há uma mão
+    min_detection: float = 0.6
+    min_presence: float = 0.6
+    min_tracking: float = 0.6
+
+
+@dataclass(slots=True)
+class GestureConfig:
+    # Zona calibrada, em coordenadas de imagem espelhada
+    zone_x0: float = 0.35
+    zone_y0: float = 0.30
+    zone_x1: float = 0.80
+    zone_y1: float = 0.70
+    control_side: str = "any"  # any | left | right
+    arm_seconds: float = 0.5
+    close_seconds: float = 1.0
+    lost_seconds: float = 0.25  # tolerância sem mão antes de soltar tudo
+    filter_min_cutoff: float = 1.2
+    filter_beta: float = 0.02
+    scroll_speed: float = 1.0
+
+
+@dataclass(slots=True)
+class DesktopConfig:
+    monitor: int = 0  # 0 = principal
+    edge_magnet_px: int = 14  # pinça perto da borda gruda nela para redimensionar
+
+
+@dataclass(slots=True)
+class Config:
+    capture: CaptureConfig = field(default_factory=CaptureConfig)
+    vision: VisionConfig = field(default_factory=VisionConfig)
+    gestures: GestureConfig = field(default_factory=GestureConfig)
+    desktop: DesktopConfig = field(default_factory=DesktopConfig)
+
+    @classmethod
+    def load(cls, path: Path | None = None) -> Config:
+        path = path or data_dir() / "config.json"
+        config = cls()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return config
+        if not isinstance(raw, dict):
+            return config
+        for section in fields(config):
+            values = raw.get(section.name)
+            if not isinstance(values, dict):
+                continue
+            target = getattr(config, section.name)
+            for item in fields(target):
+                default = getattr(target, item.name)
+                value = values.get(item.name, default)
+                if isinstance(default, float) and type(value) is int:
+                    value = float(value)
+                if type(value) is type(default):
+                    setattr(target, item.name, value)
+        return config
+
+    def save(self, path: Path | None = None) -> None:
+        path = path or data_dir() / "config.json"
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        temp.replace(path)
