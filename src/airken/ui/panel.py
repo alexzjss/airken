@@ -61,7 +61,7 @@ GUIDE = (
             ("Polegar no médio, com os dedos esticados", "Botão direito"),
             (
                 "Dois dedos juntos",
-                "Rola como no celular, com embalo no peteleco. Separe os dedos para voltar a apontar",
+                "Rola com embalo, como no celular. Separe os dedos para voltar a apontar",
             ),
             ("Baixar a mão para fora da imagem", "Desativa; o cursor fica onde estava"),
         ),
