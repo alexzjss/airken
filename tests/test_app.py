@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication
 
 import airken.app as module
 from airken.config import Config
-from airken.types import CaptureStatus, Frame, HandFrame
+from airken.types import CaptureStatus, EngineState, Frame, HandFrame, Mode, Target
 
 
 class FakeTracker:
@@ -235,3 +235,17 @@ def test_ligar_o_controle_sai_da_pratica(app):
     app._choose_control(True)
     pump(lambda: app.panel.setup.step == "")
     assert app.pipeline.snapshot().enabled is False or app.panel.switch.isChecked()
+
+
+@pytest.mark.parametrize("fine", [False, True])
+def test_a_lupa_abre_sobre_um_botao_minusculo_sem_parar_o_resto(app, fine):
+    """A leitura do tamanho do alvo já derrubou a atualização inteira da interface."""
+    size = app.stage_window.size()
+    tiny = Target(0.5, 0.5, 0.5 + 12 / size.width(), 0.5 + 12 / size.height(), "button")
+    state = EngineState(Mode.POINTING, (0.5, 0.5), fine=fine)
+    app._poll_lens(state, tiny)
+    app._lens_since -= 1
+    app._poll_lens(state, tiny)
+    assert app.lens.isVisible()
+    app._poll_lens(EngineState(), None)
+    assert not app.lens.isVisible()

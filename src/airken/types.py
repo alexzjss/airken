@@ -333,6 +333,14 @@ class Target:
     y1: float
     kind: str = ""  # button, link, tab, edit, ...
 
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> float:
+        return self.y1 - self.y0
+
 
 @dataclass(frozen=True, slots=True)
 class TargetSet:
