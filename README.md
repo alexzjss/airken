@@ -112,6 +112,22 @@ Em **Ajustes → Calibrar o olhar**, olhe para treze pontos durante meio minuto.
 2. Se ele parar no vizinho, mova a mão 1 ou 2 cm para corrigir.
 3. Junte polegar e indicador para clicar. Cada clique também corrige o olhar.
 
+Neste modo os gestos principais são os do braço inteiro, e dedos e mão só agem enquanto o airken vê seus
+olhos:
+
+| Gesto | Ação |
+|---|---|
+| Varrer com um braço | Próxima janela, aba, foto ou slide, ou a anterior. Repetir continua |
+| Varrer com os dois braços para o mesmo lado | Leva a janela para aquela metade da tela |
+| Mão fechada que sobe e se abre | Tela cheia na janela para onde você olha |
+| Mão aberta que desce e se fecha | Minimiza essa janela |
+| Mãos fechadas juntas, abrindo os braços | Todas as janelas no ar |
+| Mãos abertas, recolhendo e fechando | Guarda; de novo, área de trabalho |
+| Braços cruzados | Pausa e retoma |
+
+Lançar e puxar pedem o controle ativo, com a palma aberta por meio segundo antes. Em **Meus gestos →
+Braço inteiro** dá para desligar.
+
 Uma câmera comum lê o olhar com erro de alguns centímetros, então a mão continua sendo o ajuste fino.
 Ajuda muito deixar o celular logo abaixo da tela, perto do rosto, com luz na frente. A calibração mostra o
 erro medido e só oferece ligar se ele servir. Mudou o celular de lugar? Calibre de novo.

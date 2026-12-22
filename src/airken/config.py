@@ -93,6 +93,7 @@ class BigConfig:
     head: bool = True  # pausar ao olhar para fora, trocar de monitor
     two_hands: bool = True  # redimensionar e zoom
     body: bool = False  # extra: braços e tronco
+    arms: bool = True  # com os olhos como cursor: varrer, lançar e puxar com o braço inteiro
     context: bool = True  # os mesmos gestos mudam conforme o app
 
 
@@ -184,6 +185,7 @@ class SetupConfig:
     done: bool = False  # o passo a passo inicial já foi visto ou pulado
     pair: bool = True  # quem salvou antes disto tinha as duas mãos desligadas de fábrica
     move: bool = True  # quem salvou antes disto tinha o foco que salta de fábrica
+    eyes: bool = False  # a calibração do olhar já foi oferecida
 
 
 @dataclass(slots=True)

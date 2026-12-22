@@ -474,6 +474,16 @@ class App(QObject):
         self._may_autostart = enabled
         self._stood_down = self._stood_down and not enabled
         self._set_control(enabled)
+        self._offer_eyes()
+
+    def _offer_eyes(self) -> None:
+        """Uma vez só, com o vídeo já chegando: os gestos grandes partem do olhar."""
+        setup, gestures = self.config.setup, self.config.gestures
+        if setup.eyes or gestures.move != "hand" or self.config.comfort.head != "off":
+            return
+        if self.pipeline.snapshot().enabled:
+            setup.eyes = True
+            self._calibrate()
 
     def _show_control(self, enabled: bool) -> None:
         self.panel.set_control_enabled(enabled)
@@ -549,7 +559,8 @@ class App(QObject):
         return big.head or big.body or head or eyes or self.config.stage.gaze or self._watches()
 
     def _needs_pose(self) -> bool:
-        return self.config.big.body or self.config.comfort.owner
+        big, eyes = self.config.big, self.config.gestures.move == "eyes"
+        return big.body or self.config.comfort.owner or (eyes and big.arms)
 
     def _set_reading(self) -> None:
         comfort = self.config.comfort

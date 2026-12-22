@@ -2,6 +2,17 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.14.0
+
+Gestos grandes primeiro. Com **Os olhos levam, a mão ajusta** ligado:
+
+- **Varra com o braço** para trocar de janela, aba, foto ou slide. Repetir para o mesmo lado continua; a volta no meio não conta.
+- **Varra com os dois braços** e a janela vai para aquela metade da tela.
+- **Lance para cima**, da mão fechada para a aberta, e a janela para onde você olha fica em tela cheia. **Puxe para baixo**, fechando, e ela minimiza.
+- **Cruze os braços** para pausar e de novo para retomar.
+- **Dedos e mão só com o olhar.** Sem ver seus olhos, o airken não clica, não rola e não agarra. A mão só ajusta o cursor em volta de onde você olha.
+- Na primeira vez que você ligar o controle, ele oferece calibrar o olhar. Esc mantém tudo como está.
+
 ## 0.13.0
 
 - **Olhos como cursor.** O olhar leva o cursor até perto, o botão mais próximo o segura, a mão corrige 1 ou 2 cm e a pinça clica. Calibre em meio minuto em **Ajustes → Calibrar o olhar**; a tela mostra o erro medido.

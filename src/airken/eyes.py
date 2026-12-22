@@ -225,7 +225,7 @@ class Lead:
     def reset(self) -> None:
         self.by_eyes = True
         self._home: np.ndarray | None = None
-        self._left: np.ndarray | None = None  # para onde se olhava quando a mão assumiu
+        self.left: np.ndarray | None = None  # para onde se olhava quando a mão assumiu
         self._calm: float | None = None
         self._t = -math.inf
 
@@ -251,7 +251,7 @@ class Lead:
         far = max(0.14, 2.0 * error)
         if self.by_eyes:
             if math.dist(hand, self._home) > HAND_MOVES:
-                self.by_eyes, self._left = False, gaze if gaze is not None else cursor
+                self.by_eyes, self.left = False, gaze if gaze is not None else cursor
                 return None
             if speed <= CALM:
                 self._home = self._home + (hand - self._home) * (1.0 - math.exp(-dt / DRIFT))
@@ -259,7 +259,7 @@ class Lead:
             calm = self._calm is not None and t - self._calm >= CALM_FOR
             if gaze is None or not calm:
                 return None
-            if min(math.dist(gaze, self._left), math.dist(gaze, cursor)) < far:
+            if min(math.dist(gaze, self.left), math.dist(gaze, cursor)) < far:
                 return None
             self.by_eyes, self._home = True, hand
         if gaze is None or closing > CLOSING:

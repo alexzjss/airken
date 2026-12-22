@@ -49,6 +49,7 @@ def app(tmp_path, monkeypatch):
     config = Config()
     config.capture.port = 0
     config.setup.done = True
+    config.setup.eyes = True
     config.startup.updates = False  # nenhum teste fala com a internet
     config.capture.host = "127.0.0.1"
     app = module.App(config)
@@ -510,3 +511,16 @@ def test_os_olhos_so_viram_cursor_depois_de_calibrar(app):
     app._sighting.closed.emit(True)
     assert app.config.gestures.move == "eyes" and app.body.sharp
     assert app.panel.move_combo.currentData() == "eyes"
+
+
+def test_ligar_oferece_o_olhar_uma_vez(app):
+    stream(app)
+    pump(lambda: app._streaming)
+    app.config.setup.eyes = False
+    app._choose_control(True)
+    assert app._sighting is not None and not app.pipeline.snapshot().enabled
+    app._sighting.close()
+    assert app.pipeline.snapshot().enabled and app._sighting is None
+    app._choose_control(False)
+    app._choose_control(True)
+    assert app._sighting is None and app.config.gestures.move == "hand"

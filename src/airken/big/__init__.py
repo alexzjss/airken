@@ -60,6 +60,7 @@ class BigGestures:
             part.reset()
         self._t = self._body_t = self._shortcut_t = -math.inf
         self._aspect: float | None = None
+        self.crossing = False  # braços cruzados pausam mesmo com o resto do corpo desligado
         self._label = ""
         self._label_until = -math.inf
 
@@ -119,11 +120,13 @@ class BigGestures:
             self._head.update(t, fresh, mode, busy, palm)
         else:
             self._head.reset()
-        if not config.body:
+        if not (config.body or self.crossing):
             self._body.reset()
         elif fresh is not None:
             recent = t - self._shortcut_t < SHORTCUT_GAP
             extra, label = self._body.update(fresh, mode, busy, self._head.paused, recent)
+            if not config.body:
+                extra, label = (), label if label in ("Pausado", "Retomado") else ""
             commands += extra
             self.say(t, label)
 

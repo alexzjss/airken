@@ -69,6 +69,11 @@ PRESENTING = (
     ("grab", "Apaga os riscos"),
     ("ring", "Cronômetro, tela preta e sair"),
 )
+LIMBS = (
+    ("sweep", "Varrer com o braço: próxima ou anterior"),
+    ("throw", "Lançar para cima amplia; puxar para baixo minimiza"),
+    ("spread", "Abrir os braços: todas as janelas"),
+)
 POSES = ("three", "horns", "pinky")
 ALWAYS = (
     ("click", "Clica. Segurando, arrasta"),
@@ -104,6 +109,8 @@ def cheat(
     here = HERE[context.scene]
     if _writing(context):
         here = (*WRITING, *here)
+    if config.gestures.move == "eyes" and config.big.arms:
+        here = (*LIMBS, *here)
     chosen = [(gesture, action(gesture)) for gesture in (*POSES, *(g.id for g in own))]
     # Se o que muda por programa está desligado, dois dedos só rolam em todo lugar
     if not config.big.context:
