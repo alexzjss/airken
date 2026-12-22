@@ -218,6 +218,7 @@ class DesktopShell:
         self._pinned: tuple[App, ...] = ()
         self._installed: tuple[App, ...] = ()
         self._front = ""
+        self._front_box: tuple[str, tuple[float, float, float, float]] | None = None
         self._system: System | None = None
         self._saved_at = 0.0
         self.on_message: Callable[[str], None] = lambda text: None
@@ -245,6 +246,10 @@ class DesktopShell:
 
     def layouts(self) -> Sequence[str]:
         return list(self._memory.layouts)
+
+    def front(self) -> tuple[str, tuple[float, float, float, float]] | None:
+        """Nome do programa em primeiro plano e a janela dele, em frações do monitor controlado."""
+        return self._front_box
 
     def run(self, option_id: str) -> None:
         self._jobs.put(lambda system: self._do(system, option_id))
@@ -328,10 +333,27 @@ class DesktopShell:
         if path and path != self._front:  # trocou de programa: é isso que o hábito conta
             self._memory.touch(path, now)
         self._front = path or self._front
+        self._front_box = self._locate(system, front)
         self._apps = self._choose_apps(now)
         if self._memory.dirty and time.monotonic() - self._saved_at > SAVE_EVERY:
             self._saved_at = time.monotonic()
             self._memory.save()
+
+    def _locate(self, system: System, front: int):
+        window = next((w for w in self._windows if w.info.hwnd == front), None)
+        monitors = system.monitors()
+        if window is None or not window.path or not monitors:
+            return None
+        index = self._config.monitor
+        area = monitors[index if 0 <= index < len(monitors) else 0].rect
+        frame = window.info.frame
+        name = window.path.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+        return name, (
+            (frame.left - area.left) / area.width,
+            (frame.top - area.top) / area.height,
+            (frame.right - area.left) / area.width,
+            (frame.bottom - area.top) / area.height,
+        )
 
     def _choose_apps(self, now: float) -> tuple[Option, ...]:
         """Os mais usados. Cada um guarda o lugar enquanto continua entre os escolhidos."""
@@ -566,6 +588,9 @@ class NullShell:
 
     def layouts(self) -> Sequence[str]:
         return ()
+
+    def front(self) -> None:
+        return None
 
     def picture(self, windows: Sequence[int], done: Callable) -> None: ...
 

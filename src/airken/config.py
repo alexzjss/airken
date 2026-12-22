@@ -54,6 +54,8 @@ class GestureConfig:
     middle_open: float = 0.95
     middle_closed: float = 0.25
     scroll_speed: float = 1.0
+    fine: bool = True  # polegar na lateral do indicador deixa o cursor lento
+    learn: bool = True  # ajusta pinça e velocidade conforme o uso
     flick: bool = True  # movimentos rápidos pulam de um elemento a outro
 
 
@@ -67,6 +69,7 @@ class DesktopConfig:
 class AssistConfig:
     magnet: float = 0.6  # 0 = desligado, 1 = máximo
     predict_ms: float = 30.0  # atraso compensado por extrapolação; 0 = desligado
+    usual: bool = True  # prefere os lugares onde a pessoa costuma clicar
     scroll_inertia: float = 1.0  # 0 = sem embalo
 
 

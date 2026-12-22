@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from airken.types import Target
 
 CONE = 0.55  # cosseno: até ~57° do sentido da mão
 THROW_CONE = 0.80
+USUAL_REACH = 0.05  # quanto um lugar de costume conta como mais perto do destino
 THROW_REACH = 0.18  # distância máxima entre o destino previsto e o elemento
 
 
@@ -66,6 +67,7 @@ def thrown(
     start: tuple[float, float],
     end: tuple[float, float],
     aspect: float,
+    usual: Callable[[Target], float] = lambda item: 0.0,
 ) -> int:
     """O elemento onde um peteleco longo deve pousar; -1 se não há nenhum plausível."""
     wx, wy = (end[0] - start[0]) * aspect, end[1] - start[1]
@@ -83,6 +85,7 @@ def thrown(
         if aligned < THROW_CONE:
             continue
         off = math.hypot(*_gap(item, *end, aspect)) + 0.05 * (1 - aligned)
+        off -= USUAL_REACH * usual(item)
         if off < score:
             best, score = index, off
     return best

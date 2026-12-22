@@ -37,10 +37,11 @@ HINTS = {
     "ring": "Segure polegar e médio: apps, janelas e ações",
     "flick": "Um movimento curto e rápido pula de botão em botão",
     "right": "Toque o polegar no médio para o botão direito",
+    "fine": "Polegar na lateral do indicador deixa o cursor lento e preciso",
     "zone": "Leve a janela até uma borda para encaixar",
     "cancel": "Feche a mão para cancelar",
 }
-POINTING = ("ring", "scroll", "flick", "right")  # nesta ordem de utilidade
+POINTING = ("ring", "scroll", "flick", "fine", "right")  # nesta ordem de utilidade
 
 
 class Hints:
@@ -54,6 +55,7 @@ class Hints:
         self._until = self._next = -math.inf
         self._since: float | None = None  # desde quando só se aponta
         self._mode = Mode.IDLE
+        self._fine = False
         self._load()
 
     @property
@@ -69,6 +71,9 @@ class Hints:
         """Texto a mostrar agora; vazio na maior parte do tempo."""
         for command in commands:
             self._watch(command)
+        if state.fine and not self._fine:
+            self._learn("fine")
+        self._fine = state.fine
         if view.kind == "" and self._now == "cancel":
             self._end(t)
         if self._now and (t >= self._until or state.mode is Mode.IDLE or not self.enabled):
@@ -119,11 +124,15 @@ class Hints:
                 name = "right"
             case GrabEnd(zone=zone) if zone:
                 name = "zone"
-        if name and self._used.get(name, 0) < KNOWN:
+        if name:
+            self._learn(name)
+
+    def _learn(self, name: str) -> None:
+        if self._used.get(name, 0) < KNOWN:
             self._used[name] = self._used.get(name, 0) + 1
             self._dirty = True
-            if name == self._now:
-                self._until = -math.inf  # fez o que a dica dizia
+        if name == self._now:
+            self._until = -math.inf  # fez o que a dica dizia
 
     def _wanted(self, state: EngineState, view: StageView, t: float) -> str:
         if view.kind and view.sticky:

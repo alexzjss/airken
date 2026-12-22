@@ -18,6 +18,7 @@ from airken.big import BigGestures
 from airken.config import BigConfig, GestureConfig
 from airken.context import ContextMapper
 from airken.gestures.engine import GestureEngine
+from airken.gestures.habit import Habit
 from airken.gestures.poses import Poses
 from airken.gestures.training import TrainingSession, TrainingStatus
 from airken.hints import Hints
@@ -117,6 +118,7 @@ class Pipeline:
         stage: Stage | None = None,
         on_pose: Callable[[str], None] = lambda name: None,
         hints: Hints | None = None,
+        habit: Habit | None = None,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
@@ -136,6 +138,8 @@ class Pipeline:
         self._poses = Poses()
         self._on_pose = on_pose
         self._hints = hints
+        self._habit = habit
+        self._tune()
         self._stage_kind = ""
         self._captured = False
         self._starved = False
@@ -201,7 +205,12 @@ class Pipeline:
     def set_gestures(self, config: GestureConfig) -> None:
         with self._control:
             self._config = config
-            self._engine.config = config
+            self._tune()
+
+    def _tune(self) -> None:
+        """Os ajustes da pessoa com o que o uso ensinou por cima."""
+        habit = self._habit
+        self._engine.config = habit.apply(self._config) if habit else self._config
 
     def relearn_head(self) -> None:
         """Outro monitor passa a ser o centro: o que era "olhar para fora" vira neutro."""
@@ -421,6 +430,15 @@ class Pipeline:
         if not (big.capture or big.paused or posing):
             self._captured = False
             output = self._engine.process(hands)
+            if self._habit is not None and self._habit.watch(
+                hands.t,
+                output.commands,
+                output.state,
+                self._engine.last_press,
+                self._config,
+                self._engine.screen_aspect,
+            ):
+                self._tune()
             glance = self._glance(state, output.state)
             return EngineOutput(output.state, (*big.commands, *output.commands, *glance))
         # O motor fino pode estar segurando algo; solta antes do gesto grande começar.

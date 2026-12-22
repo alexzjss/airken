@@ -55,6 +55,7 @@ e se desliga se o celular cair. Para atualizar, rode `atualizar.bat`.
 | Palma aberta por 0,5 s | Ativa o cursor |
 | Movimento rápido e curto | Pula para o botão seguinte daquele lado; mais longo, vai longe |
 | Mão relaxada, devagar | Empurra o cursor, como o dedo num touchpad: não há zona nem posição certa |
+| Polegar na lateral do indicador, com a mão devagar | Mira fina: cursor bem mais lento, com lupa |
 | Pinça polegar + indicador | Clica e arrasta; na borda de uma janela, redimensiona |
 | Toque de polegar no médio, com os dedos esticados | Botão direito |
 | **Segurar polegar e médio** | Abre o [anel](#anel) em volta do cursor |
@@ -127,8 +128,16 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - Nomes de programas e títulos de janelas, para mostrar no anel e reconhecer na fala.
 - A imagem das janelas abertas, só enquanto a troca de janelas está na tela.
 
-Nada disso sai do PC. No disco ficam apenas os programas mais usados e os arranjos salvos
-(`menus.json`), sem títulos.
+Nada disso sai do PC. No disco ficam só números e nomes de programas, sem títulos nem textos:
+
+- os programas mais usados e os arranjos salvos (`menus.json`);
+- em que ponto da janela de cada programa você costuma clicar, para a mira preferir esses lugares
+  (`places.json`);
+- como você pinça e se o cursor passa do ponto, para ajustar o clique e a velocidade (`habit.json`);
+- quais dicas de gesto já foram aprendidas (`hints.json`).
+
+Tudo isso se desliga em **Ajustes**. Para esquecer, feche o airken e apague os arquivos em
+`%LOCALAPPDATA%\airken`.
 
 ## Gravar uma sessão
 

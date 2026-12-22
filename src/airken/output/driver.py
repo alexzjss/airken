@@ -16,6 +16,7 @@ from collections.abc import Callable
 from airken.config import AssistConfig
 from airken.output.aim import FRESH_SECONDS, STILL, AimAssist
 from airken.output.motion import SmoothMotion
+from airken.output.places import Places
 from airken.output.scroll import ScrollMotion, Spreader
 from airken.output.ticker import create_waker
 from airken.types import (
@@ -71,10 +72,13 @@ class OutputDriver:
         config: AssistConfig,
         targets: TargetSource | None = None,
         on_click: Callable[[dict], None] | None = None,
+        places: Places | None = None,
     ) -> None:
         self._inner = desktop
         self._config = config
         self._source = targets
+        self._places = places
+        self._seen: TargetSet | None = None
         self._on_click = on_click  # diagnóstico: o que o ímã fez em cada clique
         self.screen_aspect = 16 / 9
 
@@ -493,6 +497,8 @@ class OutputDriver:
         if targets is not None:
             self._aim.aspect = self.screen_aspect
             snapped = self._aim.snap(*spot, targets, self._config.magnet)
+            if self._places is not None and button == "left" and (hit := self._aim.hit(*snapped)):
+                self._places.learn(hit, self.screen_aspect)
             if snapped != spot:
                 self._offset = (snapped[0] - point[0], snapped[1] - point[1])
                 self._shown = snapped
@@ -550,6 +556,9 @@ class OutputDriver:
         targets = self._source.latest()
         if now - targets.t > FRESH_SECONDS or targets.t < self._changed + SETTLE_SECONDS:
             return None
+        if self._places is not None and targets is not self._seen:
+            self._seen = targets  # uma vez por leitura, e não a cada passo
+            self._aim.usual = self._places.scorer(self.screen_aspect)
         return targets
 
     def _aim_at(self, now: float, shown: Point) -> None:

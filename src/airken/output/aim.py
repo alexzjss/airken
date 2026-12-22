@@ -8,6 +8,7 @@ ele parava antes do que a mão pedia, com menos acertos e mais cliques no vizinh
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 from airken.types import Target, TargetSet
 
@@ -21,6 +22,7 @@ REACH = 0.030  # alcance do clique com o ímã no máximo
 # Sem destaque prévio, só corrige para um alvo sem vizinhos: entre dois próximos, o mais perto
 # do clique pode ser o errado. O já destacado é a melhor pista: a pinça empurra a mão dali.
 ALONE = 0.035
+USUAL_PULL = 1.2  # peso do costume; a direção do movimento continua mandando
 SLOW, STILL = 0.5, 0.08  # alturas/s
 
 Point = tuple[float, float]
@@ -34,6 +36,8 @@ class AimAssist:
         self._set: TargetSet | None = None
         self._small: list[Target] = []
         self._solid: list[Target] = []
+        self.usual: Callable[[Target], float] = lambda item: 0.0  # 0..1: lugar de costume
+        self._prior: dict[Target, float] = {}
         self.restart()
 
     def restart(self) -> None:
@@ -114,6 +118,7 @@ class AimAssist:
                 self._solid.append(item)
                 if kind not in TEXT_KINDS and width <= MAX_WIDTH and height <= MAX_HEIGHT:
                     self._small.append(item)
+        self._prior = {item: value for item in self._small if (value := self.usual(item)) > 0}
         if self.target is not None:
             # A leitura nova traz outro objeto para o mesmo botão
             old = self.target
@@ -170,6 +175,7 @@ class AimAssist:
                 continue  # ficou para trás
             size = min((item.x1 - item.x0) * self.aspect, item.y1 - item.y0)
             value = -(off * off) / 2 - 0.15 * middle + 0.5 * (aligned - 1) + min(size, 0.05)
+            value += USUAL_PULL * self._prior.get(item, 0.0)
             if self.target is not None and _same(item, self.target):
                 value += 0.6
             if value > score:
@@ -185,6 +191,12 @@ class AimAssist:
         )[:2]
         if not ranked or ranked[0][0] > REACH * min(magnet, 1.0):
             return None
+        if len(ranked) > 1 and ranked[1][0] <= REACH * min(magnet, 1.0):
+            # Clique no vão entre dois: vale o de costume, se só um deles é
+            likes = [self._prior.get(self._small[i], 0.0) for _, i in ranked]
+            close = ranked[1][0] - ranked[0][0] < 0.4 * REACH
+            if max(likes) > 0.5 and min(likes) < 0.2 and close:
+                return self._small[ranked[likes.index(max(likes))][1]]
         best = self._small[ranked[0][1]]
         rival = ranked[1][0] if len(ranked) > 1 else math.inf
         held = self.target is not None and _same(best, self.target)

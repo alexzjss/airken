@@ -98,6 +98,8 @@ class Stage:
         # "start"; "stop" = terminou de falar; "discard" = desistiu
         self.on_listen: Callable[[str], None] = lambda what: None
         self.on_sound: Callable[[str], None] = lambda name: None
+        # Dá a função que pontua cada elemento pelo costume
+        self.usual: Callable[[float], Callable[[Target], float]] = lambda aspect: lambda item: 0.0
         self.moved_to: tuple[float, float] | None = None  # o motor precisa seguir daqui
         self._lock = threading.RLock()  # perguntas chegam de outra thread
         self._context = Context()
@@ -315,7 +317,7 @@ class Stage:
         if math.hypot(flick.dx, flick.dy) < SHORT_FLICK:
             found = hop.neighbour(items, *here, flick.dx, flick.dy, self.aspect)
         else:
-            found = hop.thrown(items, here, end, self.aspect)
+            found = hop.thrown(items, here, end, self.aspect, self.usual(self.aspect))
         if found >= 0:  # sem nada por perto, o cursor já está onde a mão o deixou
             self.on_sound("hop")
             self._go(hop.centre(items[found]), out)

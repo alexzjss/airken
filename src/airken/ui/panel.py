@@ -60,6 +60,7 @@ GUIDE = (
                 "Pinça polegar + indicador",
                 "Clica, arrasta e redimensiona pela borda. Após o treino, não precisa ser perfeita",
             ),
+            ("Polegar na lateral do indicador", "Mira fina: cursor lento, com lupa"),
             ("Movimento rápido e curto", "Pula para o botão seguinte daquele lado"),
             ("Toque de polegar no médio, dedos esticados", "Botão direito"),
             (
@@ -132,6 +133,9 @@ BIG = (
 SHORTCUTS = (
     ("ring", "stage", "Anel de atalhos", "Segurar polegar e médio abre apps e ações"),
     ("flick", "gestures", "Petelecos", "Um movimento rápido pula de botão em botão"),
+    ("fine", "gestures", "Mira fina", "Polegar na lateral do indicador deixa o cursor lento"),
+    ("learn", "gestures", "Aprender com o uso", "Ajusta pinça e velocidade aos seus acertos"),
+    ("usual", "assist", "Lugares de costume", "Prefere onde você já clica em cada programa"),
     ("zones", "stage", "Encaixes", "Mostra onde a janela vai ficar ao arrastá-la"),
     ("glance", "stage", "Começar onde olho", "Teste: o cursor nasce do lado do rosto"),
 )

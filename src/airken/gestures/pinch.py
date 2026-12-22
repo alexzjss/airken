@@ -107,6 +107,11 @@ class Press:
         self._low = gap
         self._peak = peak
 
+    @property
+    def depth(self) -> tuple[float, float]:
+        """Distância antes de fechar e a menor já vista."""
+        return self._peak, self._low
+
     def released(self, gap: float, dragging: bool) -> bool:
         self._low = min(self._low, gap)
         size = max(self._peak - self._low, 0.2)

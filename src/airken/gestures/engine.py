@@ -65,6 +65,13 @@ AFTER_CLICK, AFTER_CLICK_SECONDS = 0.008, 0.35
 # Polegar no médio: solto logo, é botão direito; segurado ou já levado para um lado, é o anel
 RING_SECONDS, RING_TRAVEL = 0.38, 0.018
 TAP_OPENS = 0.13  # palmas; num toque rápido o polegar mal se afasta do médio
+# Mira fina: o polegar encosta na lateral do indicador esticado, com a mão devagar. Nas gravações
+# reais isso acontece sozinho umas poucas vezes por minuto; devagar, custa quase nada.
+FINE_ON, FINE_OFF = 0.15, 0.26  # palmas
+FINE_FINGER = 0.70  # extensão do indicador
+FINE_SPEED = 0.22  # m/s
+FINE_GAIN = 0.30
+FINE_LINGER = 0.45  # s; o polegar sai da lateral para pinçar e o cursor não pode saltar
 # Peteleco: liga nesta velocidade (m/s), acaba abaixo desta fração do pico, dura e anda isto
 FLICK_ON, FLICK_END, FLICK_SECONDS = 0.32, 0.40, 0.32
 FLICK_REST, FLICK_AGAIN = 0.20, 0.20  # m/s antes da arrancada; s entre dois petelecos
@@ -124,6 +131,7 @@ class GestureEngine:
         self.start: tuple[float, float] = (0.5, 0.5)
         self.can_flick = False  # há elementos conhecidos na tela para onde pular
         self.screen_aspect = 16 / 9
+        self.last_press: tuple[float, float] | None = None  # dedos antes e no fundo do clique
         self._t = self._released_t = -math.inf
         self._lost: tuple[float, tuple[float, float], float] | None = None
         self._aspect = 0.0
@@ -241,6 +249,8 @@ class GestureEngine:
         # Peteleco em curso: desde quando, de onde a mão e o cursor saíram
         self._stroke: tuple[float, _Vec, _Vec] | None = None
         self._stroke_peak = 0.0
+        self._fine = Latch(0.20, 0.10)
+        self._fine_t = -math.inf
         self._flick_t = -math.inf
         self._flicked = False  # o _return em curso veio de um peteleco
 
@@ -332,7 +342,11 @@ class GestureEngine:
     def _state(self) -> EngineState:
         if self._mode is Mode.IDLE:
             return EngineState()
-        return EngineState(self._mode, self._xy(), self._progress, self._pinch)
+        fine = self._mode is Mode.POINTING and self._is_fine(self._t)
+        return EngineState(self._mode, self._xy(), self._progress, self._pinch, fine)
+
+    def _is_fine(self, t: float) -> bool:
+        return self._fine.state or t - self._fine_t < FINE_LINGER
 
     def _xy(self) -> tuple[float, float]:
         x, y = self._pointer.xy
@@ -537,6 +551,14 @@ class GestureEngine:
         return f.openness + min(rate, 0.0) * FIST_LOOKAHEAD
 
     def _step_point(self, f: HandFeatures, t: float, out: list[Command]) -> None:
+        if self.config.fine:
+            edge = FINE_OFF if self._fine.state else FINE_ON
+            calm = self._motion.speed < FINE_SPEED * (1.6 if self._fine.state else 1.0)
+            self._fine.update(t, f.side < edge and f.fingers[0] > FINE_FINGER and calm)
+            if self._fine.state:
+                self._fine_t = t
+            elif not calm:
+                self._fine_t = -math.inf  # saiu andando: a velocidade normal volta na hora
         self._follow(t)
         if self._flicks(t, out):
             return
@@ -652,7 +674,8 @@ class GestureEngine:
             return
         closing = _ramp(self._index.score, 0.45, 0.95) if t >= self._no_pinch_until else 0.0
         closing *= 1.0 - _ramp(self._motion.speed, 0.5 * PINCH_FREEZE_SPEED, PINCH_FREEZE_SPEED)
-        self._advance(t, 1.0 - 0.8 * closing)
+        fine = FINE_GAIN if self._is_fine(t) else 1.0
+        self._advance(t, fine * (1.0 - 0.8 * closing))
 
     def _advance(self, t: float, factor: float = 1.0) -> None:
         speed = max(self.config.pointer_speed, 0.0) * factor
@@ -680,7 +703,7 @@ class GestureEngine:
 
         O cursor segue a mão o tempo todo, então um movimento longo não sente diferença.
         """
-        if not (self.can_flick and self.config.flick):
+        if not (self.can_flick and self.config.flick) or self._is_fine(t):
             self._stroke = None
             return False
         speed = self._motion.average_speed(FLICK_WINDOW)  # a filtrada atrasa demais
@@ -763,6 +786,7 @@ class GestureEngine:
                 if _dist(before, self._pointer.xy) < UP_REWIND:
                     self._pointer.jump(before)
             self._click = None if self._moved else (t, self._pointer.xy)
+            self.last_press = None if self._moved else self._press.depth
             out.append(ButtonUp(*self._xy()))
             self._to_pointing(t)
             self._hold_cursor(t)

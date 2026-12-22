@@ -9,6 +9,7 @@ do MediaPipe) passadas pelo HandLandmarker. Unidades:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -44,6 +45,7 @@ class HandFeatures:
     openness: float  # 0 punho .. 1 aberta; um único dedo esticado já conta como aberta
     pinch_index: float
     pinch_middle: float
+    side: float  # do polegar à lateral do indicador
     pair: float  # distância entre as pontas do indicador e do médio
     facing: float  # 1 = palma de frente para a câmera, -1 = dorso
     upright: float  # em palmas: 1 = dedos para cima, -1 = para baixo, 0 = para a câmera
@@ -79,6 +81,7 @@ def extract(hand: Hand, aspect: float) -> HandFeatures | None:
         openness=max(sum(fingers) / 4, max(fingers) - 0.10),
         pinch_index=_gap(image, world, THUMB_TIP, INDEX_TIP, scale, palm),
         pinch_middle=_gap(image, world, THUMB_TIP, MIDDLE_TIP, scale, palm),
+        side=_beside(image, world, scale, palm),
         pair=_gap(image, world, INDEX_TIP, MIDDLE_TIP, scale, palm),
         facing=_facing(world, palm, hand.side),
         upright=float(-up[1]) / scale / palm,
@@ -118,6 +121,21 @@ def _gap(image: np.ndarray, world: np.ndarray, a: int, b: int, scale: float, pal
     flat = float(np.linalg.norm(image[a] - image[b])) / scale
     deep = float(np.linalg.norm(world[a] - world[b]))
     return max(flat, 0.5 * deep) / palm
+
+
+def _beside(image: np.ndarray, world: np.ndarray, scale: float, palm: float) -> float:
+    """Do polegar aos dois primeiros ossos do indicador, com a mesma mistura de ``_gap``."""
+
+    def away(points: np.ndarray) -> float:
+        found = math.inf
+        for a, b in ((points[5], points[6]), (points[6], points[7])):
+            bone = b - a
+            part = float((points[THUMB_TIP] - a) @ bone) / max(float(bone @ bone), 1e-12)
+            spot = a + bone * min(max(part, 0.0), 1.0)
+            found = min(found, float(np.linalg.norm(points[THUMB_TIP] - spot)))
+        return found
+
+    return max(away(image) / scale, 0.5 * away(world)) / palm
 
 
 def is_palm(f: HandFeatures, held: bool) -> bool:

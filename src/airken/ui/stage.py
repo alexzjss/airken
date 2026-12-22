@@ -353,16 +353,20 @@ class Lens(QWidget):
         self.setWindowTitle("airken lupa")
         self.resize(LENS_SIZE, LENS_SIZE)
         self._image = QPixmap()
-        self._target = QRectF()
+        self._target: QRectF | None = None
+        self._spot = QPointF()
 
-    def aim(self, screen: QScreen, cursor: tuple[float, float], target: Target) -> None:
+    def aim(
+        self, screen: QScreen, cursor: tuple[float, float], target: Target | None = None
+    ) -> None:
         area = screen.geometry()
         x, y = cursor[0] * area.width(), cursor[1] * area.height()
         side = LENS_SIZE / LENS_ZOOM
         left = min(max(x - side / 2, 0), area.width() - side)
         top = min(max(y - side / 2, 0), area.height() - side)
         self._image = screen.grabWindow(0, round(left), round(top), round(side), round(side))
-        self._target = QRectF(
+        self._spot = QPointF((x - left) * LENS_ZOOM, (y - top) * LENS_ZOOM)
+        self._target = target and QRectF(
             (target.x0 * area.width() - left) * LENS_ZOOM,
             (target.y0 * area.height() - top) * LENS_ZOOM,
             (target.x1 - target.x0) * area.width() * LENS_ZOOM,
@@ -393,7 +397,14 @@ class Lens(QWidget):
         painter.drawPixmap(QRectF(self.rect()), self._image, QRectF(self._image.rect()))
         painter.setPen(QPen(theme.color(theme.ACCENT), 3))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(self._target.adjusted(-3, -3, 3, 3), 6, 6)
+        if self._target is not None:
+            painter.drawRoundedRect(self._target.adjusted(-3, -3, 3, 3), 6, 6)
+        for way in (QPointF(1, 0), QPointF(0, 1)):  # a imagem não traz o ponteiro
+            for side in (-1, 1):
+                a, b = self._spot + way * side * 5, self._spot + way * side * 13
+                holo.stroke(painter, lambda a=a, b=b: painter.drawLine(a, b), theme.TEXT, 1.6)
         painter.setClipping(False)
+        painter.setPen(QPen(theme.color(theme.ACCENT), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(circle)
         holo.ticks(painter, circle.center(), circle.width() / 2 - 4, 6, 48, theme.ACCENT, 170)

@@ -7,7 +7,7 @@ import math
 import signal
 import sys
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from logging.handlers import RotatingFileHandler
 
 import numpy as np
@@ -29,9 +29,11 @@ from airken.assistant import Assistant  # noqa: E402
 from airken.capture import CaptureServer  # noqa: E402
 from airken.context.watcher import create_context_watcher  # noqa: E402
 from airken.desktop.hotkey import EmergencyHotkey  # noqa: E402
+from airken.gestures.habit import Habit  # noqa: E402
 from airken.gestures.training import TrainingStatus  # noqa: E402
 from airken.hints import Hints  # noqa: E402
 from airken.output import OutputDriver  # noqa: E402
+from airken.output.places import Places  # noqa: E402
 from airken.pipeline import Pipeline, Snapshot  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
 from airken.stage import Stage  # noqa: E402
@@ -90,15 +92,20 @@ class App(QObject):
         # Nesta ordem: na primeira vez os dois geram os mesmos módulos do UI Automation.
         self.targets = create_target_source(config.desktop)
         self.context = create_context_watcher()
+        self.shell = create_shell(config.desktop, data_dir() / "menus.json")
+        self.places = Places(data_dir() / "places.json", self.shell.front)
+        self.places.enabled = config.assist.usual
+        self.habit = Habit(data_dir() / "habit.json")
         self.desktop = OutputDriver(
             create_desktop(config.desktop),
             config.assist,
             self.targets,
             on_click=self._on_click,
+            places=self.places,
         )
-        self.shell = create_shell(config.desktop, data_dir() / "menus.json")
         self.shell.on_message = self.said.emit
         self.stage = Stage(self.shell, self.targets, config.stage)
+        self.stage.usual = self.places.scorer
         self.sounds = Sounds(data_dir() / "sounds")
         self.sounds.enabled = config.stage.sounds
         self.stage.on_sound = self.sounds.play
@@ -121,6 +128,7 @@ class App(QObject):
             self.stage,
             self._on_pose,
             self.hints,
+            self.habit,
         )
         self.capture = CaptureServer(config.capture, self.slot, self.capture_status.emit)
         self.hotkey = EmergencyHotkey(self._on_hotkey)
@@ -217,6 +225,8 @@ class App(QObject):
         self.stage_window.close()
         self.lens.close()
         self.hints.save()
+        self.habit.save()
+        self.places.save()
         self.config.save()
 
     def _make_tracker(self, busy) -> HandTracker:
@@ -282,6 +292,7 @@ class App(QObject):
         stage = self.config.stage
         self.sounds.enabled = stage.sounds
         self.hints.enabled = stage.hints
+        self.places.enabled = self.config.assist.usual
         self.overlay.show_trail = stage.trail
         big = self.config.big
         self.body.set_enabled(big.head or big.body, big.body)
@@ -374,6 +385,7 @@ class App(QObject):
                 "screen": [size.width(), size.height()],
                 "camera": [status.width, status.height, round(status.fps, 1)],
                 "delegate": self.pipeline.snapshot().stats.delegate,
+                "learnt": asdict(self.habit.learnt),
             }
             try:
                 self.recorder.start(self.config, meta)
@@ -502,10 +514,13 @@ class App(QObject):
             and cursor is not None
             and target is not None
             and not self.pipeline.snapshot().stage.kind
+            and not state.fine
             and min(target.width * size.width(), target.height * size.height()) < LENS_TINY
             and max(target.width * size.width(), target.height * size.height()) < 3 * LENS_TINY
         )
-        if not tiny:
+        # Na mira fina a lupa abre sobre qualquer coisa: quem pediu precisão quer ver de perto
+        fine = self.config.stage.lens and state.fine and cursor is not None
+        if not (tiny or fine):
             self._lens_since = now
             self.lens.hide()
             return
@@ -520,6 +535,7 @@ class App(QObject):
     def _on_training(self, status: TrainingStatus) -> None:
         self.panel.set_training(status.step, status.progress, status.message)
         if status.step == "done" and status.profile:
+            self.habit.forget()  # o treino novo parte do zero
             for name, value in status.profile.items():
                 setattr(self.config.gestures, name, value)
             self.panel.reload_config()

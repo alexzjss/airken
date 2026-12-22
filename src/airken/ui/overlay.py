@@ -490,6 +490,13 @@ class Overlay(QWidget):
         origin = QPointF(0, 0)
         progress = min(max(state.progress, 0.0), 1.0)
         match state.mode:
+            case Mode.POINTING if state.fine:
+                holo.ticks(painter, origin, 21, 5, 24, theme.ACCENT, 220)
+                _ring(painter, origin, 25, theme.ACCENT, 1.2, alpha=170)
+                pinch = min(max(self._pinch, 0.0), 1.0)
+                if pinch > 0.05:
+                    for middle in (45, 225):
+                        _arc(painter, 25, middle - 90 * pinch, 180 * pinch, theme.ACCENT, 2.8)
             case Mode.POINTING:
                 # O símbolo do airken: polegar e indicador, que fecham com a pinça medida
                 pinch = min(max(self._pinch, 0.0), 1.0)
