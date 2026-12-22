@@ -551,11 +551,25 @@ def test_probe_sees_through_our_overlay(form, source, monkeypatch):
 # --- menus ---
 
 
-def test_shell_lists_acts_on_and_types_into_real_windows(target):
+def in_own_thread(call):
+    """Como o ``DesktopShell``: numa thread só dele, que o Qt não preparou de outro modo."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from airken.desktop._shell import WindowsSystem
 
-    system = WindowsSystem()
-    try:
+    def run():
+        system = WindowsSystem()
+        try:
+            return call(system)
+        finally:
+            system.close()
+
+    with ThreadPoolExecutor(1) as worker:
+        return worker.submit(run).result(timeout=60)
+
+
+def test_shell_lists_acts_on_and_types_into_real_windows(target):
+    def act(system):
         assert system.monitors() and isinstance(system.pinned(), list)
         listed = until(lambda: [w for w in system.windows() if w.info.hwnd == target.hwnd])
         assert listed and listed[0].path.lower().endswith(".exe")
@@ -564,21 +578,32 @@ def test_shell_lists_acts_on_and_types_into_real_windows(target):
         assert system.place(target.hwnd, Show.RESTORE, place)
         assert until(lambda: target.info().rect == place)
         system.keys([w.KeyEvent(VK_F24, True), w.KeyEvent(VK_F24, False)])
+        assert isinstance(system.set_volume(50), bool)  # a máquina de testes pode não ter som
         system.close_window(target.hwnd)
-        assert until(lambda: not win.user32.IsWindow(win.HANDLE(target.hwnd)))
-    finally:
-        system.close()
+        assert until(lambda: not win.IsWindow(target.hwnd))
+
+    in_own_thread(act)
 
 
 def test_installed_apps_are_listed():
-    from airken.desktop._shell import WindowsSystem
-
-    system = WindowsSystem()
-    try:
-        apps = system.installed()
-    finally:
-        system.close()
+    apps = in_own_thread(lambda system: system.installed())
     assert apps and all(app.name and app.launch.startswith("shell:AppsFolder") for app in apps)
+
+
+def test_shortcut_target_is_read(tmp_path, monkeypatch):
+    from airken.desktop import _shell
+
+    folder = tmp_path / _shell.PINNED
+    folder.mkdir(parents=True)
+    script = (
+        f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{folder / 'Bloco.lnk'}');"
+        "$s.TargetPath=$env:WINDIR+'\\notepad.exe';$s.Save()"
+    )
+    subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], check=True, timeout=60)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    found = in_own_thread(lambda system: system.pinned())
+    assert [app.name for app in found] == ["Bloco"]
+    assert found[0].path.lower().endswith("notepad.exe")
 
 
 def test_screen_capture_has_the_size_asked():
