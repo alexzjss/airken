@@ -89,33 +89,3 @@ def thrown(
         if off < score:
             best, score = index, off
     return best
-
-
-def held(
-    items: Sequence[Target],
-    gaze: tuple[float, float],
-    cursor: tuple[float, float],
-    aspect: float,
-    reach: float,
-) -> tuple[float, float] | None:
-    """Onde o cursor fica com o olhar em ``gaze``; ``None`` se já está bem onde está.
-
-    ``reach``: quanto o olhar costuma errar. O elemento atual só perde a vez para outro bem mais
-    perto, senão o cursor piscaria entre vizinhos.
-    """
-    here = nearest(items, *cursor, aspect)
-    if here >= 0 and math.hypot(*gap(items[here], *cursor, aspect)) > 0.002:
-        here = -1
-    found = nearest(items, *gaze, aspect)
-    away = math.hypot(*gap(items[found], *gaze, aspect)) if found >= 0 else math.inf
-    if away > reach:
-        near = math.hypot((gaze[0] - cursor[0]) * aspect, gaze[1] - cursor[1]) < 0.6 * reach
-        return None if near else gaze
-    if here >= 0:
-        stay = math.hypot(*gap(items[here], *gaze, aspect))
-        if found == here or stay < away + 0.4 * reach:
-            return None
-    item = items[found]
-    if away == 0.0 and item.y1 - item.y0 > 2 * reach:
-        return gaze  # grande o bastante para o olhar bastar: o centro dele seria longe
-    return centre(item)

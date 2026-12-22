@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from airken.config import Config
 
 
@@ -58,3 +60,10 @@ def test_o_foco_que_salta_sai_uma_vez_e_pode_voltar(tmp_path):
     assert Config.load(path).gestures.move == "focus"
     path.write_text('{"gestures": {"move": "push"}}')
     assert Config.load(path).gestures.move == "push"
+
+
+@pytest.mark.parametrize("old", [{"gestures": {"move": "eyes"}}, {"comfort": {"head": "blink"}}])
+def test_the_eyes_and_the_head_became_the_face(tmp_path, old):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"gestures": {}, **old}), encoding="utf-8")
+    assert Config.load(path).gestures.move == "face"

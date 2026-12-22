@@ -2,6 +2,18 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.16.0
+
+**O rosto leva o cursor. A boca ou a mão clica.** Isto substitui os olhos como cursor: a um metro do celular a íris tem uns 5 pixels, pouco demais para mirar. O ângulo do rosto é muito mais firme.
+
+- **Sem calibração.** Ao ligar o controle, olhe um segundo para o meio da tela.
+- **Um botão só.** Abrir a boca ou fechar a mão clica. Segurar parado é o botão direito. Segurar e virar o rosto arrasta; com o punho, leva a janela.
+- **Pinça refeita.** Neste modo, qualquer jeito de fechar a mão vale. O airken compara com a sua própria mão aberta, em vez de exigir uma pose exata.
+- **Passo a passo mais curto.** Jeito, celular, prática e pronto. A prática mostra ao vivo o que a câmera lê da boca e da mão, e aprende quanto você abre a boca.
+- **Cursor travado?** Olhe para o meio e segure a boca aberta ou a mão fechada por um segundo.
+- O rosto não se perde mais depois de duas leituras falhas seguidas.
+- Quem usava os olhos ou a cabeça como cursor passa para o rosto. A calibração antiga não é mais usada.
+
 ## 0.15.1
 
 **O passo a passo aprendeu a usar os olhos.** Para ver, abra **Ajustes → Refazer o passo a passo**.

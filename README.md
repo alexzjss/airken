@@ -36,9 +36,8 @@ Você precisa de Windows 10 ou 11 (64 bits) e um Android ou iPhone na mesma rede
    No Chrome: *Avançado → continuar*.
 4. Toque em **Começar**, permita a câmera e apoie o celular de frente para você, em pé ou deitado,
    com a mão inteira visível.
-5. Siga o passo a passo no PC. Ele pergunta o que vai levar o cursor: **olhos e braços** ou **a mão**.
-   Com os olhos, mostra onde pôr o celular, calibra em um minuto e ensina cada jeito de clicar, levar
-   janelas e rolar. Com a mão, confere luz e distância e aprende a sua pinça em cerca de 20 segundos.
+5. Siga o passo a passo no PC. Ele pergunta o que vai levar o cursor: **o rosto** ou **a mão**.
+   Com o rosto não há calibração: você olha um segundo para o meio da tela e pratica. Com a mão, confere luz e distância e aprende a sua pinça em cerca de 20 segundos.
    Nada mexe no Windows enquanto você pratica.
 6. Ligue o **Controle**.
 
@@ -106,42 +105,34 @@ Com as duas mãos (com o celular deitado há mais espaço para elas):
 | Palma aberta parada, girando | Volume do que estiver tocando |
 | Palma aberta parada, inclinando | Rola a página |
 
-### Olhos como cursor
+### Rosto como cursor
 
-Só os olhos levam o cursor; a mão não move nada e nem precisa estar erguida. Em **Ajustes → Calibrar o
-olhar**, um guia ajuda a pôr o celular no lugar e você segue um ponto por um minuto. Depois:
-
-1. **Olhe.** O botão mais provável acende.
-2. **Confirme**, do jeito que preferir:
-   - junte polegar e indicador, ou feche e abra a mão, em qualquer lugar que a câmera veja;
-   - continue olhando: um anel se fecha e clica (só em botões, para ler um link não o abrir);
-   - feche os olhos por meio segundo;
-   - diga "clica", com os comandos falados ligados.
-3. **Na dúvida, olhe de novo.** Se há vizinhos perto demais, a região cresce ou os candidatos viram cartões
-   separados. Olhe para o certo e confirme, ou diga o número, ou mostre de um a quatro dedos. Olhar para
-   fora dos cartões desiste.
-
-Um giro pequeno da cabeça empurra o ponto quando ele para ao lado. Dois toques seguidos dão um clique duplo,
-e polegar com o dedo médio é o botão direito.
+O cursor vai para onde o seu rosto aponta, e abrir a boca ou fechar a mão é o botão do mouse. Escolha em
+**Ajustes → Mover-se pela tela**. Não há calibração: ao ligar o controle, olhe um segundo para o meio da
+tela, com o rosto virado para ela.
 
 | Gesto | Ação |
 |---|---|
-| Fechar a mão, olhar para um lado da tela, abrir | Leva a janela para aquela metade; no meio, tela cheia |
+| Virar o rosto | Leva o cursor; devagar, ele fica mais preciso |
+| Abrir e fechar a boca, ou fechar e abrir a mão | Clica; duas vezes, clique duplo |
+| Segurar fechado e parado por um segundo | Botão direito; um anel mostra quanto falta |
+| Segurar fechado e virar o rosto | Arrasta. Com o punho, leva a janela inteira |
 | Palma aberta parada, inclinando | Rola a página; mais inclinada, mais rápido |
 | Varrer com um braço | Próxima janela, aba, foto ou slide, ou a anterior. Repetir continua |
 | Varrer com os dois braços para o mesmo lado | Leva a janela para aquela metade da tela |
-| Mão fechada que sobe e se abre | Tela cheia na janela para onde você olha |
+| Mão fechada que sobe e se abre | Tela cheia na janela onde está o cursor |
 | Mão aberta que desce e se fecha | Minimiza essa janela |
 | Mãos fechadas juntas, abrindo os braços | Todas as janelas no ar |
 | Mãos abertas, recolhendo e fechando | Guarda; de novo, área de trabalho |
-| Braços cruzados | Pausa e retoma |
+| Braços cruzados | Pausa; cruze de novo para retomar e reaprender o meio da tela |
 
-Usar o teclado ou o mouse de verdade suspende o olhar na hora. Anel de menus, desenho no ar, poses e
-petelecos dependem da mão como cursor e ficam de fora deste modo.
+A mão fecha do jeito que for mais natural, com pinça ou punho, mas precisa aparecer aberta antes. Olhar
+para longe da tela congela o cursor. Se ele travar porque você ou o celular mudaram de lugar, olhe para o
+meio e segure a boca aberta ou a mão fechada por um segundo.
 
-Uma câmera comum lê o olhar com erro de alguns centímetros. O que mais ajuda é o celular logo abaixo do
-meio da tela, reto para o rosto, a 40 a 60 cm, com luz na frente. Ao ligar o controle, três pontos em cinco
-segundos corrigem o que saiu do lugar. Tudo isso se liga e desliga em **Ajustes → Olhar**.
+Teclado e mouse de verdade têm sempre a vez. Anel de menus, desenho no ar, poses e petelecos dependem da
+mão como cursor e ficam de fora deste modo. Velocidade, abertura da boca e o que clica ficam em
+**Ajustes → Rosto**; lá também dá para clicar só parando o cursor num botão.
 
 Em **Ajustes → Mover-se pela tela** também dá para usar um foco que salta de botão em botão ou empurrar o
 cursor como num touchpad. Ligando **Rosto leva o foco**, virar o rosto para um lado da tela leva o cursor
@@ -192,7 +183,6 @@ Em **Personalizar → Conforto**. Tudo aqui vem desligado.
 
 - **Teste rápido.** Em 15 segundos o airken mede tremor, alcance e força da pinça e escolhe os ajustes: movimento menor, mais firmeza e toque leve. Um clique desfaz.
 - **Uma mão só.** O teste também escolhe a mão que controla. Os mesmos ajustes servem para usar sentado longe.
-- **Cabeça como cursor.** Vire o rosto para mover. Clique piscando por meio segundo ou com a mão; a boca aberta é o botão direito. Olhos fechados por mais de um segundo param e retomam. Mexer no mouse tem prioridade.
 - **Celular como controle.** Na página do celular, **Usar como mouse e teclado** abre um touchpad com teclas, texto e mídia, mesmo com a câmera parada. **F8** interrompe.
 - **Mais de uma pessoa.** O airken segue só quem ligou o controle. Para passar a vez, os dois mostram a palma por um segundo.
 
@@ -383,9 +373,6 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - Os nomes dos arquivos e as imagens da pasta que você manda folhear, só enquanto ela está na tela.
 - O título da música que toca, só para o painel rápido.
 - Os lembretes que você cria ficam em `reminders.json`, no PC, e são apagados quando tocam.
-- Com os olhos como cursor, `eyes.json` guarda no PC as medidas da calibração: posição da íris, abertura dos
-  olhos e ângulo da cabeça, em números. Nenhuma imagem. Uma sessão gravada também leva essas medidas.
-- A imagem da tela, só enquanto a segunda olhada a mostra ampliada. Fica na memória e some em seguida.
 - Se há alguém diante da câmera, sem guardar imagem nem saber quem é.
 - A imagem das janelas abertas, só enquanto a troca de janelas, a central ou o espaço estão na tela.
 - Quanto do processador, da memória e do disco está em uso, só com a central aberta.
@@ -457,6 +444,7 @@ celular (navegador) ──WebRTC──► capture ─► FrameSlot (só o quadro
             ui ◄── snapshot ── pipeline ◄───────┘
                                   ├─ vision    MediaPipe: 21 pontos da mão
                                   ├─ gestures  pontos → cursor, clique, rolagem, janela
+                                  ├─ face      rosto → cursor; boca e mão → botão
                                   ├─ big       palma, cabeça, duas mãos, corpo
                                   ├─ context   mesmo gesto, ação conforme o aplicativo
                                   ├─ stage     anel, petelecos, etiquetas, encaixes, desenho, telas inteiras

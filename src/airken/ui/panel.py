@@ -32,7 +32,7 @@ from airken.catalog import GESTURES
 from airken.config import (
     AssistConfig,
     Config,
-    EyesConfig,
+    FaceConfig,
     GestureConfig,
     PresenceConfig,
     StageConfig,
@@ -69,15 +69,11 @@ LEARNING = (
     ("usual", "assist", "Lugares de costume", "Prefere onde você já clica em cada programa"),
     ("glance", "stage", "Rosto leva o foco", "Vire o rosto para um lado da tela; a mão só ajusta"),
 )
-EYES = (
-    ("closer", "eyes", "Olhar duas vezes", "Na dúvida, a região cresce e você olha de novo"),
-    ("cards", "eyes", "Cartões", "Os botões mais prováveis aparecem grandes e separados"),
-    ("numbers", "eyes", "Números", "Diga o número ou mostre de um a quatro dedos"),
-    ("head", "eyes", "Ajuste com a cabeça", "Um giro pequeno do rosto empurra o ponto"),
-    ("dwell", "eyes", "Olhar parado clica", "Só em botões; um anel vai fechando antes"),
-    ("blink", "eyes", "Piscar demorado clica", "Olhos fechados por meio segundo"),
-    ("tune", "eyes", "Três pontos ao ligar", "Cinco segundos corrigem o celular que mudou"),
-    ("sharp", "eyes", "Câmera em 1080p", "Vale na próxima vez que o celular começar"),
+FACE = (
+    ("mouth", "face", "Abrir a boca aperta", "Rápido clica, parado é o direito, virando arrasta"),
+    ("hand", "face", "Fechar a mão aperta", "Do mesmo jeito: pinça ou punho"),
+    ("dwell", "face", "Cursor parado clica", "Só em botões; um anel vai fechando antes"),
+    ("sharp", "face", "Câmera em 1080p", "Vale na próxima vez que o celular começar"),
 )
 LIGHT = (("economy", "vision", "Modo econômico", "Sem mão à vista, o celular e o PC descansam"),)
 
@@ -106,7 +102,7 @@ SCREEN = (
     ("sounds", "stage", "Sons", "Um toque curto ao escolher ou cancelar"),
 )
 
-SWITCHES = (*LEARNING, *ASSISTANT, *SCREEN, *EYES, *LIGHT)
+SWITCHES = (*LEARNING, *ASSISTANT, *SCREEN, *FACE, *LIGHT)
 CHOSEN = tuple(name for gesture in GESTURES for name, _ in gesture.actions)
 # (campo de config.startup, título, explicação)
 DAILY = (
@@ -149,13 +145,22 @@ SLIDERS = (
         _times,
     ),
     (
-        "dwell_seconds",
-        "eyes",
-        "Tempo de olhar parado",
-        "Quanto olhar para um botão até ele clicar.",
-        (0.5, 2.0, 10),
-        ("rápido", "calmo"),
-        lambda value: f"{_decimal(value)} s",
+        "speed",
+        "face",
+        "Velocidade do rosto",
+        "Quanto o cursor anda para cada giro da cabeça.",
+        (0.5, 2.0, 100),
+        ("lenta", "rápida"),
+        _times,
+    ),
+    (
+        "mouth_need",
+        "face",
+        "Abertura da boca",
+        "Quanto abrir para apertar. A prática mede a sua.",
+        (0.15, 0.6, 100),
+        ("pouco", "muito"),
+        _percent,
     ),
     (
         "smoothing",
@@ -238,7 +243,6 @@ def _frame(role: str) -> QFrame:
 class ControlPanel(QMainWindow):
     control_toggled = Signal(bool)
     training_requested = Signal()
-    eyes_requested = Signal()  # medir o olhar
     comfort_requested = Signal()  # o teste rápido, na mesma tela do treino
     training_cancelled = Signal()
     record_toggled = Signal(bool)
@@ -634,7 +638,7 @@ class ControlPanel(QMainWindow):
         self.learnt.again.connect(self.learn_again_requested)
         column.addWidget(self.learnt)
         column.addSpacing(8)
-        self._add_switches(column, "OLHAR", EYES)
+        self._add_switches(column, "ROSTO", FACE)
         self._add_switches(column, "NA TELA", SCREEN)
         self._add_switches(column, "DESEMPENHO", LIGHT)
 
@@ -660,15 +664,11 @@ class ControlPanel(QMainWindow):
             "Mover-se pela tela",
             (
                 ("A mão vale a tela inteira", "hand"),
-                ("Só com os olhos", "eyes"),
+                ("O rosto leva o cursor", "face"),
                 ("O foco salta de botão em botão", "focus"),
                 ("Empurrar o cursor", "push"),
             ),
         )
-        self.eyes_button = QPushButton("Calibrar o olhar")
-        self.eyes_button.setToolTip("Um minuto seguindo um ponto na tela")
-        self.eyes_button.clicked.connect(self.eyes_requested)
-        column.addWidget(self.eyes_button)
         column.addSpacing(12)
         self.hand_combo = self._combo(
             column,
@@ -793,9 +793,6 @@ class ControlPanel(QMainWindow):
         self._debounce.start()
 
     def _on_move(self) -> None:
-        if self.move_combo.currentData() == "eyes":
-            self.eyes_requested.emit()  # quem liga é o fim da calibração
-            return
         self.config.gestures.move = self.move_combo.currentData()
         self._changed()
 
@@ -842,7 +839,7 @@ class ControlPanel(QMainWindow):
         self.startup_changed.emit()
 
     def _restore_defaults(self) -> None:
-        defaults = {"gestures": GestureConfig(), "assist": AssistConfig(), "eyes": EyesConfig()}
+        defaults = {"gestures": GestureConfig(), "assist": AssistConfig(), "face": FaceConfig()}
         for name, section, *_ in SLIDERS:
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         # As ações que a pessoa escolheu para as poses ficam: são dela, não um ajuste
@@ -1096,7 +1093,7 @@ class ControlPanel(QMainWindow):
             self.stack.setCurrentWidget(self.connect_page)
             if self.setup.alone:
                 self.setup.finish()
-            elif self.setup.step in ("place", "sight", "train", "practice"):
+            elif self.setup.step in ("place", "train", "practice"):
                 self.setup.go("connect")
             if previous == "streaming":
                 self.preview.clear()

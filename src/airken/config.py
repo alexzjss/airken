@@ -41,9 +41,9 @@ class VisionConfig:
 
 @dataclass(slots=True)
 class GestureConfig:
-    # Como se anda pela tela. hand: um quadro de 20 cm no ar vale a tela; eyes: só o olhar leva,
-    # depois de calibrar; focus: o foco salta de elemento em elemento e o cursor só
-    # aparece com o polegar na lateral do indicador; push: empurra o cursor, como num touchpad.
+    # Como se anda pela tela. hand: um quadro de 20 cm no ar vale a tela; face: o cursor vai
+    # para onde o rosto aponta (``FaceConfig``); focus: o foco salta de elemento em elemento e o
+    # cursor só aparece com o polegar na lateral do indicador; push: empurra, como num touchpad.
     move: str = "hand"
     # 1.0 = velocidade padrão
     pointer_speed: float = 1.0
@@ -72,17 +72,15 @@ class GestureConfig:
 
 
 @dataclass(slots=True)
-class EyesConfig:
-    """Com ``gestures.move`` em "eyes": como o olhar acerta e como confirma."""
+class FaceConfig:
+    """Com ``gestures.move`` em "face": o rosto leva o cursor e isto é o botão do mouse."""
 
-    closer: bool = True  # na dúvida, a região cresce para uma segunda olhada
-    cards: bool = True  # os mais prováveis viram cartões separados
-    numbers: bool = True  # e ganham números, para dizer ou mostrar com os dedos
-    head: bool = True  # girar pouco a cabeça ajusta o ponto
-    dwell: bool = True  # olhar parado clica, só em botões
-    dwell_seconds: float = 0.8
-    blink: bool = True  # olhos fechados por meio segundo clicam
-    tune: bool = True  # três pontos ao ligar o controle
+    speed: float = 1.0
+    mouth: bool = True  # abrir a boca aperta
+    mouth_need: float = 0.35  # 0..1, quanto; a prática mede o de cada pessoa
+    hand: bool = True  # juntar os dedos ou fechar a mão aperta
+    dwell: bool = False  # parar o cursor num botão clica
+    dwell_seconds: float = 0.9
     sharp: bool = True  # pede 1080p ao celular
 
 
@@ -108,7 +106,7 @@ class BigConfig:
     head: bool = True  # pausar ao olhar para fora, trocar de monitor
     two_hands: bool = True  # redimensionar e zoom
     body: bool = False  # extra: braços e tronco
-    arms: bool = True  # com os olhos como cursor: varrer, lançar e puxar com o braço inteiro
+    arms: bool = True  # com o rosto como cursor: varrer, lançar e puxar com o braço inteiro
     context: bool = True  # os mesmos gestos mudam conforme o app
 
 
@@ -163,8 +161,6 @@ class LookConfig:
 class ComfortConfig:
     """Outros jeitos de controlar, além da mão de quem está na frente."""
 
-    head: str = "off"  # a cabeça move o cursor: off | blink (clica piscando) | hand (com a mão)
-    head_speed: float = 1.0
     owner: bool = False  # com mais gente na imagem, segue só quem ligou o controle
     phone: bool = False  # a página do celular pode mexer o mouse e digitar
 
@@ -200,7 +196,7 @@ class SetupConfig:
     done: bool = False  # o passo a passo inicial já foi visto ou pulado
     pair: bool = True  # quem salvou antes disto tinha as duas mãos desligadas de fábrica
     move: bool = True  # quem salvou antes disto tinha o foco que salta de fábrica
-    eyes: bool = False  # a calibração do olhar já foi oferecida
+    face: bool = False  # o rosto como cursor já foi oferecido
 
 
 @dataclass(slots=True)
@@ -209,7 +205,7 @@ class Config:
     vision: VisionConfig = field(default_factory=VisionConfig)
     gestures: GestureConfig = field(default_factory=GestureConfig)
     desktop: DesktopConfig = field(default_factory=DesktopConfig)
-    eyes: EyesConfig = field(default_factory=EyesConfig)
+    face: FaceConfig = field(default_factory=FaceConfig)
     assist: AssistConfig = field(default_factory=AssistConfig)
     big: BigConfig = field(default_factory=BigConfig)
     stage: StageConfig = field(default_factory=StageConfig)
@@ -261,6 +257,11 @@ class Config:
 def _move_by_hand(raw: dict) -> None:
     """O foco que salta deixou de ser o padrão: numa fileira de abas ele não saía de lá."""
     setup, gestures = raw.get("setup"), raw.get("gestures")
+    comfort = raw.get("comfort")
+    head = isinstance(comfort, dict) and comfort.get("head", "off") != "off"
+    if isinstance(gestures, dict) and (gestures.get("move") == "eyes" or head):
+        gestures["move"] = "face"  # um jeito só de usar o rosto, no lugar da íris e da cabeça
+        return
     if isinstance(setup, dict) and "move" in setup:
         return
     if isinstance(gestures, dict) and gestures.get("move") == "focus":

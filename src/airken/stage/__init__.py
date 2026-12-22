@@ -160,11 +160,8 @@ class Stage:
         self._lent: StageView | None = None
         self._offered: StageView | None = None
         self._beside: StageView | None = None
-        self.closer: StageView | None = None  # a segunda olhada: ampliação ou cartões
         self._known: tuple[tuple[Target, ...], float] = ((), -math.inf)
         # Com o olhar no comando, quem clica é ele. Falso = ele não está
-        self.on_press: Callable[[str, int], bool] = lambda button, count: False
-        self.on_number: Callable[[int], bool] = lambda number: False
         # Cliques pedidos por escolha ou por voz: onde (None = no cursor), botão e quantos
         self._clicks: list[tuple[tuple[float, float] | None, str, int]] = []
         self._pointer = (0.5, 0.5)
@@ -177,7 +174,7 @@ class Stage:
     def view(self) -> StageView:
         if self._view.kind:
             return self._view
-        return self.closer or self._lent or self._beside or self._offered or self._view
+        return self._lent or self._beside or self._offered or self._view
 
     def lend(self, view: StageView | None) -> None:
         """Mostra algo que não é menu daqui; qualquer menu ou pergunta tem a vez."""
@@ -242,7 +239,7 @@ class Stage:
     @property
     def numbered(self) -> bool:
         """Há números na tela esperando um deles."""
-        return self._view.kind == "labels" or (self.closer is not None and self.closer.sticky)
+        return self._view.kind == "labels"
 
     def near(self, place: tuple[float, float]) -> tuple[float, float]:
         """O elemento mais perto do ponto, se o foco anda saltando; senão, o próprio ponto."""
@@ -333,8 +330,6 @@ class Stage:
                 self._view = replace(self._view, reading=str(self.ink.revision))
 
     def choose_label(self, number: int) -> bool:
-        if self.closer is not None and not self._view.kind:
-            return self.on_number(number)
         with self._lock:
             boxes = self._view.boxes if self._view.kind == "labels" else ()
             if not 0 < number <= len(boxes):
@@ -344,8 +339,6 @@ class Stage:
 
     def press(self, button: str = "left", count: int = 1) -> None:
         """Clica onde o cursor está, no próximo passo."""
-        if self.on_press(button, count):
-            return
         with self._lock:
             self._clicks.append((None, button, count))
 

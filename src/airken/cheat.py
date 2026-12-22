@@ -70,10 +70,10 @@ PRESENTING = (
     ("ring", "Cronômetro, tela preta e sair"),
 )
 # (gesto que empresta o desenho, o que faz, como se faz)
-SIGHT = (
-    ("click", "Clica no que está aceso", "Olhe e junte os dedos"),
-    ("right", "Botão direito", "Olhe e junte polegar e médio"),
-    ("grab", "Leva a janela para aquele lado", "Feche a mão, olhe para o lado, abra"),
+FACE = (
+    ("head", "Leva o cursor", "Vire o rosto"),
+    ("grab", "Clica. Segurando parado, botão direito", "Abra a boca ou feche a mão"),
+    ("move", "Arrasta. Com o punho, leva a janela", "Segure e vire o rosto"),
     ("knob", "Rola a página", "Palma parada, inclinada"),
 )
 LIMBS = (
@@ -113,8 +113,8 @@ def cheat(
     """``action`` diz o que uma pose faz neste programa e ``name`` traduz isso para a pessoa."""
     if presenting:
         return tuple(Option(*item) for item in PRESENTING)
-    if config.gestures.move == "eyes":
-        shown = (*SIGHT, *(LIMBS if config.big.arms else ()))
+    if config.gestures.move == "face":
+        shown = (*FACE, *(LIMBS if config.big.arms else ()))
         known = [item for item in shown if item[0] in catalog.BY_ID]
         return tuple(Option(gesture, what, path=how) for gesture, what, how in known)
     here = HERE[context.scene]

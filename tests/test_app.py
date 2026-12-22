@@ -49,7 +49,7 @@ def app(tmp_path, monkeypatch):
     config = Config()
     config.capture.port = 0
     config.setup.done = True
-    config.setup.eyes = True
+    config.setup.face = True
     config.startup.updates = False  # nenhum teste fala com a internet
     config.capture.host = "127.0.0.1"
     app = module.App(config)
@@ -382,9 +382,8 @@ def test_conforto_liga_e_o_f8_solta_o_celular(app, monkeypatch):
     assert not app.remote.enabled  # controlar pelo celular só depois de pedir
     page.phone.click()
     page.owner.click()
-    page.head.setCurrentIndex(1)
-    page.head.activated.emit(1)
-    pump(lambda: app.remote.enabled and read[-1:] == [(True, 3, False)])
+    app.config.gestures.move = "face"
+    pump(lambda: app.remote.enabled and read[-1:] == [(True, 3)])
     assert app._needs_face() and app._needs_pose()
     app._on_hotkey()
     assert dropped
@@ -496,40 +495,28 @@ def test_a_side_keeps_what_is_in_the_hand(app):
     assert app.bin.items[0].text == "um recado"
 
 
-def test_os_olhos_so_viram_cursor_depois_de_calibrar(app):
+def test_o_rosto_vira_cursor_sem_calibrar(app):
     app.config.gestures.move = "hand"
     app.panel.reload_config()
-    app.panel.move_combo.setCurrentIndex(app.panel.move_combo.findData("eyes"))
-    window = app._sighting
-    assert window is not None and app.pipeline.calibrating and app.body.sharp
-    window.close()  # desistiu
-    assert app._sighting is None and not app.pipeline.calibrating
-    assert app.config.gestures.move == "hand" and app.panel.move_combo.currentData() == "hand"
-    app._calibrate()
-    rows = [np.eye(10)[i % 10] * i for i in range(12)]
-    app.sight.fit(rows, [(i / 12, i % 3 / 3) for i in range(12)], 16 / 9)
-    app._sighting.closed.emit(True)
-    assert app.config.gestures.move == "eyes" and app.body.sharp
-    assert app.panel.move_combo.currentData() == "eyes"
+    app.panel.move_combo.setCurrentIndex(app.panel.move_combo.findData("face"))
+    app._on_config()
+    assert app.config.gestures.move == "face"
+    assert app.body.sharp and app.capture.sharp and app._needs_face() and app._needs_pose()
 
 
-def test_o_passo_a_passo_dos_olhos_calibra_e_pratica(app):
+def test_o_passo_a_passo_do_rosto(app):
     stream(app)
     app.panel.start_setup()
-    app.panel.setup.way_buttons["eyes"].click()
-    pump(lambda: app.panel.setup.step == "sight")
-    app.panel.setup.sight_button.click()
-    assert app._sighting is not None
-    rows = [np.eye(10)[i % 10] * i for i in range(12)]
-    app.sight.fit(rows, [(i / 12, i % 3 / 3) for i in range(12)], 16 / 9)
-    app._sighting.closed.emit(True)
-    assert app.config.gestures.move == "eyes" and app.panel.setup.step == "practice"
+    app.panel.setup.way_buttons["face"].click()
+    pump(lambda: app.panel.setup.step == "practice")
     pump(lambda: app.pipeline.snapshot().practice)
     assert app._lessons is not None and not app.pipeline.snapshot().enabled
+    usual = app.config.face.mouth_need
     for _ in app._tutorial.lessons:
         app._tutorial.skip()
     pump(lambda: app.panel.setup.step == "done")
     assert app._lessons is None and app._tutorial is None
+    assert app.config.face.mouth_need == usual
     app.panel.start_setup()
     app.panel.setup.go("practice")
     pump(lambda: app.pipeline.snapshot().practice)
@@ -538,31 +525,10 @@ def test_o_passo_a_passo_dos_olhos_calibra_e_pratica(app):
     assert app._lessons is None
 
 
-def test_ligar_com_os_olhos_ajusta_em_tres_pontos(app):
-    rows = [np.eye(10)[i % 10] * i for i in range(12)]
-    app.sight.fit(rows, [(i / 12, i % 3 / 3) for i in range(12)], 16 / 9)
-    app.config.gestures.move = "eyes"
-    app._on_config()
-    assert app.capture.sharp
+def test_ligar_conta_uma_vez_que_o_rosto_existe(app):
     stream(app)
     pump(lambda: app._streaming)
+    app.config.setup.face = False
     app._choose_control(True)
-    assert app._sighting is not None and not app.pipeline.snapshot().enabled
-    app._sighting.close()  # Esc pula
-    assert app._sighting is None and app.pipeline.snapshot().enabled
-    app._choose_control(False)
-    app._choose_control(True)
-    assert app._sighting is None  # acabou de ajustar
-
-
-def test_ligar_oferece_o_olhar_uma_vez(app):
-    stream(app)
-    pump(lambda: app._streaming)
-    app.config.setup.eyes = False
-    app._choose_control(True)
-    assert app._sighting is not None and not app.pipeline.snapshot().enabled
-    app._sighting.close()
-    assert app.pipeline.snapshot().enabled and app._sighting is None
-    app._choose_control(False)
-    app._choose_control(True)
-    assert app._sighting is None and app.config.gestures.move == "hand"
+    assert app.config.setup.face and app.pipeline.snapshot().enabled
+    assert app.config.gestures.move == "hand"  # só conta; quem troca é a pessoa

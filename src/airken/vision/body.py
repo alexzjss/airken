@@ -33,6 +33,7 @@ _HEAD_MAX_AGE_S = 1.0  # por quanto tempo a cabeça vista pelo corpo ainda orien
 _DARK = 12  # brilho médio (0 a 255) de uma câmera tapada ou sem luz
 _FACE_LOST_S, _LOOK_AGAIN_S = 1.5, 1.0  # s sem rosto até procurar o corpo; s entre procuras
 HEAD_RATE = 30  # Hz
+STUBBORN = 6  # quadros sem rosto até procurar em outro lugar
 _NAMES = {"face": "do rosto", "pose": "do corpo"}
 
 Box = tuple[int, int, int, int]  # x0, y0, largura, altura em pixels
@@ -68,27 +69,6 @@ def expression(shapes) -> tuple[float, float]:
 _EYES = ((33, 133, 159, 145, 468), (362, 263, 386, 374, 473))
 
 
-def eye_shape(points: np.ndarray) -> tuple[float, ...]:
-    """Medidas de ``Face.eyes``; ``points`` em pixels da imagem sem espelhar."""
-    if len(points) < 478:
-        return ()
-    found: list[float] = []
-    for first, last, upper, lower, iris in _EYES:
-        across = points[last] - points[first]
-        wide = float(np.linalg.norm(across))
-        if wide < 1.0:
-            return ()
-        across = across / wide
-        down = np.array([-across[1], across[0]])
-        off = points[iris] - (points[first] + points[last]) / 2
-        found += (
-            -float(off @ across) / wide,  # sem espelhar, a direita da pessoa é a esquerda
-            float(off @ down) / wide,
-            float((points[lower] - points[upper]) @ down) / wide,
-        )
-    return tuple(found)
-
-
 def to_face(landmarks, matrix, box: Box, width: int, height: int) -> Face:
     """Converte o resultado obtido num recorte para o quadro inteiro, já espelhado."""
     points = np.array([(p.x, p.y) for p in landmarks], dtype=np.float64)
@@ -103,7 +83,6 @@ def to_face(landmarks, matrix, box: Box, width: int, height: int) -> Face:
         x=float(1.0 - (x0 + center[0] * w) / width),
         y=float((y0 + center[1] * h) / height),
         size=float((high[1] - low[1]) * h / height),
-        eyes=eye_shape(points * (w, h)),
     )
 
 
@@ -151,10 +130,10 @@ def face_box(head: tuple[float, float, float] | None, current: Box, width: int, 
     return (left, top, side, side)
 
 
-def eyes_box(head: tuple[float, float, float], current: Box) -> Box:
+def tight_box(head: tuple[float, float, float], current: Box) -> Box:
     """Recorte justo e sempre centrado no rosto, mesmo que saia da imagem.
 
-    A leitura da íris muda com o lugar e o tamanho do rosto no recorte; para comparar um quadro
+    O ângulo lido muda com o lugar e o tamanho do rosto no recorte; para comparar um quadro
     com outro, os dois ficam presos.
     """
     x, y, size = head
@@ -219,7 +198,7 @@ class BodyTracker:
         self._face_t = self._looked_t = 0.0
         self.people = 1  # corpos procurados; muda com ``set_reading``
         self.expressions = False  # lê piscadas e boca
-        self.sharp = False  # o olhar move o cursor: o rosto vai ao modelo sem encolher
+        self.sharp = False  # o rosto move o cursor: vai ao modelo sem encolher
         self.owner: tuple[float, float] | None = None  # cabeça de quem manda, espelhada
         self._rate = rate_hz
         self._made: dict[str, object] = {}  # com que opção cada modelo foi criado
@@ -264,12 +243,11 @@ class BodyTracker:
             self._latest = self.person = None
             self._condition.notify()
 
-    def set_reading(self, head: bool, people: int, eyes: bool = False) -> None:
-        """``head`` e ``eyes``: movem o cursor, então o rosto é lido no ritmo da câmera."""
+    def set_reading(self, face: bool, people: int) -> None:
+        """``face``: ele move o cursor, então é lido no ritmo da câmera."""
         with self._condition:
-            fast = head or eyes
-            self.expressions, self.people, self.sharp = fast, max(people, 1), eyes
-            self._period = 1.0 / max(HEAD_RATE if fast else self._rate, 0.1)
+            self.expressions, self.people, self.sharp = face, max(people, 1), face
+            self._period = 1.0 / max(HEAD_RATE if face else self._rate, 0.1)
             self._condition.notify()
 
     def close(self) -> None:
@@ -463,7 +441,7 @@ class BodyTracker:
                 head = (x, y, self._pose_head[1][2])
         if head is not None:
             sharp = self.sharp and self._face_head is not None
-            box = eyes_box(head, current) if sharp else face_box(head, current, width, height)
+            box = tight_box(head, current) if sharp else face_box(head, current, width, height)
         elif self._misses % 4 >= 2:  # sem pista: tenta também o miolo da imagem
             side = int(0.6 * min(width, height))
             box = ((width - side) // 2, (height - side) // 2, side, side)
@@ -474,7 +452,8 @@ class BodyTracker:
         if not result.face_landmarks or not result.facial_transformation_matrixes:
             self._misses += 1
             # Um erro só costuma ser o rastreio se reajustando ao recorte novo.
-            if self._misses >= 2:
+            # Trocar o recorte a cada erro só traz mais erros: com o rosto no cursor, insiste mais.
+            if self._misses >= (STUBBORN if self.sharp else 2):
                 self._face_head = None
             return None
         face = to_face(

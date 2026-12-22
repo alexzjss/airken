@@ -403,10 +403,12 @@ def _decode_command(name: str, values: dict) -> Command | None:
 
 def _decode_body(data: list) -> BodyFrame:
     t, aspect, face, pose = data
+    if face is not None:
+        face.pop("eyes", None)  # gravações até a 0.15
     return BodyFrame(
         t,
         aspect,
-        None if face is None else Face(**{**face, "eyes": tuple(face.get("eyes", ()))}),
+        None if face is None else Face(**face),
         None if pose is None else np.array(pose, dtype=np.float32).reshape(33, 3),
     )
 

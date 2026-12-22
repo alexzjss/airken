@@ -14,14 +14,13 @@ from typing import Literal
 from airken.big.body import Body, wrists
 from airken.big.hands import look
 from airken.big.head import DRAGGING, Head
-from airken.big.nod import HeadPointer
 from airken.big.palm import PalmGestures
 from airken.big.people import People
 from airken.big.two_hands import TwoHands
 from airken.config import BigConfig
 from airken.types import Action, BodyFrame, Command, Hand, HandFrame, Mode, Shortcut
 
-__all__ = ["BigGestures", "BigOutput", "HeadPointer", "People"]
+__all__ = ["BigGestures", "BigOutput", "People"]
 
 STALE = 0.5
 ASPECT_CHANGE = 0.02
@@ -61,6 +60,7 @@ class BigGestures:
         self._t = self._body_t = self._shortcut_t = -math.inf
         self._aspect: float | None = None
         self.crossing = False  # braços cruzados pausam mesmo com o resto do corpo desligado
+        self.arms_only = False  # o rosto é o mouse: palma erguida é só a mão pronta para clicar
         self._label = ""
         self._label_until = -math.inf
 
@@ -146,7 +146,7 @@ class BigGestures:
             commands += self._two.stop()
             self._two.reset()
 
-        if config.palm:
+        if config.palm and not self.arms_only:
             # Com a outra mão erguida e aberta, a palma parada é apoio, não "tocar/pausar"
             pair = any(s.hand is helper and s.f.upright > 0.3 and s.f.openness > 0.5 for s in seen)
             blocked = capture or pair or t - self._body.arm_t < ARM_TAIL

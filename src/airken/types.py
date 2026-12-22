@@ -50,12 +50,9 @@ class Face:
     x: float  # centro do rosto, imagem espelhada
     y: float
     size: float  # altura do rosto em alturas de imagem
-    # 0..1, só lidos quando a cabeça move o cursor
+    # 0..1, só lidos quando o rosto move o cursor
     blink: float = 0.0  # os dois olhos fechados
     mouth: float = 0.0  # boca aberta
-    # Olho direito e olho esquerdo: íris para a direita da pessoa, para baixo e abertura da
-    # pálpebra, em larguras do olho
-    eyes: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -408,7 +405,6 @@ class StageView:
     kind: Literal[
         "", "ring", "grid", "labels", "zone", "lens", "ask", "listen", "dial", "draw", "keys",
         "present", "space", "hub", "model", "help", "offer", "album", "place",
-        "closer",
     ] = ""  # fmt: skip
     title: str = ""
     center: tuple[float, float] = (0.5, 0.5)  # tela normalizada

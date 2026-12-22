@@ -352,7 +352,7 @@ def test_the_whole_walkthrough(panel):
     panel.start_setup()
     assert panel.views.currentWidget() is panel.setup and panel.setup_bar.isVisible()
     panel.setup.way_buttons["hand"].click()
-    assert panel.setup.step == "profile" and panel.config.setup.eyes
+    assert panel.setup.step == "profile" and panel.config.setup.face
     panel.setup.profile_buttons["desk"].click()
     assert profiles.match(panel.config) == "desk"
     assert panel.setup.step == "connect" and panel.views.currentWidget() is panel.body
@@ -372,38 +372,23 @@ def test_the_whole_walkthrough(panel):
     assert not panel.setup_bar.isVisible() and panel.tabs.isVisible()
 
 
-def test_the_walkthrough_with_the_eyes(panel):
-    practice, sight, setup = [], [], panel.setup
+def test_the_walkthrough_with_the_face(panel):
+    practice, setup = [], panel.setup
     setup.practice_requested.connect(practice.append)
-    setup.sight_requested.connect(lambda: sight.append(1))
     panel.config.big.arms = False
     panel.start_setup()
-    setup.way_buttons["eyes"].click()
+    setup.way_buttons["face"].click()
     assert setup.step == "connect" and panel.config.big.arms
-    assert panel.config.gestures.move == "hand"  # só muda depois de calibrar
+    assert panel.config.gestures.move == "face"
     stream(panel)
-    assert setup.step == "sight" and panel.trail.names == ("Jeito", "Celular", "Olhar", "Prática",
-                                                           "Pronto")  # fmt: skip
-    setup.sight_button.click()
-    assert sight == [1]
-    setup.sighted(False)
-    assert setup.step == "sight" and setup.sight_note.text()
-    stream(panel, "waiting")
-    assert setup.step == "connect"
-    stream(panel)
-    setup.sighted(True)
-    assert setup.step == "practice" and practice == [True]
+    assert setup.step == "practice" and practice == [True]  # nada para calibrar no caminho
+    assert panel.trail.names == ("Jeito", "Celular", "Prática", "Pronto")
     setup.leave_practice()
     assert setup.step == "done" and setup.done_parts[True].isVisible()
     assert not setup.done_parts[False].isVisible()
-
-
-def test_giving_up_on_the_eyes_goes_to_the_hand(panel):
-    stream(panel)
-    panel.start_setup()
-    panel.setup.way_buttons["eyes"].click()
-    panel.setup.hand_button.click()
-    assert panel.setup.step == "profile" and not panel.setup.eyes
+    setup.go("how")
+    setup.way_buttons["hand"].click()
+    assert setup.step == "profile" and panel.config.gestures.move == "hand"
 
 
 def test_losing_the_phone_goes_back_and_skipping_always_works(panel):

@@ -14,7 +14,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 import gesture_hands as sim
-from airken.big import HeadPointer, People
+from airken.big import People
 from airken.capture import CaptureServer
 from airken.config import BigConfig, CaptureConfig, ComfortConfig, Config, GestureConfig
 from airken.desktop import api as w
@@ -25,13 +25,9 @@ from airken.pipeline import Pipeline
 from airken.remote import ALLOWED, Remote
 from airken.types import (
     BodyFrame,
-    ButtonDown,
-    ButtonUp,
-    Face,
     FrameSlot,
     HandFrame,
     Mode,
-    MoveTo,
     ReleaseAll,
 )
 from airken.ui.panel import ControlPanel
@@ -143,110 +139,6 @@ def test_the_quick_test_gives_up_without_a_hand():
     assert steps == {"still", "failed"}
 
 
-# --- a cabeça ---
-
-
-class Head:
-    def __init__(self, **options):
-        self.pointer, self.t, self.options = HeadPointer(), 10.0, options
-        self.yaw = self.pitch = 0.0
-        self.out = []
-
-    def look(self, yaw=None, pitch=None, secs=0.3, blink=0.0, mouth=0.0):
-        yaw = self.yaw if yaw is None else yaw
-        pitch = self.pitch if pitch is None else pitch
-        steps, out = max(round(secs * 30), 1), []
-        for i in range(1, steps + 1):
-            self.t += 1 / 30
-            u = i / steps
-            face = Face(self.yaw + (yaw - self.yaw) * u, self.pitch + (pitch - self.pitch) * u,
-                        0, 0.5, 0.3, 0.2, blink, mouth)  # fmt: skip
-            body = BodyFrame(self.t, 16 / 9, face)
-            out += self.pointer.update(body, self.pointer.xy, **self.options)
-        self.yaw, self.pitch = yaw, pitch
-        self.out += out
-        return [type(c).__name__ + getattr(c, "button", "") for c in out if type(c) is not MoveTo]
-
-
-def test_turning_the_head_moves_and_stillness_does_not():
-    head = Head()
-    head.look()
-    assert head.pointer.xy == (0.5, 0.5)
-    rng = np.random.default_rng(1)
-    for _ in range(90):
-        head.look(rng.normal(0, 0.12), rng.normal(0, 0.12), secs=1 / 30)
-    assert np.hypot(head.pointer.xy[0] - 0.5, head.pointer.xy[1] - 0.5) < 0.012
-    head.look(10, 0, secs=0.3)
-    head.look(secs=0.3)
-    x, y = head.pointer.xy
-    assert x > 0.75 and abs(y - 0.5) < 0.03
-    head.look(10, 6, secs=0.3)
-    head.look(secs=0.2)
-    assert head.pointer.xy[1] < 0.35  # para cima
-
-
-def test_the_edge_recentres_the_head():
-    head = Head()
-    head.look()
-    head.look(40, secs=0.5)
-    assert head.pointer.xy[0] == 1.0
-    head.look(secs=0.3)
-    head.look(34, secs=0.25)
-    head.look(secs=0.2)
-    assert head.pointer.xy[0] < 0.95  # voltou na hora, sem desfazer o excesso
-
-
-def test_only_a_deliberate_blink_clicks_and_it_does_not_move():
-    head = Head()
-    head.look(5, secs=0.4)
-    head.look(secs=0.4)
-    before = head.pointer.xy
-    assert head.look(secs=0.15, blink=0.9) + head.look(secs=0.4) == []  # natural
-    assert head.look(pitch=-3, secs=0.5, blink=0.9) == []
-    assert head.look(pitch=0, secs=0.1) == ["ButtonDownleft", "ButtonUpleft"]
-    down = next(c for c in head.out if isinstance(c, ButtonDown))
-    assert (down.x, down.y) == pytest.approx(before, abs=0.01)
-
-
-def test_closing_the_eyes_for_long_rests_and_wakes():
-    head = Head()
-    head.look(secs=0.4)
-    assert head.look(secs=1.5, blink=0.9) + head.look(secs=0.2) == [] and head.pointer.asleep
-    spot = head.pointer.xy
-    head.look(20, secs=0.4)
-    assert head.look(secs=0.5, blink=0.9) + head.look(secs=0.2) == [] and head.pointer.xy == spot
-    head.look(secs=1.5, blink=0.9)
-    head.look(secs=0.5)
-    assert not head.pointer.asleep
-    head.look(26, secs=0.3)
-    assert head.pointer.xy != spot
-
-
-def test_an_open_mouth_is_the_right_button_and_talking_is_not():
-    head = Head()
-    head.look(secs=0.3)
-    for _ in range(6):
-        assert head.look(secs=0.14, mouth=0.6) + head.look(secs=0.1, mouth=0.1) == []
-    assert head.look(secs=0.9, mouth=0.7) == ["ButtonDownright", "ButtonUpright"]
-    hands = Head(clicks=False)  # quem clica é a mão
-    hands.look(secs=0.3)
-    assert hands.look(secs=0.9, mouth=0.7) + hands.look(secs=0.5, blink=0.9) + hands.look() == []
-
-
-def test_the_real_mouse_wins():
-    pointer = HeadPointer()
-
-    def at(t, yaw, real):
-        return pointer.update(BodyFrame(t, 16 / 9, Face(yaw, 0, 0, 0.5, 0.3, 0.2)), real)
-
-    at(1.0, 0, (0.2, 0.2))
-    assert pointer.xy == (0.2, 0.2)
-    at(1.03, 0, (0.8, 0.8))
-    for i in range(20):
-        assert at(1.1 + i / 30, i * 2, (0.8, 0.8)) == ()
-    assert pointer.xy == (0.8, 0.8)
-
-
 def test_both_eyes_count_for_a_blink():
     def shapes(**scores):
         return [SimpleNamespace(category_name=n, score=s) for n, s in scores.items()]
@@ -280,42 +172,6 @@ def piped(**comfort):
         comfort=ComfortConfig(**comfort),
     )  # fmt: skip
     return pipe, body
-
-
-def test_the_hand_clicks_where_the_head_points():
-    pipe, body = piped(head="hand")
-    hand, yaw, out = Sim(noise=0.0006), 0.0, []
-
-    def frame(pose, mix=0.0, target=None, turn=0.0, at=None):
-        nonlocal yaw
-        yaw += turn
-        hand.t += 1 / 30
-        body.now = BodyFrame(hand.t, 16 / 9, Face(yaw, 0, 0, 0.5, 0.3, 0.2))
-        found = hand.hand(pose, at or (0, 0), target, mix)
-        output = pipe._advance(HandFrame(0, hand.t, 16 / 9, (found,)))
-        out.extend(output.commands)
-        return output.state
-
-    for _ in range(30):
-        state = frame(OPEN)
-    for _ in range(12):
-        state = frame(LOOSE)
-    assert state.mode is Mode.POINTING
-    before = state.cursor
-    for i in range(15):
-        state = frame(LOOSE, at=(0.004 * i, 0))
-    assert state.cursor == pytest.approx(before, abs=0.005)  # a mão não arrasta o cursor
-    for _ in range(10):
-        state = frame(LOOSE, turn=1.0, at=(0.056, 0))
-    for _ in range(10):
-        state = frame(LOOSE, at=(0.056, 0))
-    assert state.cursor[0] > before[0] + 0.15 and not pipe.snapshot().paused
-    out.clear()
-    for mix in (0.2, 0.5, 0.8, 1, 1, 1, 0.6, 0.3, 0, 0, 0, 0):
-        frame(LOOSE, mix, LOOSE_TAP, at=(0.056, 0))
-    clicks = [c for c in out if isinstance(c, ButtonDown | ButtonUp)]
-    assert [type(c) for c in clicks] == [ButtonDown, ButtonUp]
-    assert clicks[0].x == pytest.approx(state.cursor[0], abs=0.01)
 
 
 # --- mais gente ---
@@ -529,12 +385,6 @@ def test_the_page_changes_the_settings(panel):
     page.owner.click()
     page.phone.click()
     assert config.gestures.steady == 0.4 and config.comfort.owner and config.comfort.phone
-    assert page.head_box.isHidden()
-    page.head.setCurrentIndex(1)
-    page.head.activated.emit(1)
-    page.head_speed.setValue(150)
-    assert config.comfort.head == "blink" and config.comfort.head_speed == 1.5
-    assert not page.head_box.isHidden() and "olhos" in page.head_help.text()
 
 
 def test_the_quick_test_uses_the_training_screen_and_can_be_undone(panel):
@@ -564,7 +414,7 @@ def test_the_quick_test_uses_the_training_screen_and_can_be_undone(panel):
 
 def test_comfort_survives_a_restart(tmp_path):
     config = Config()
-    config.comfort = replace(config.comfort, head="hand", phone=True)
+    config.comfort = replace(config.comfort, owner=True, phone=True)
     config.gestures.reach = 0.6
     config.save(tmp_path / "config.json")
     again = Config.load(tmp_path / "config.json")

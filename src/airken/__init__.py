@@ -1,3 +1,3 @@
 """Controle do Windows por gestos, com o celular como câmera."""
 
-__version__ = "0.15.1"
+__version__ = "0.16.0"

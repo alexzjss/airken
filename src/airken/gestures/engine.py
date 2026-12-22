@@ -159,7 +159,6 @@ class GestureEngine:
         self.start: tuple[float, float] = (0.5, 0.5)
         self.can_flick = False  # há elementos conhecidos na tela para onde pular
         self.can_step = False  # há bastante deles para andar só saltando
-        self.anchored = False  # outra coisa move o cursor; a mão só clica, rola e escolhe
         self.screen_aspect = 16 / 9
         self.last_press: tuple[float, float] | None = None  # dedos antes e no fundo do clique
         self._t = self._released_t = -math.inf
@@ -792,15 +791,13 @@ class GestureEngine:
 
     def _advance(self, t: float, factor: float = 1.0) -> None:
         speed = max(self.config.pointer_speed, 0.0) * factor
-        if self.anchored:
-            speed = 0.0
         aspect = max(self.screen_aspect, 0.1)
         direct = self.config.move in ("hand", "focus")
         self._pointer.follow(self._motion, t, speed, aspect, self._smoothing, self._steady, direct)
 
     @property
     def _hops(self) -> bool:
-        return self.can_step and self.config.move == "focus" and not self.anchored
+        return self.can_step and self.config.move == "focus"
 
     def _stepping(self, t: float) -> bool:
         return self._hops and not self._is_fine(t)
@@ -891,7 +888,7 @@ class GestureEngine:
 
         O cursor segue a mão o tempo todo, então um movimento longo não sente diferença.
         """
-        if self.anchored or not (self.can_flick and self.config.flick) or self._is_fine(t):
+        if not (self.can_flick and self.config.flick) or self._is_fine(t):
             self._stroke = None
             return False
         speed = self._motion.average_speed(FLICK_WINDOW)  # a filtrada atrasa demais

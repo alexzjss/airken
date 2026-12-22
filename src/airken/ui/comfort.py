@@ -1,10 +1,9 @@
-"""Conforto: ajustes para a mão de cada um, a cabeça como cursor, o celular e mais pessoas."""
+"""Conforto: ajustes para a mão de cada um, o celular e mais pessoas."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox,
     QHBoxLayout,
     QPushButton,
     QScrollArea,
@@ -19,21 +18,6 @@ from airken.gestures.comfort import describe
 from .gestures import label
 from .widgets import OptionSwitch
 
-HEADS = (
-    ("Desligada", "off", "O rosto não mexe no cursor."),
-    (
-        "Mover com a cabeça, clicar piscando",
-        "blink",
-        "Vire o rosto para mover. Feche os olhos por meio segundo para clicar e abra a boca por um "
-        "instante para o botão direito. Olhos fechados por mais de um segundo param e retomam.",
-    ),
-    (
-        "Mover com a cabeça, clicar com a mão",
-        "hand",
-        "Vire o rosto para mover. Mostre a palma e use os mesmos gestos de sempre para clicar, "
-        "rolar e abrir o anel. Olhos fechados por mais de um segundo param e retomam.",
-    ),
-)
 HAND = ("reach", "steady", "ease", "control_side")
 
 
@@ -101,24 +85,6 @@ class ComfortPage(QWidget):
     def _build_other(self) -> QVBoxLayout:
         column = QVBoxLayout()
         column.setSpacing(6)
-        column.addWidget(label("CABEÇA COMO CURSOR", "section"))
-        self.head = QComboBox()
-        self.head.setAccessibleName("Cabeça como cursor")
-        for text, value, _ in HEADS:
-            self.head.addItem(text, value)
-        self.head.activated.connect(self._on_head)
-        column.addWidget(self.head)
-        self.head_help = label("", "muted", wrap=True)
-        column.addWidget(self.head_help)
-        self.head_box = QWidget()
-        inner = QVBoxLayout(self.head_box)
-        inner.setContentsMargins(0, 6, 0, 0)
-        inner.setSpacing(6)
-        self.head_speed = self._slider(
-            inner, "Velocidade da cabeça", (40, 200), "comfort", "head_speed", ""
-        )
-        column.addWidget(self.head_box)
-        column.addSpacing(16)
         column.addWidget(label("OUTRAS PESSOAS E O CELULAR", "section"))
         self.owner = OptionSwitch(
             "Seguir só quem ligou o controle",
@@ -166,28 +132,18 @@ class ComfortPage(QWidget):
         self._loading = True
         for slider, value in (
             (self.reach, gestures.reach), (self.steady, gestures.steady),
-            (self.ease, gestures.ease), (self.head_speed, comfort.head_speed),
+            (self.ease, gestures.ease),
         ):  # fmt: skip
             slider.setValue(round(value * 100))
             slider.valueChanged.emit(slider.value())
-        self.head.setCurrentIndex(max(self.head.findData(comfort.head), 0))
         self.owner.setChecked(comfort.owner)
         self.phone.setChecked(comfort.phone)
         self._loading = False
-        self._show_head()
-
-    def _show_head(self) -> None:
-        self.head_help.setText(HEADS[self.head.currentIndex()][2])
-        self.head_box.setVisible(self.head.currentData() != "off")
 
     def _set(self, section: str, name: str, value: object) -> None:
         if not self._loading:
             setattr(getattr(self.config, section), name, value)
             self.changed.emit()
-
-    def _on_head(self) -> None:
-        self._show_head()
-        self._set("comfort", "head", self.head.currentData())
 
     # --- teste rápido ---
 

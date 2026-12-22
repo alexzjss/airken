@@ -9,10 +9,9 @@ from airken.config import BigConfig, GestureConfig, StageConfig
 from airken.desktop.shell import NullShell
 from airken.pipeline import Pipeline
 from airken.stage import Stage
-from airken.types import Action, BodyFrame, HandFrame, Shortcut
+from airken.types import Action, BodyFrame, Face, HandFrame, Shortcut
 from gesture_hands import FIST, OPEN, View, joints, render
-from test_eyes import IMAGE, Desk, calibrated
-from test_eyes import look as face
+from test_face import IMAGE, Desk
 
 SHOULDERS = np.array([(0.40, 0.55), (0.60, 0.55)])
 WIDE = 0.20 * IMAGE
@@ -94,7 +93,10 @@ def test_a_hand_thrown_up_open_and_pulled_down_closed():
     assert throws((FIST, 0.5, 0.3), (OPEN, 0.5, 0.4))[0] == []
 
 
-class Eyes:
+FRONT = Face(0.0, 0.0, 0.0, 0.5, 0.5, 0.14)
+
+
+class Camera:
     owner = None
     now = None
 
@@ -105,20 +107,24 @@ class Eyes:
 @pytest.fixture
 def rig():
     ran = []
-    source = Eyes()
+    source = Camera()
     pipe = Pipeline(
-        None, None, Desk(), GestureConfig(move="eyes"), big=BigConfig(head=False),
+        None, None, Desk(), GestureConfig(move="face"), big=BigConfig(head=False),
         stage=Stage(NullShell(), config=StageConfig()), body=source, on_pose=ran.append,
     )  # fmt: skip
-    pipe.sight, _ = calibrated()
     pipe.ran = ran
+    for i in range(45):  # um segundo olhando para o meio, antes de tudo
+        t = -1.0 + i / 30
+        source.now = BodyFrame(t, IMAGE, FRONT)
+        pipe._advance(HandFrame(i, t, IMAGE))
+    assert pipe._nose.ready
     return pipe
 
 
 def play(pipe, frames, hands=(), seeing=True):
     out = []
     for i, f in enumerate(frames):
-        who = face(0.5, 0.5) if seeing else None
+        who = FRONT if seeing else None
         pipe._body.now = BodyFrame(f.t, f.aspect, who, f.pose)
         frame = hands[i] if hands else HandFrame(i, f.t, f.aspect)
         out += pipe._advance(frame).commands
@@ -128,11 +134,11 @@ def play(pipe, frames, hands=(), seeing=True):
 SWEEP = ((0.8, REST, UP), (0.2, REST, (0.8, -0.15)), (0.4, REST, (0.8, -0.15)))
 
 
-def test_a_sweep_needs_eyes_on_the_screen(rig):
+def test_a_sweep_needs_the_face_on_the_screen(rig):
     assert play(rig, swing(*SWEEP)) == [Action.NEXT_WINDOW]
 
 
-def test_without_eyes_or_with_the_switch_off_nothing_happens(rig):
+def test_without_a_face_or_with_the_switch_off_nothing_happens(rig):
     assert play(rig, swing(*SWEEP), seeing=False) == []
     rig._big.config.arms = False
     assert play(rig, swing(*SWEEP)) == [] and rig.ran == []
@@ -145,10 +151,10 @@ def test_two_arms_carry_the_window(rig):
 
 
 @pytest.mark.parametrize("seeing", [True, False])
-def test_a_throw_needs_only_the_eyes(rig, seeing):
+def test_a_throw_needs_only_the_face(rig, seeing):
     hands = [hand(1 + i / 30, FIST, 0.6) for i in range(10)]
     hands += [hand(1.5 + i / 30, OPEN, 0.4) for i in range(12)]
     for f in hands:
-        rig._body.now = BodyFrame(f.t, IMAGE, face(0.5, 0.5) if seeing else None)
+        rig._body.now = BodyFrame(f.t, IMAGE, FRONT if seeing else None)
         rig._advance(f)
     assert rig.ran == (["here:maximize"] if seeing else [])

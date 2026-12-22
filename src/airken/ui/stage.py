@@ -137,8 +137,6 @@ class StageWindow(QWidget):
                 self._grid(painter, view)
             case "labels":
                 self._labels(painter, view)
-            case "closer":
-                self._closer(painter, view)
             case "zone":
                 self._zone(painter, view)
             case "offer":
@@ -364,71 +362,6 @@ class StageWindow(QWidget):
             painter.drawRoundedRect(tag, 4, 4)
             painter.setPen(theme.color(theme.BG if on else theme.TEXT))
             painter.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
-
-    def _closer(self, painter: QPainter, view: StageView) -> None:
-        """A segunda olhada: a região ampliada, ou os candidatos em cartões separados."""
-        picture, zoom = self._zoomed, view.reading == "zoom"
-        size = theme.SCALE
-
-        def source(x0: float, y0: float, x1: float, y1: float) -> QRectF:
-            wide, tall = picture.width(), picture.height()
-            return QRectF(x0 * wide, y0 * tall, (x1 - x0) * wide, (y1 - y0) * tall)
-
-        painter.fillRect(self.rect(), theme.color(theme.BG, 255 if zoom else 205))
-        if zoom and picture is not None:
-            painter.drawPixmap(QRectF(self.rect()), picture, source(*view.poses[0]))
-            holo.corners(painter, QRectF(self.rect()).adjusted(10, 10, -10, -10), 14, theme.ACCENT)
-        for index, box in enumerate(view.boxes):
-            rect, on = self._box(box), index == view.selected
-            if zoom:
-                painter.setBrush(theme.color(theme.ACCENT, 46 if on else 0))
-                painter.setPen(QPen(theme.color(theme.ACCENT, 255 if on else 90), 4 if on else 1))
-                painter.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), 8, 8)
-            else:
-                if on:
-                    holo.glow(painter, rect.center(), rect.width() * 0.62, theme.ACCENT, 90)
-                holo.glass(painter, rect, radius=18, alpha=250, on=on)
-                if picture is not None:
-                    self._piece(painter, rect.adjusted(16, 44, -16, -20), source, view.poses[index])
-            if view.sticky:
-                self._number(painter, rect, index + 1, on, zoom)
-            if on and view.progress > 0:
-                bar = QRectF(rect.left(), rect.bottom() + 6, rect.width() * view.progress, 5)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(theme.color(theme.ACCENT))
-                painter.drawRoundedRect(bar, 2.5, 2.5)
-        if zoom and view.selected < 0:
-            holo.ring(painter, self._at(*view.center), 22 * size, theme.ACCENT, 3)
-        elif not zoom:
-            top = self._box(view.boxes[0]).top()
-            line = QRectF(0, top - 62 * size, self.width(), 34 * size)
-            holo.write(painter, line, view.title, 24 * size)
-
-    def _piece(self, painter: QPainter, room: QRectF, source, part) -> None:
-        """O elemento como ele está na tela, com um pouco do que o cerca."""
-        x0, y0, x1, y1 = part
-        pad_y = 0.25 * (y1 - y0) + 0.004
-        pad_x = pad_y * self.height() / max(self.width(), 1)
-        found = source(max(x0 - pad_x, 0), max(y0 - pad_y, 0),
-                       min(x1 + pad_x, 1), min(y1 + pad_y, 1))  # fmt: skip
-        if found.isEmpty():
-            return
-        scale = min(room.width() / found.width(), room.height() / found.height(), 5.0)
-        place = QRectF(0, 0, found.width() * scale, found.height() * scale)
-        place.moveCenter(room.center())
-        painter.drawPixmap(place, self._zoomed, found)
-
-    def _number(self, painter: QPainter, rect: QRectF, n: int, on: bool, small: bool) -> None:
-        size = theme.SCALE * (20 if small else 28)
-        x, y = rect.left() - size / 2 if small else rect.left() + 12, rect.top()
-        y = max(y - size / 2, 0) if small else y + 10
-        tag = QRectF(min(max(x, 0), self.width() - size), y, size, size)
-        painter.setPen(QPen(theme.color(theme.ACCENT, 230), 1))
-        painter.setBrush(theme.color(theme.ACCENT if on else theme.BG, 242))
-        painter.drawEllipse(tag)
-        painter.setFont(theme.font(round(size * 0.55), QFont.Weight.Bold))
-        painter.setPen(theme.color(theme.BG if on else theme.TEXT))
-        painter.drawText(tag, Qt.AlignmentFlag.AlignCenter, str(n))
 
     def _zone(self, painter: QPainter, view: StageView) -> None:
         rect = self._box(view.boxes[0]).adjusted(8, 8, -8, -8)

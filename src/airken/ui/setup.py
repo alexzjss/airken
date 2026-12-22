@@ -34,30 +34,28 @@ BY_HAND = {
     "how": "Jeito", "profile": "Uso", "connect": "Celular", "place": "Posição",
     "train": "Treino", "practice": "Prática", "done": "Pronto",
 }  # fmt: skip
-BY_EYES = {
-    "how": "Jeito", "connect": "Celular", "sight": "Olhar", "practice": "Prática", "done": "Pronto",
-}  # fmt: skip
+BY_FACE = {"how": "Jeito", "connect": "Celular", "practice": "Prática", "done": "Pronto"}
 WAYS = (
     profiles.Profile(
-        "eyes", "Olhos e braços", "Olhe para mirar. As mãos ficam livres",
-        ("Calibração de um minuto", "Clique com os dedos, o olhar ou uma piscada",
+        "face", "Rosto e mãos livres", "O cursor vai para onde seu rosto aponta",
+        ("Sem calibração: olhe um segundo e use", "Abra a boca ou feche a mão para clicar",
          "Braços trocam e movem janelas"),
-        "zoom", {},
+        "cursor", {},
     ),
     profiles.Profile(
         "hand", "Mão como cursor", "A mão erguida leva o cursor",
-        ("Mira mais fina, mas cansa mais", "Pinça para clicar, dois dedos para rolar",
+        ("O rosto fica livre, mas o braço cansa", "Pinça para clicar, dois dedos para rolar",
          "Anel de programas e ações"),
-        "cursor", {},
+        "take", {},
     ),
 )  # fmt: skip
 DONE = {
     True: (
-        "Ligue o Controle no alto da janela e olhe para a tela.",
+        "Ligue o Controle no alto da janela e olhe um segundo para o meio da tela.",
         ("close", "F8 para tudo na hora. Cruzar os braços pausa e retoma."),
-        ("zoom", "Ao ligar, três pontos em cinco segundos ajustam o olhar ao lugar do dia."),
-        ("mic", "Com os comandos falados ligados, dizer “clica” ou o número também vale."),
-        ("sliders", "Em Ajustes → Olhar você liga e desliga cada jeito de clicar."),
+        ("cursor", "O cursor saiu do lugar? Cruze os braços duas vezes e olhe para o meio."),
+        ("keyboard", "Teclado e mouse de verdade têm sempre a vez."),
+        ("sliders", "Em Ajustes → Rosto você muda a velocidade e o que clica."),
     ),
     False: (
         "Ligue o Controle no alto da janela e mostre a palma aberta.",
@@ -197,7 +195,6 @@ class SetupView(QWidget):
     practice_requested = Signal(bool)
     skip_requested = Signal()
     back_requested = Signal()
-    sight_requested = Signal()  # calibrar o olhar
     finished = Signal()
 
     def __init__(self, config: Config) -> None:
@@ -205,7 +202,7 @@ class SetupView(QWidget):
         self.config = config
         self.step = ""
         self.alone = False  # só a prática, fora do passo a passo
-        self.eyes = False  # o caminho escolhido
+        self.face = False  # o caminho escolhido
         self.fit = Fit()
         self._good_since: float | None = None
         column = QVBoxLayout(self)
@@ -213,14 +210,12 @@ class SetupView(QWidget):
         column.setSpacing(12)
         self.pages = QStackedWidget()
         self.how_page = self._build_how()
-        self.sight_page = self._build_sight()
         self.profile_page = self._build_profile()
         self.place_page = self._build_place()
         self.practice_page = self._build_practice()
         self.done_page = self._build_done()
         for page in (
-            self.how_page, self.profile_page, self.place_page, self.sight_page,
-            self.practice_page, self.done_page,
+            self.how_page, self.profile_page, self.place_page, self.practice_page, self.done_page,
         ):  # fmt: skip
             self.pages.addWidget(page)
         column.addWidget(self.pages, 1)
@@ -257,38 +252,11 @@ class SetupView(QWidget):
         row.setSpacing(12)
         self.way_buttons = {way.id: ProfileButton(way, large=True) for way in WAYS}
         for name, button in self.way_buttons.items():
-            button.clicked.connect(lambda _, n=name: self._choose_way(n == "eyes"))
+            button.clicked.connect(lambda _, n=name: self._choose_way(n == "face"))
             row.addWidget(button)
         column.addStretch(1)
         column.addLayout(row, 4)
         column.addStretch(1)
-        return page
-
-    def _build_sight(self) -> QWidget:
-        page, column = self._page(
-            "Ensine seu olhar",
-            "Uma tela cheia mostra se o celular está no lugar. Depois é só seguir um ponto por "
-            "um minuto.",
-        )
-        column.addStretch(1)
-        for glyph, text in (
-            ("phone", "Celular logo abaixo do meio da tela, em pé e reto para o seu rosto."),
-            ("expand", "A 40 a 60 cm de você: mais perto, mais preciso."),
-            ("sun", "Luz de frente no rosto. Sem uma janela clara atrás de você."),
-        ):
-            column.addLayout(_line(glyph, text))
-            column.addSpacing(8)
-        self.sight_note = label("", "hint", wrap=True)
-        self.sight_note.setStyleSheet("font-size: 16px;")
-        column.addWidget(self.sight_note)
-        column.addStretch(2)
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        self.hand_button = self._button("Usar a mão", lambda: self._choose_way(False))
-        self.sight_button = self._button("Começar", self.sight_requested, True)
-        buttons.addWidget(self.hand_button)
-        buttons.addWidget(self.sight_button)
-        column.addLayout(buttons)
         return page
 
     def _build_profile(self) -> QWidget:
@@ -372,7 +340,7 @@ class SetupView(QWidget):
     def _build_done(self) -> QWidget:
         page, column = self._page("Tudo pronto", "")
         self.done_parts = {}
-        for eyes, (first, *lines) in DONE.items():
+        for face, (first, *lines) in DONE.items():
             part = QWidget()
             inside = QVBoxLayout(part)
             inside.setContentsMargins(0, 0, 0, 0)
@@ -383,7 +351,7 @@ class SetupView(QWidget):
                 inside.addSpacing(8)
             inside.addStretch(2)
             column.addWidget(part, 1)
-            self.done_parts[eyes] = part
+            self.done_parts[face] = part
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         buttons.addWidget(self._button("Começar a usar", self.finish, True))
@@ -397,16 +365,11 @@ class SetupView(QWidget):
         if before == "practice" and step != "practice":
             self.practice_requested.emit(False)
         if step == "how":
-            self.eyes = self.config.gestures.move == "eyes"
+            self.face = self.config.gestures.move == "face" or not self.config.setup.done
             for name, button in self.way_buttons.items():
                 button.setChecked(self.config.setup.done and name == self.config.gestures.move)
             self.pages.setCurrentWidget(self.how_page)
-            self.way_buttons["eyes"].setFocus()
-        elif step == "sight":
-            self.sight_note.setText("")
-            self.sight_button.setText("Começar")
-            self.pages.setCurrentWidget(self.sight_page)
-            self.sight_button.setFocus()
+            self.way_buttons["face"].setFocus()
         elif step == "profile":
             current = profiles.match(self.config)
             for name, button in self.profile_buttons.items():
@@ -421,39 +384,29 @@ class SetupView(QWidget):
             self.pages.setCurrentWidget(self.practice_page)
             self.practice_requested.emit(True)
         elif step == "done":
-            for eyes, part in self.done_parts.items():
-                part.setVisible(eyes == self.eyes)
+            for face, part in self.done_parts.items():
+                part.setVisible(face == self.face)
             self.pages.setCurrentWidget(self.done_page)
         self.step_changed.emit(step)
 
     @property
     def path(self) -> dict[str, str]:
-        return BY_EYES if self.eyes else BY_HAND
+        return BY_FACE if self.face else BY_HAND
 
-    def _choose_way(self, eyes: bool) -> None:
-        self.eyes = eyes
-        self.config.setup.eyes = True  # já escolheu: não oferecer o olhar de novo ao ligar
-        if eyes:
+    def _choose_way(self, face: bool) -> None:
+        self.face = face
+        self.config.setup.face = True  # já escolheu: não oferecer de novo ao ligar
+        if face:
             self.config.big.arms = True  # os braços fazem parte deste jeito
-        else:
-            self.config.gestures.move = "hand"
+        self.config.gestures.move = "face" if face else "hand"
         self.profile_changed.emit()
-        self.go("connect" if eyes else "profile")
+        self.go("connect" if face else "profile")
 
     def connected(self) -> None:
-        self.go("sight" if self.eyes else "place")
-
-    def sighted(self, accepted: bool) -> None:
-        """A calibração fechou."""
-        if self.step != "sight":
-            return
-        if accepted:
-            self.go("practice")
-            return
-        self.sight_note.setText("O olhar não foi calibrado. Repita quando quiser, ou use a mão.")
-        self.sight_button.setText("Tentar de novo")
+        self.go("practice" if self.face else "place")
 
     def _choose(self, name: str) -> None:
+        self.face = False  # os perfis são da mão
         profiles.apply(self.config, name)
         self.profile_changed.emit()
         self.go("connect")
