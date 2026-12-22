@@ -20,6 +20,7 @@ from aiortc import (
 )
 
 from airken.capture import CaptureServer, server
+from airken.capture.pairing import Pairing
 from airken.config import CaptureConfig
 from airken.types import FrameSlot
 
