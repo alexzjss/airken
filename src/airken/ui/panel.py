@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from airken import profiles
+from airken import __version__, profiles
 from airken.catalog import GESTURES
 from airken.config import (
     AssistConfig,
@@ -35,6 +35,7 @@ from airken.config import (
     GestureConfig,
     PresenceConfig,
     StageConfig,
+    VisionConfig,
     VoiceConfig,
 )
 from airken.mine import Mine
@@ -42,10 +43,12 @@ from airken.types import CaptureStatus, EngineState, HandFrame, Mode, PipelineSt
 
 from . import theme
 from .gestures import GesturesPage
+from .learnt import LearntList
 from .live import LivePage
 from .screens import ordered_screens
 from .setup import STEPS as SETUP_STEPS
 from .setup import SetupView, Trail
+from .update import UpdateBar
 from .widgets import Emblem, OptionSwitch, QrView, Switch
 
 MODE_NAMES = {
@@ -65,6 +68,7 @@ LEARNING = (
     ("usual", "assist", "Lugares de costume", "Prefere onde você já clica em cada programa"),
     ("glance", "stage", "Começar onde olho", "Teste: o cursor nasce do lado do rosto"),
 )
+LIGHT = (("economy", "vision", "Modo econômico", "Sem mão à vista, o celular e o PC descansam"),)
 
 ASSISTANT = (
     ("pause", "presence", "Pausar ao sair", "Para a música ou o vídeo 10 s depois"),
@@ -83,11 +87,13 @@ SCREEN = (
     ("sounds", "stage", "Sons", "Um toque curto ao escolher ou cancelar"),
 )
 
+SWITCHES = (*LEARNING, *ASSISTANT, *SCREEN, *LIGHT)
 CHOSEN = tuple(name for gesture in GESTURES for name, _ in gesture.actions)
 # (campo de config.startup, título, explicação)
 DAILY = (
     ("with_windows", "Iniciar com o Windows", "Abre escondido, perto do relógio"),
     ("control_on_connect", "Ligar ao conectar", "O controle liga quando o celular conecta"),
+    ("updates", "Avisar de versão nova", "Pergunta ao GitHub duas vezes por dia"),
 )
 
 STATS = [
@@ -212,6 +218,10 @@ class ControlPanel(QMainWindow):
     startup_changed = Signal()
     voice_changed = Signal()
     forget_requested = Signal()
+    learnt_undone = Signal(str)
+    learn_again_requested = Signal()
+    update_requested = Signal()
+    update_check_requested = Signal()
     routine_requested = Signal(str, str)  # save, forget ou run; nome
     config_changed = Signal()
     closing = Signal()
@@ -245,6 +255,9 @@ class ControlPanel(QMainWindow):
         layout.addLayout(self._build_header())
         self.setup_bar = self._build_setup_bar()
         layout.addWidget(self.setup_bar)
+        self.update_bar = UpdateBar()
+        self.update_bar.accepted.connect(self.update_requested)
+        layout.addWidget(self.update_bar)
         self.body = QWidget()
         body = QHBoxLayout(self.body)
         body.setContentsMargins(0, 0, 0, 0)
@@ -472,7 +485,7 @@ class ControlPanel(QMainWindow):
         column.addSpacing(10)
         return box
 
-    def _add_switches(self, column: QVBoxLayout, heading: str, group) -> None:
+    def _add_switches(self, column: QVBoxLayout, heading: str, group, gap: int = 12) -> None:
         self._heading(column, heading)
         for name, section, title, help_text in group:
             switch = OptionSwitch(title, help_text)
@@ -481,7 +494,7 @@ class ControlPanel(QMainWindow):
             )
             column.addWidget(switch)
             self.shortcut_switches[name] = switch
-        column.addSpacing(12)
+        column.addSpacing(gap)
 
     def _build_features(self) -> QWidget:
         """O que o airken sabe fazer, para ligar e desligar."""
@@ -567,8 +580,14 @@ class ControlPanel(QMainWindow):
         for spec in SLIDERS:
             self._add_slider(column, spec)
 
-        self._add_switches(column, "PRECISÃO", LEARNING)
+        self._add_switches(column, "PRECISÃO", LEARNING, 4)
+        self.learnt = LearntList()
+        self.learnt.undone.connect(self.learnt_undone)
+        self.learnt.again.connect(self.learn_again_requested)
+        column.addWidget(self.learnt)
+        column.addSpacing(8)
         self._add_switches(column, "NA TELA", SCREEN)
+        self._add_switches(column, "DESEMPENHO", LIGHT)
 
         self._heading(column, "NO DIA A DIA")
         self.daily_switches: dict[str, OptionSwitch] = {}
@@ -599,6 +618,12 @@ class ControlPanel(QMainWindow):
         note = _label("Volta os ajustes e os recursos. Seu treino é mantido.", "muted", wrap=True)
         note.setStyleSheet("font-size: 11px;")
         column.addWidget(note)
+        column.addSpacing(12)
+        self.version_label = _label(f"airken {__version__}", "muted")
+        column.addWidget(self.version_label)
+        self.check_button = QPushButton("Procurar versão nova")
+        self.check_button.clicked.connect(self.update_check_requested)
+        column.addWidget(self.check_button)
         column.addStretch(1)
 
         app = QGuiApplication.instance()
@@ -681,7 +706,7 @@ class ControlPanel(QMainWindow):
             control.blockSignals(False)
             self.slider_values[name].setText(text(control.value() / scale))
         self.gestures_page.reload()
-        for name, section, *_ in (*LEARNING, *ASSISTANT, *SCREEN):
+        for name, section, *_ in SWITCHES:
             value = getattr(getattr(self.config, section), name)
             self.shortcut_switches[name].setChecked(value)
         self.voice_switch.setChecked(self.config.voice.enabled)
@@ -736,6 +761,9 @@ class ControlPanel(QMainWindow):
         self.voice_status.setText(text)
         self.voice_status.setVisible(bool(text))
 
+    def set_learnt(self, changes: list[tuple[str, str]], fixed: bool) -> None:
+        self.learnt.set_changes(changes if self.config.gestures.learn else [], fixed)
+
     def _on_daily(self, name: str, checked: bool) -> None:
         setattr(self.config.startup, name, checked)
         self.startup_changed.emit()
@@ -750,8 +778,9 @@ class ControlPanel(QMainWindow):
         for name, action in chosen.items():
             setattr(self.config.stage, name, action)
         defaults |= {"stage": StageConfig(), "presence": PresenceConfig(), "voice": VoiceConfig()}
+        defaults["vision"] = VisionConfig()
         self.config.presence.lock_minutes = defaults["presence"].lock_minutes
-        for name, section, *_ in (*LEARNING, *ASSISTANT, *SCREEN):
+        for name, section, *_ in SWITCHES:
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         self.reload_config()
         self._changed()
@@ -932,6 +961,7 @@ class ControlPanel(QMainWindow):
 
         limit = GOOD_FPS if self._slow_camera else SLOW_FPS
         self._slow_camera = status.phase == "streaming" and 0 < status.fps < limit
+        self._slow_camera = self._slow_camera and not status.resting
         self.dock.hint.setText(
             f"Câmera a {status.fps:.0f} quadros/s: mais luz de frente deixa o cursor mais fluido"
             if self._slow_camera

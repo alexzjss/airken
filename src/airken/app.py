@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import signal
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from airken import __version__
 from airken.companion import Companion
 from airken.config import Config, data_dir
 from airken.desktop import create_desktop, cursor_position, set_dpi_awareness
@@ -46,7 +48,7 @@ from airken.pipeline import Pipeline, Snapshot  # noqa: E402
 from airken.reminders import Reminders  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
 from airken.stage import Stage  # noqa: E402
-from airken.startup import set_start_with_windows  # noqa: E402
+from airken.startup import set_start_with_windows, wants_tray  # noqa: E402
 from airken.tutorial import Tutorial  # noqa: E402
 from airken.types import (  # noqa: E402
     CaptureStatus,
@@ -67,18 +69,19 @@ from airken.ui.screens import controlled_screen, ordered_screens  # noqa: E402
 from airken.ui.sounds import Sounds  # noqa: E402
 from airken.ui.stage import Lens, StageWindow  # noqa: E402
 from airken.ui.tray import Tray, make_icon  # noqa: E402
+from airken.update import PAGE, Release, Updater  # noqa: E402
 from airken.vision.body import BodyTracker  # noqa: E402
 from airken.vision.latency import FlashLatencyMeter  # noqa: E402
 from airken.vision.model import ensure_model  # noqa: E402
 from airken.vision.tracker import HandTracker  # noqa: E402
-from airken.voice import Voice  # noqa: E402
+from airken.voice import BRIDGE, Voice  # noqa: E402
 from airken.voice.speaker import Speaker  # noqa: E402
 
 VK_F9 = 0x78
 
 log = logging.getLogger("airken")
 
-POLL_MS = 8
+POLL_MS, POLL_IDLE_MS = 8, 33  # com a mão na tela; sem ela
 PREVIEW_SECONDS = 1 / 24
 STATS_SECONDS = 0.5
 CLICK_MS = 160  # do clique no campo até colar nele
@@ -88,6 +91,7 @@ SEEN_FRESH = 3.0  # s; sem notícia mais nova da câmera, não se sabe se há al
 LENS_WAIT, LENS_SECONDS = 0.25, 0.1  # s parado para abrir a lupa; s entre imagens dela
 LENS_STILL = 0.004  # alturas de tela
 LENS_TINY = 22  # px lógicos
+CHECK_SECONDS = 180.0
 LATENCY_FLASHES = 24
 LATENCY_MAX_SECONDS = 45
 
@@ -105,6 +109,9 @@ class App(QObject):
     received = Signal(str, str, object)
     scanned = Signal(object)
     speak_chosen = Signal(bool)
+    update_found = Signal(object)
+    update_status = Signal(str)
+    update_done = Signal(str)
 
     def __init__(self, config: Config) -> None:
         super().__init__()
@@ -170,6 +177,14 @@ class App(QObject):
             self.habit,
             lambda side: self.shell.run(f"look:{side}"),
             self.mine,
+            lambda resting: self.capture.rest(resting),
+            lambda: self.config.vision.economy,
+        )
+        self.updater = Updater(
+            data_dir() / "update",
+            self.update_found.emit,
+            self.update_status.emit,
+            self.update_done.emit,
         )
         places = QStandardPaths.StandardLocation
         folder = QStandardPaths.writableLocation(places.DownloadLocation) or str(data_dir())
@@ -261,6 +276,14 @@ class App(QObject):
         self.panel.routine_requested.connect(self._on_routine)
         self.panel.forget_requested.connect(self._forget_phones)
         self.panel.closing.connect(QApplication.quit)
+        self.panel.learnt_undone.connect(self._on_undo_learnt)
+        self.panel.learn_again_requested.connect(self._on_learn_again)
+        self.panel.update_requested.connect(self.updater.install)
+        self.panel.update_check_requested.connect(self._check_update)
+        queued = Qt.ConnectionType.QueuedConnection
+        self.update_found.connect(self._on_update, queued)
+        self.update_status.connect(self._on_update_status, queued)
+        self.update_done.connect(self._on_updated, queued)
         self.tray.show_requested.connect(self._show_panel)
         self.tray.toggle_requested.connect(self._toggle)
         self.tray.quit_requested.connect(QApplication.quit)
@@ -288,11 +311,13 @@ class App(QObject):
         self.body.start()
         self.pipeline.start()
         self.capture.start()
-        self._timer.start(POLL_MS)
+        self.updater.set_enabled(self.config.startup.updates)
+        self._timer.start(POLL_IDLE_MS)
 
     def stop(self) -> None:
         self.pipeline.set_enabled(False)  # fechar a gravação pode demorar
         self._timer.stop()
+        self.updater.close()
         self._set_recording(False)
         self.pipeline.stop()
         self.body.close()
@@ -568,8 +593,55 @@ class App(QObject):
         else:
             self.carrier.receive(image_item(scan.png(result.image), "Papel"), "Pronto para colar")
 
+    def _on_undo_learnt(self, part: str) -> None:
+        self.habit.undo(part)
+        self._show_learnt()
+        self.pipeline.set_gestures(self.config.gestures)
+
+    def _on_learn_again(self) -> None:
+        self.habit.learn_again()
+        self._show_learnt()
+
+    def _show_learnt(self) -> None:
+        self.panel.set_learnt(self.habit.changes(), bool(self.habit.learnt.fixed))
+
+    # --- versão nova ---
+
+    def _on_update(self, release: Release) -> None:
+        self.panel.update_bar.show_release(release.version, release.notes)
+
+    def _check_update(self) -> None:
+        self.panel.check_button.setEnabled(False)
+
+        def ask() -> None:
+            try:
+                text = "" if self.updater.check() else "Você já tem a versão mais nova"
+            except (OSError, ValueError):
+                text = "Não consegui falar com o GitHub"
+            self.update_status.emit(text and f"?{text}")
+
+        threading.Thread(target=ask, name="airken-check", daemon=True).start()
+
+    def _on_update_status(self, text: str) -> None:
+        """Com "?" na frente, é a resposta de quem apertou o botão de procurar."""
+        if text and not text.startswith("?"):
+            self.panel.update_bar.set_status(text)
+            return
+        self.panel.check_button.setEnabled(True)
+        self.panel.check_button.setText(text[1:] or "Procurar versão nova")
+
+    def _on_updated(self, error: str) -> None:
+        if not error:
+            QApplication.quit()
+        elif error == "page":
+            QDesktopServices.openUrl(QUrl(PAGE))
+            self.panel.update_bar.hide()
+        else:
+            self.panel.update_bar.fail(error)
+
     def _on_startup(self) -> None:
         self.config.save()
+        self.updater.set_enabled(self.config.startup.updates)
         try:
             set_start_with_windows(self.config.startup.with_windows)
         except OSError as error:
@@ -700,6 +772,7 @@ class App(QObject):
     def _poll(self) -> None:
         now = time.perf_counter()
         self._poll_overlay()
+        self._pace()
         if self.mark_hotkey and now - self._record_at >= STATS_SECONDS:
             self._record_at = now
             if not self.recorder.active:  # atingiu o limite de tempo
@@ -742,6 +815,15 @@ class App(QObject):
             self._stats_at = now
             self.panel.set_stats(snap.stats)
             self.panel.set_routines(list(self.shell.layouts()))
+            self._show_learnt()
+
+    def _pace(self) -> None:
+        """125 vezes por segundo só servem para um cursor em movimento."""
+        snap = self._last
+        active = snap.state.mode is not Mode.IDLE or snap.stage.kind or snap.practice
+        wanted = POLL_MS if active or snap.training else POLL_IDLE_MS
+        if self._timer.interval() != wanted:
+            self._timer.setInterval(wanted)
 
     def _poll_overlay(self) -> None:
         """O cursor exibido vem da saída a 120 Hz, não do quadro da câmera."""
@@ -880,9 +962,39 @@ def _setup_logging() -> None:
     )
     logging.basicConfig(
         level=logging.INFO,
-        handlers=[handler, logging.StreamHandler()],
+        # Sem console (pythonw ou instalado) não existe stderr
+        handlers=[handler, *([logging.StreamHandler()] if sys.stderr else [])],
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+
+
+def check(app: App, path: Path) -> None:
+    """``--check arquivo``: abre de verdade, espera ficar pronto, anota o que achou e fecha.
+
+    É como o GitHub confere que o instalador saiu inteiro antes de publicar a versão.
+    """
+    began, timer = time.perf_counter(), QTimer(app)
+
+    def look() -> None:
+        snap = app.pipeline.snapshot()
+        ready = snap.ready and app.capture.status.phase == "waiting"
+        if not (ready or snap.error or time.perf_counter() - began > CHECK_SECONDS):
+            return
+        timer.stop()
+        found = {
+            "version": __version__,
+            "ready": ready,
+            "error": snap.error or "",
+            "capture": app.capture.status.phase,
+            "targets": app.targets is not None,
+            "context": app.context is not None,
+            "bridge": BRIDGE.is_file(),
+        }
+        path.write_text(json.dumps(found), "utf-8")
+        QApplication.exit(0 if ready else 1)
+
+    timer.timeout.connect(look)
+    timer.start(200)
 
 
 def main() -> int:
@@ -892,7 +1004,12 @@ def main() -> int:
     qt.setQuitOnLastWindowClosed(False)
     signal.signal(signal.SIGINT, lambda *_: QApplication.quit())
     app = App(Config.load())
-    app.start(hidden="--tray" in sys.argv[1:])
+    arguments = sys.argv[1:]
+    checking = len(arguments) == 2 and arguments[0] == "--check"
+    if checking:
+        app.config.startup.updates = False
+        check(app, Path(arguments[1]))
+    app.start(hidden=checking or wants_tray(arguments))
     try:
         return qt.exec()
     finally:

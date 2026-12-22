@@ -4,8 +4,25 @@ import pytest
 
 import gesture_hands as sim
 from airken.config import GestureConfig
-from airken.gestures.habit import EASE_LEAST, SPEED_HIGH, SPEED_LOW, Habit, Learnt
-from airken.types import ButtonDown, ButtonUp, EngineState, Mode, MoveTo
+from airken.gestures.habit import (
+    EASE_LEAST,
+    FLICK_STEP,
+    RING_MOST,
+    SPEED_HIGH,
+    SPEED_LOW,
+    Habit,
+    Learnt,
+)
+from airken.types import (
+    ButtonDown,
+    ButtonUp,
+    EngineState,
+    Flick,
+    Mode,
+    MoveTo,
+    RingEnd,
+    RingStart,
+)
 
 ASPECT = 16 / 9
 CONFIG = GestureConfig()
@@ -171,3 +188,80 @@ def test_fine_aim_ends_when_the_hand_leaves_in_a_hurry():
     assert s.engine._state().fine
     s.go(to=(0.2, 0.0), secs=0.3)
     assert not s.engine._state().fine
+
+
+def flick(user, dx, away=0.0):
+    x, y = user.at
+    user.step((Flick(x, y, dx, 0.0, x + away, y),))
+    user.at = (min(max(x + away, 0.0), 1.0), y)
+
+
+def test_undone_flicks_ask_for_more_decision_and_good_ones_forgive():
+    user = User(habit := Habit())
+    for _ in range(4):
+        flick(user, 0.05, 0.3)
+        user.rest(5)
+        flick(user, -0.05, -0.3)  # ida e volta
+        user.rest(60)
+    assert habit.learnt.flick == pytest.approx(1 + 4 * FLICK_STEP)
+    flick(user, 0.05, 0.3)
+    user.at = (user.at[0] - 0.3, 0.5)
+    user.click()  # clicou onde estava antes
+    assert habit.learnt.flick == pytest.approx(1 + 5 * FLICK_STEP)
+    before = habit.learnt.flick
+    flick(user, 0.05, 0.3)
+    user.click()
+    assert habit.learnt.flick < before
+    assert habit.apply(CONFIG).flick_need == habit.learnt.flick
+
+
+def test_rings_opened_for_nothing_take_longer_to_open():
+    user = User(habit := Habit())
+    for _ in range(20):
+        user.step((RingStart(0.5, 0.5),))
+        user.step((RingEnd(0.002, 0.001),))
+    assert habit.learnt.ring == RING_MOST
+    user.step((RingStart(0.5, 0.5),))
+    user.step((RingEnd(0.03, 0.0),))
+    assert habit.learnt.ring < RING_MOST
+
+
+def test_clicking_right_beside_makes_the_cursor_steadier():
+    user = User(habit := Habit())
+
+    def aim(frames):  # um tremor comum, nem firme nem ruim
+        for i in range(frames):
+            user.at = (user.at[0] + (0.0006 if i % 2 else -0.0006), 0.5)
+            user.step((MoveTo(*user.at),))
+
+    for _ in range(4):
+        aim(40)
+        user.click()
+    assert habit.learnt.calm == 0
+    for _ in range(6):
+        aim(40)
+        user.click()
+        user.at = (user.at[0] + 0.01, 0.5)
+        aim(10)
+        user.click()
+    assert habit.learnt.calm == pytest.approx(0.06)
+
+
+def test_changes_are_told_and_what_is_undone_stays_undone(tmp_path):
+    habit = Habit(tmp_path / "habit.json")
+    assert habit.changes() == []
+    habit.learnt = Learnt(speed=0.85, ease=0.9, calm=0.1, flick=1.2, ring=1.3)
+    told = dict(habit.changes())
+    assert set(told) == {"speed", "click", "calm", "flick", "ring"}
+    assert told["speed"] == "Cursor 15% mais lento: você passava do ponto"
+    habit.undo("ring")
+    habit.undo("speed")
+    again = Habit(tmp_path / "habit.json")
+    assert again.learnt.speed == 1.0 and set(again.learnt.fixed) == {"ring", "speed"}
+    user = User(again)
+    for _ in range(5):
+        user.step((RingEnd(0.0, 0.0),))
+    assert again.learnt.ring == 1.0
+    again.learn_again()
+    user.step((RingEnd(0.0, 0.0),))
+    assert again.learnt.ring > 1.0

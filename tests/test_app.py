@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 import airken.app as module
 from airken.config import Config
 from airken.types import CaptureStatus, EngineState, Frame, HandFrame, Mode, Target
+from airken.update import Release
 
 
 class FakeTracker:
@@ -46,6 +47,7 @@ def app(tmp_path, monkeypatch):
     config = Config()
     config.capture.port = 0
     config.setup.done = True
+    config.startup.updates = False  # nenhum teste fala com a internet
     config.capture.host = "127.0.0.1"
     app = module.App(config)
     app.start()
@@ -249,3 +251,47 @@ def test_a_lupa_abre_sobre_um_botao_minusculo_sem_parar_o_resto(app, fine):
     assert app.lens.isVisible()
     app._poll_lens(EngineState(), None)
     assert not app.lens.isVisible()
+
+
+def test_o_que_foi_aprendido_aparece_e_pode_ser_desfeito(app):
+    app.habit.learnt.speed = 0.8
+    app._show_learnt()
+    panel = app.panel
+    assert not panel.learnt.isHidden()
+    panel.learnt.buttons["speed"].click()
+    assert app.habit.learnt.speed == 1.0 and panel.learnt.buttons == {}
+    panel.learnt.again_button.click()
+    assert app.habit.learnt.fixed == () and panel.learnt.isHidden()
+
+
+def test_versao_nova_avisa_e_fecha_para_instalar(app, monkeypatch):
+    bar, quits = app.panel.update_bar, []
+    monkeypatch.setattr(module.QApplication, "quit", lambda: quits.append(1))
+    monkeypatch.setattr(app.updater, "install", lambda: None)
+    app.update_found.emit(Release("9.0.0", "- Melhor"))
+    pump(lambda: not bar.isHidden())
+    assert "9.0.0" in bar.title.text()
+    bar.notes_button.click()
+    assert not bar.notes.isHidden()
+    bar.accept_button.click()
+    assert not bar.accept_button.isEnabled()
+    app._on_updated("Sem espaço")
+    assert bar.title.text() == "Sem espaço" and bar.accept_button.isEnabled() and not quits
+    app._on_updated("")
+    assert quits
+
+
+def test_procurar_versao_responde_no_proprio_botao(app, monkeypatch):
+    button = app.panel.check_button
+    monkeypatch.setattr(app.updater, "check", lambda: None)
+    button.click()
+    pump(button.isEnabled)
+    assert button.text() == "Você já tem a versão mais nova"
+
+    def fail():
+        raise OSError
+
+    monkeypatch.setattr(app.updater, "check", fail)
+    button.click()
+    pump(button.isEnabled)
+    assert "GitHub" in button.text()

@@ -76,13 +76,15 @@ class RedOnTop(VideoStreamTrack):
         return self.image
 
 
-async def _connect(capture, http, codec="video/H264", track=None):
+async def _connect(capture, http, codec="video/H264", track=None, prepare=None):
     base, headers = _split(capture)
     pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     track = track or RedOnTop()
     pc.addTrack(track)
     codecs = RTCRtpSender.getCapabilities("video").codecs
     pc.getTransceivers()[0].setCodecPreferences([c for c in codecs if c.mimeType == codec])
+    if prepare:
+        prepare(pc)
     await pc.setLocalDescription(await pc.createOffer())
     offer = pc.localDescription.sdp.replace(
         "a=sendrecv", "a=extmap:13 urn:3gpp:video-orientation\r\na=sendrecv"
@@ -124,6 +126,27 @@ async def test_streams_fresh_frames_and_reports_status(capture, codec):
                 await _until(lambda: capture.status.phase == "waiting")
                 track.paused = False
                 await _until(lambda: capture.status.phase == "streaming")
+        finally:
+            await pc.close()
+
+
+async def test_pc_asks_the_phone_for_fewer_frames(capture):
+    async with aiohttp.ClientSession() as http:
+        heard, opened = [], []
+
+        def prepare(pc):
+            channel = pc.createDataChannel("airken")
+            channel.on("open", lambda: opened.append(1))
+            channel.on("message", heard.append)
+
+        capture.rest(True)  # antes de haver celular: ele fica sabendo ao chegar
+        pc, *_ = await _connect(capture, http, prepare=prepare)
+        try:
+            await _until(lambda: heard == ['{"rest": true}'])
+            await _until(lambda: capture.status.phase == "streaming" and capture.status.resting)
+            capture.rest(False)
+            await _until(lambda: heard[-1] == '{"rest": false}')
+            await _until(lambda: not capture.status.resting)
         finally:
             await pc.close()
 

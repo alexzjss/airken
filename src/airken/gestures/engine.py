@@ -729,7 +729,7 @@ class GestureEngine:
             since = t - FLICK_LEAD
             before = float(np.linalg.norm(self._motion.velocity(since)))
             ready = self._return is None and t - self._flick_t > FLICK_AGAIN
-            if speed >= FLICK_ON and before < FLICK_REST and ready:
+            if speed >= FLICK_ON * self.config.flick_need and before < FLICK_REST and ready:
                 origin = next(np.array(p[1:]) for p in self._motion.trail if p[0] >= since - 1e-6)
                 self._stroke, self._stroke_peak = (t, origin, self._pointer.at(since)), speed
             return False
@@ -845,15 +845,16 @@ class GestureEngine:
             return
         self._release_t = t
         held = t - self._press_t
-        self._progress = min(held / RING_SECONDS, 1.0)
+        wait = RING_SECONDS * self.config.ring_need
+        self._progress = min(held / wait, 1.0)
         turn = self._twist.angle - self._turned
         far = _dist(self._motion.pos, self._hold_ref) >= RING_TRAVEL
         if opened:
             out.append(RingMove(*self._ring_moved(t), turn))
-        elif held >= RING_SECONDS or far or abs(turn) >= RING_TURN:
+        elif held >= wait or far or abs(turn) >= RING_TURN:
             # Quem já sabe para onde vai não espera: o percurso feito até aqui conta
             self._ring_at = self._hold_ref
-            if held >= RING_SECONDS:
+            if held >= wait:
                 self._ring_at = self._motion.pos
             out.append(RingStart(*self._xy()))
             out.append(RingMove(*self._ring_moved(t), turn))

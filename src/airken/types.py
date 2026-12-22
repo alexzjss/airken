@@ -298,6 +298,7 @@ class CaptureStatus:
     width: int = 0
     height: int = 0
     fps: float = 0.0
+    resting: bool = False  # o próprio airken pediu menos quadros: não é falta de luz
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,6 +307,7 @@ class PipelineStats:
     inference_ms: float = 0.0  # mediana
     pipeline_ms: float = 0.0  # mediana, de Frame.t_recv até o comando executado
     delegate: str = ""  # "GPU" ou "CPU"
+    resting: bool = False  # sem mão há um tempo: olhando poucas vezes por segundo
 
 
 class Scene(Enum):

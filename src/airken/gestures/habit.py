@@ -1,12 +1,14 @@
 """Aprende com o uso: ajusta pinça, velocidade e estabilidade aos poucos, dentro de limites curtos.
 
-Três sinais, todos tirados do que a pessoa já faz:
+Os sinais são todos tirados do que a pessoa já faz:
 - como os dedos fecham nos cliques que deram certo (o perfil da mão muda com postura e cansaço);
 - pinças que quase valeram e foram repetidas logo em seguida;
-- quanto o cursor passa do ponto, ou para antes dele, nos trajetos que terminam em clique.
+- quanto o cursor passa do ponto, ou para antes dele, nos trajetos que terminam em clique;
+- cliques refeitos logo ao lado, petelecos desfeitos e anéis abertos e largados sem escolha.
 
 O que é aprendido multiplica os ajustes escolhidos no painel, nunca os substitui, e fica em
-``habit.json``: poucos números, nenhum lugar da tela.
+``habit.json``: poucos números, nenhum lugar da tela. A pessoa vê cada mudança em ``changes`` e
+pode desfazê-la; o que foi desfeito não volta a ser aprendido até ela pedir.
 """
 
 from __future__ import annotations
@@ -21,7 +23,18 @@ from pathlib import Path
 
 from airken.config import GestureConfig
 from airken.gestures.pinch import LEVEL
-from airken.types import ButtonDown, ButtonUp, Command, EngineState, Mode, MoveTo, ReleaseAll
+from airken.types import (
+    ButtonDown,
+    ButtonUp,
+    Command,
+    EngineState,
+    Flick,
+    Mode,
+    MoveTo,
+    ReleaseAll,
+    RingEnd,
+    RingStart,
+)
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +50,12 @@ PAUSED, PAUSE = 0.012, 0.20  # alturas e s: cursor parado
 LONGEST = 2.5  # s
 QUIET, SHAKY = 0.0012, 0.0035  # alturas por quadro, no quarto de segundo antes do clique
 CALM_STEP, CALM_MOST = 0.02, 0.25
+MISSED, MISSED_FAR, MISSED_WAIT = 0.008, 0.03, 1.0  # alturas e s: clicou ao lado e refez
+UNDONE = 1.6  # s para voltar atrás num peteleco
+FLICK_STEP, FLICK_MOST = 0.04, 1.4
+RING_EMPTY = 0.010  # m; o anel fechou sem a mão ter ido a lugar nenhum
+RING_STEP, RING_MOST = 0.05, 1.5
+NEED_BACK = 0.004  # a cada peteleco ou anel que serviu
 
 
 @dataclass(slots=True)
@@ -47,6 +66,21 @@ class Learnt:
     speed: float = 1.0
     calm: float = 0.0  # soma à estabilidade
     clicks: int = 0
+    flick: float = 1.0  # mais = o peteleco precisa ser mais decidido
+    ring: float = 1.0  # mais = o anel demora mais a abrir
+    fixed: tuple[str, ...] = ()  # o que a pessoa desfez e não quer que mude
+
+
+# O que a pessoa vê como uma coisa só, com os valores neutros
+PARTS = {
+    "speed": {"speed": 1.0},
+    "click": {"ease": 1.0, "opened": 0.0, "closed": 0.0},
+    "calm": {"calm": 0.0},
+    "flick": {"flick": 1.0},
+    "ring": {"ring": 1.0},
+}
+PART_OF = {name: part for part, values in PARTS.items() for name in values}
+NOTICE = 0.03  # mudança menor que isso ninguém sente
 
 
 class Habit:
@@ -61,6 +95,8 @@ class Habit:
         self._opened = False
         self._trip: deque[tuple[float, float, float]] = deque(maxlen=600)  # t e cursor (alturas)
         self._down: tuple[float, float] | None = None
+        self._last_click = self._flicked = (-math.inf, 0.0, 0.0)  # t e lugar (alturas)
+        self._stroke = (0.0, 0.0)
         self._load()
 
     def apply(self, config: GestureConfig) -> GestureConfig:
@@ -81,7 +117,44 @@ class Habit:
             pinch_closed=closed,
             pointer_speed=config.pointer_speed * known.speed,
             smoothing=min(max(config.smoothing + known.calm, 0.0), 1.0),
+            flick_need=known.flick,
+            ring_need=known.ring,
         )
+
+    def changes(self) -> list[tuple[str, str]]:
+        """O que está diferente dos ajustes escolhidos: (parte, frase pronta)."""
+        known, found = self.learnt, []
+        if abs(known.speed - 1) >= NOTICE:
+            slower = known.speed < 1
+            why = "você passava do ponto" if slower else "faltava alcance"
+            change = f"Cursor {abs(known.speed - 1):.0%} mais {'lento' if slower else 'rápido'}"
+            found.append(("speed", f"{change}: {why}"))
+        if known.ease <= 1 - NOTICE:
+            found.append(("click", "Clique mais fácil: algumas pinças não valiam"))
+        elif abs(known.opened) + abs(known.closed) >= NOTICE:
+            found.append(("click", "Pinça ajustada ao jeito da sua mão"))
+        if known.calm >= NOTICE:
+            found.append(("calm", "Cursor mais firme: a mão tremia ao mirar"))
+        if known.flick >= 1 + NOTICE:
+            found.append(("flick", "Peteleco mais exigente: alguns saíam sem querer"))
+        if known.ring >= 1 + NOTICE:
+            found.append(("ring", "Anel demora mais a abrir: às vezes abria à toa"))
+        return found
+
+    def undo(self, part: str) -> None:
+        for name, value in PARTS[part].items():
+            setattr(self.learnt, name, value)
+        self.learnt.fixed = tuple({*self.learnt.fixed, part})
+        self.save()
+
+    def learn_again(self) -> None:
+        """O que foi desfeito volta a poder mudar."""
+        self.learnt.fixed = ()
+        self.save()
+
+    def _learn(self, name: str, value: float) -> None:
+        if PART_OF[name] not in self.learnt.fixed:
+            setattr(self.learnt, name, value)
 
     def watch(
         self,
@@ -96,10 +169,18 @@ class Habit:
         mudou o bastante para valer reaplicar."""
         if not config.learn:
             return False
-        before = self.learnt.clicks
+        before = (self.learnt.clicks, self.learnt.flick, self.learnt.ring)
         for command in commands:
             match command:
+                case Flick():
+                    self._judge_flick(t, command, aspect)
+                case RingStart():
+                    self._down = None
+                case RingEnd(dx, dy):
+                    empty = math.hypot(dx, dy) < RING_EMPTY
+                    self._need("ring", empty, RING_STEP, RING_MOST)
                 case ButtonDown(x, y, "left"):
+                    self._judge_click(t, (x * aspect, y))
                     self._retry(t, (x * aspect, y))
                     self._reach((x * aspect, y))
                     self._down = (x, y)
@@ -116,7 +197,34 @@ class Habit:
                     self._trip.clear()
                     self._down = None
         self._try(t, state, aspect)
-        return self.learnt.clicks != before
+        return (self.learnt.clicks, self.learnt.flick, self.learnt.ring) != before
+
+    # --- voltar atrás ---
+
+    def _need(self, name: str, wrong: bool, step: float, most: float) -> None:
+        value = getattr(self.learnt, name)
+        self._learn(name, min(value + step, most) if wrong else max(value - NEED_BACK, 1.0))
+
+    def _judge_flick(self, t: float, flick: Flick, aspect: float) -> None:
+        since, *_ = self._flicked
+        (ax, ay), (bx, by) = self._stroke, (flick.dx, flick.dy)
+        size = math.hypot(ax, ay) * math.hypot(bx, by)
+        if t - since < UNDONE and size > 0 and (ax * bx + ay * by) / size < -0.7:
+            self._need("flick", True, FLICK_STEP, FLICK_MOST)
+            self._flicked = (-math.inf, 0.0, 0.0)  # ida e volta contam uma vez só
+            return
+        self._flicked, self._stroke = (t, flick.x * aspect, flick.y), (flick.dx, flick.dy)
+
+    def _judge_click(self, t: float, spot: tuple[float, float]) -> None:
+        since, *origin = self._flicked
+        if t - since < UNDONE:
+            # Clicar de onde o peteleco partiu é desfazê-lo; em outro lugar, ele serviu
+            self._need("flick", math.dist(origin, spot) < NEAR, FLICK_STEP, FLICK_MOST)
+        self._flicked = (-math.inf, 0.0, 0.0)
+        last, *where = self._last_click
+        if t - last < MISSED_WAIT and MISSED < math.dist(where, spot) < MISSED_FAR:
+            self._learn("calm", min(self.learnt.calm + CALM_STEP / 2, CALM_MOST))
+        self._last_click = (t, *spot)
 
     def save(self) -> None:
         if self._path is None or self.learnt == self._saved:
@@ -136,10 +244,12 @@ class Habit:
             return
         try:
             data = json.loads(self._path.read_text("utf-8"))
-            values = {f.name: float(data[f.name]) for f in fields(Learnt) if f.name in data}
+            fixed = data.get("fixed", ())
+            names = [f.name for f in fields(Learnt) if f.name in data and f.name != "fixed"]
+            values = {name: float(data[name]) for name in names}
             if all(math.isfinite(v) for v in values.values()):
                 values["clicks"] = int(values.get("clicks", 0))
-                self.learnt = Learnt(**values)
+                self.learnt = Learnt(**values, fixed=tuple(p for p in fixed if p in PARTS))
                 self._limit(GestureConfig())
         except (OSError, ValueError, TypeError, AttributeError):
             log.warning("Aprendizado ilegível; começando do zero")
@@ -163,15 +273,17 @@ class Habit:
     def _retry(self, t: float, spot: tuple[float, float]) -> None:
         almost, self._almost = self._almost, None
         if almost and t - almost[0] < AGAIN and math.dist(almost[1], spot) < NEAR:
-            self.learnt.ease = max(self.learnt.ease - EASE_STEP, EASE_LEAST)
+            self._learn("ease", max(self.learnt.ease - EASE_STEP, EASE_LEAST))
         else:
-            self.learnt.ease = min(self.learnt.ease + EASE_BACK, 1.0)
+            self._learn("ease", min(self.learnt.ease + EASE_BACK, 1.0))
 
     def _clicked(self, press: tuple[float, float], config: GestureConfig) -> None:
-        peak, low = press
-        self.learnt.clicks += 1
-        self.learnt.opened += PROFILE_RATE * (peak - config.pinch_open - self.learnt.opened)
-        self.learnt.closed += PROFILE_RATE * (low - config.pinch_closed - self.learnt.closed)
+        (peak, low), known = press, self.learnt
+        known.clicks += 1
+        ahead = PROFILE_RATE * (peak - config.pinch_open - known.opened)
+        self._learn("opened", known.opened + ahead)
+        ahead = PROFILE_RATE * (low - config.pinch_closed - known.closed)
+        self._learn("closed", known.closed + ahead)
         self._limit(config)
 
     def _limit(self, config: GestureConfig) -> None:
@@ -182,6 +294,8 @@ class Habit:
         known.ease = min(max(known.ease, EASE_LEAST), 1.0)
         known.speed = min(max(known.speed, SPEED_LOW), SPEED_HIGH)
         known.calm = min(max(known.calm, -CALM_MOST), CALM_MOST)
+        known.flick = min(max(known.flick, 1.0), FLICK_MOST)
+        known.ring = min(max(known.ring, 1.0), RING_MOST)
 
     # --- velocidade e tremor ---
 
@@ -214,11 +328,11 @@ class Habit:
             elif rising and speed < 0.20 * top:
                 rising = False
         if past > PAST:
-            self.learnt.speed = max(self.learnt.speed - SPEED_STEP, SPEED_LOW)
+            self._learn("speed", max(self.learnt.speed - SPEED_STEP, SPEED_LOW))
         elif past < PAST / 3 and runs >= SHORT:
-            self.learnt.speed = min(self.learnt.speed + SPEED_STEP, SPEED_HIGH)
+            self._learn("speed", min(self.learnt.speed + SPEED_STEP, SPEED_HIGH))
         else:  # trajeto limpo: o que foi mudado por acaso volta devagar
-            self.learnt.speed += SPEED_BACK * (1 - self.learnt.speed)
+            self._learn("speed", self.learnt.speed + SPEED_BACK * (1 - self.learnt.speed))
 
     def _tremble(self, trip: list[tuple[float, float, float]]) -> None:
         last = [p for p in trip if p[0] > trip[-1][0] - 0.25]
@@ -231,9 +345,9 @@ class Habit:
         ]
         level = sorted(shake)[len(shake) // 2]
         if level > SHAKY:
-            self.learnt.calm = min(self.learnt.calm + CALM_STEP, CALM_MOST)
+            self._learn("calm", min(self.learnt.calm + CALM_STEP, CALM_MOST))
         elif level < QUIET and self.learnt.calm > 0:
-            self.learnt.calm = max(self.learnt.calm - CALM_STEP / 2, 0.0)
+            self._learn("calm", max(self.learnt.calm - CALM_STEP / 2, 0.0))
 
 
 def _last_reach(trip: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:

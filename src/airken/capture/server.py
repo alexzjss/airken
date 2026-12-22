@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import ipaddress
+import json
 import logging
 import secrets
 import threading
@@ -49,6 +50,7 @@ SECURITY_HEADERS = {
 MAX_BODY = 64 * 1024
 PORT_ATTEMPTS = 10
 STALL_SECONDS = 2.0
+PACE_SETTLES = 2.0  # s até a taxa medida voltar ao normal depois de acordar
 CONNECT_SECONDS = 15.0  # sem imagem por tanto tempo, a conexão é descartada
 ANSWER_SECONDS = 10.0
 COOKIE = "airken"
@@ -93,6 +95,8 @@ class CaptureServer:
         self._stopping: asyncio.Event | None = None
         self._ready = threading.Event()
         self._session: PhoneSession | None = None
+        self._resting = False
+        self._woke = 0.0
         # Criados a cada execução, já dentro do loop.
         self._converter: Converter
         self._offer_lock: asyncio.Lock
@@ -130,6 +134,22 @@ class CaptureServer:
         rest = (old for old in self._outbox if replace(old, id=item.id) != item)
         self._outbox = (item, *rest)[:MAX_OUTBOX]
         return True
+
+    def rest(self, resting: bool) -> None:
+        """Pede ao celular poucos quadros (ou todos): sem mão à vista, a bateria agradece."""
+        self._resting = resting
+        if not resting:
+            self._woke = time.perf_counter()
+        loop = self._loop
+        if loop is not None:
+            try:
+                loop.call_soon_threadsafe(self._send_pace)
+            except RuntimeError:  # o loop já fechou
+                pass
+
+    def _send_pace(self) -> None:
+        if self._session is not None:
+            self._session.send(json.dumps({"rest": self._resting}))
 
     async def _forget(self) -> None:
         self._outbox = ()
@@ -332,6 +352,7 @@ class CaptureServer:
             width=session.width,
             height=session.height,
             fps=fps,
+            resting=self._resting or time.perf_counter() - self._woke < PACE_SETTLES,
         )
 
     async def _drop_session(self) -> None:
@@ -512,7 +533,11 @@ class CaptureServer:
             if token != self._pairing.token:  # "esquecer" no meio da negociação
                 raise web.HTTPForbidden(text="token inválido")
             await self._drop_session()
-            session = PhoneSession(self._converter, lambda: self._first_frame(session))
+            session = PhoneSession(
+                self._converter,
+                lambda: self._first_frame(session),
+                on_channel=self._send_pace,
+            )
             try:
                 answer = await asyncio.wait_for(session.answer(offer), ANSWER_SECONDS)
             except Exception:

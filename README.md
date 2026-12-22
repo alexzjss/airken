@@ -24,11 +24,13 @@ Feito para dois momentos em que esticar a mão até o mouse atrapalha:
 
 ## Começar
 
-Você precisa de Windows 10 ou 11 (64 bits), [Python 3.12](https://www.python.org/downloads/) e um
-Android ou iPhone na mesma rede Wi-Fi.
+Você precisa de Windows 10 ou 11 (64 bits) e um Android ou iPhone na mesma rede Wi-Fi.
 
-1. Rode `instalar.bat` (só na primeira vez; precisa de internet).
-2. Rode `iniciar.bat`. Se o Firewall do Windows perguntar, permita o Python em **redes privadas**.
+1. Baixe e abra o
+   [instalador](https://github.com/alexzjss/airken/releases/latest/download/airken-instalador.exe). Ele
+   não tem assinatura paga, então o Windows pode avisar: *Mais informações → Executar assim mesmo*. Se
+   preferir rodar pelo código, veja [Desenvolvimento](#desenvolvimento).
+2. O airken abre sozinho. Se o Firewall do Windows perguntar, permita em **redes privadas**.
 3. Leia o QR code com a câmera do celular e abra o link. O navegador avisa sobre o certificado,
    porque ele é criado no seu próprio PC. No Safari: *Mostrar detalhes → visitar este site*.
    No Chrome: *Avançado → continuar*.
@@ -49,7 +51,13 @@ Em **Ajustes → No dia a dia**, o airken pode iniciar com o Windows e
 ligar o controle quando o celular conectar.
 
 **F8 para tudo na hora.** O controle começa desligado, a menos que você peça o contrário nos ajustes,
-e se desliga se o celular cair. Para atualizar, rode `atualizar.bat`.
+e se desliga se o celular cair.
+
+**Atualizar.** Quando sai uma versão nova, o painel avisa, mostra o que mudou e instala com um clique. O
+arquivo baixado é conferido antes de abrir. Seus gestos e ajustes ficam.
+
+**Ele aprende com você.** Cliques refeitos, petelecos desfeitos e anéis abertos à toa ajustam o controle
+aos poucos. Cada mudança aparece em **Ajustes → Precisão**, com um botão para desfazer.
 
 ## Gestos
 
@@ -238,12 +246,15 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 
 - O que você copia, só quando você pede para pegar ou mandar. A bandeja fica na memória e some ao fechar.
 
-Nada disso sai do PC, a não ser o que você mesmo manda para o seu celular, pela rede local. No disco ficam só números e nomes de programas, sem títulos nem textos:
+Nada disso sai do PC, a não ser o que você mesmo manda para o seu celular, pela rede local. O airken só
+fala com a internet para baixar o modelo que reconhece mãos e para perguntar ao GitHub se há versão nova,
+sem mandar nada sobre você; a pergunta se desliga em **Ajustes**. No disco ficam só números e nomes de programas, sem títulos nem textos:
 
 - os programas mais usados e os arranjos salvos (`menus.json`);
 - em que ponto da janela de cada programa você costuma clicar, para a mira preferir esses lugares
   (`places.json`);
-- como você pinça e se o cursor passa do ponto, para ajustar o clique e a velocidade (`habit.json`);
+- como você pinça, se o cursor passa do ponto e o que você desfaz, para ajustar o controle
+  (`habit.json`);
 - quais dicas de gesto já foram aprendidas (`hints.json`);
 - os gestos que você ensinou, como medidas da mão, e o que cada um faz em cada programa (`mine.json`).
 
@@ -273,6 +284,10 @@ luz faz a câmera reduzir os quadros por segundo) e confira se o processador mos
 ```powershell
 .venv\Scripts\python -m airken.vision.bench
 ```
+
+Sem mão à vista por alguns segundos, o airken descansa: olha umas 12 vezes por segundo e pede ao celular
+que mande menos vídeo. Num teste, o uso do processador caiu de 98% para 22% de um núcleo. Ele volta ao
+normal na primeira imagem com uma mão.
 
 ## Limites
 
@@ -308,8 +323,14 @@ Os módulos em `src/airken` não importam uns aos outros: conversam pelos tipos 
 
 ## Desenvolvimento
 
+Com o [Python 3.12](https://www.python.org/downloads/) instalado, `instalar.bat` prepara a pasta,
+`iniciar.bat` abre e `atualizar.bat` busca a versão mais nova.
+
 ```powershell
 .venv\Scripts\python -m pip install -e .[dev]
 .venv\Scripts\python -m pytest
 .venv\Scripts\python -m ruff check
 ```
+
+Para publicar uma versão, mude o número em `src/airken/__init__.py` e escreva o que mudou em
+`NOVIDADES.md`: o GitHub monta o instalador, confere se ele abre e publica.

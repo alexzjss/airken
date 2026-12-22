@@ -232,3 +232,47 @@ def test_slot_guarda_so_o_mais_novo():
     slot.put(frame(2))
     assert slot.take(0).seq == 2
     assert slot.take(0) is None
+
+
+def test_rests_without_a_hand_and_wakes_with_one(monkeypatch):
+    from airken.types import Hand
+
+    class Tracker(FakeTracker):
+        hands, count = (), 0
+
+        def process(self, frame):
+            self.count += 1
+            return HandFrame(frame.seq, frame.t_recv, 16 / 9, self.hands)
+
+    asked, on = [], [True]
+    pipe = Pipeline(
+        None, None, FakeDesktop(), GestureConfig(), on_rest=asked.append, economy=lambda: on[0]
+    )
+    pipe._seen_t = 0.0
+    tracker, image, n = Tracker(), np.zeros((9, 16, 3), np.uint8), 0
+
+    def go(seconds):
+        nonlocal n
+        before = tracker.count
+        for _ in range(round(seconds * 60)):
+            n += 1
+            pipe._step(tracker, Frame(image, n, n / 60))
+        return tracker.count - before
+
+    assert go(5) == 300 and asked == []
+    go(2)
+    assert asked == [True] and go(2) < 30
+    assert pipe.snapshot().frame.seq == n  # a prévia continua
+    points = np.zeros((21, 2), np.float32)
+    tracker.hands = (Hand("right", 0.9, points, np.zeros((21, 3), np.float32)),)
+    go(0.2)
+    assert asked == [True, False] and go(1) == 60
+    tracker.hands = ()
+    go(8)
+    assert asked[-1] is True
+    pipe.set_frame_tap(lambda frame: None)  # medindo a câmera: nada de descansar
+    go(0.1)
+    assert asked[-1] is False
+    pipe.set_frame_tap(None)
+    on[0] = False
+    assert go(10) == 600

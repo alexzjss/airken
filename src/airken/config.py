@@ -36,6 +36,7 @@ class VisionConfig:
     min_detection: float = 0.6
     min_presence: float = 0.6
     min_tracking: float = 0.6
+    economy: bool = True  # sem mão à vista, olha poucas vezes por segundo
 
 
 @dataclass(slots=True)
@@ -57,6 +58,9 @@ class GestureConfig:
     fine: bool = True  # polegar na lateral do indicador deixa o cursor lento
     learn: bool = True  # ajusta pinça e velocidade conforme o uso
     flick: bool = True  # movimentos rápidos pulam de um elemento a outro
+    # Ajustados só pelo uso (``Habit``): quanto mais, mais difícil sair sem querer
+    flick_need: float = 1.0
+    ring_need: float = 1.0
 
 
 @dataclass(slots=True)
@@ -134,6 +138,7 @@ class VoiceConfig:
 @dataclass(slots=True)
 class StartupConfig:
     with_windows: bool = False
+    updates: bool = True  # pergunta ao GitHub se saiu versão nova
     control_on_connect: bool = False  # liga o controle sozinho quando o celular pareado volta
 
 

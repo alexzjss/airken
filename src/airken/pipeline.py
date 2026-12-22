@@ -10,7 +10,7 @@ import logging
 import math
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
@@ -61,6 +61,7 @@ GLANCE = (45.0, 32.0)  # graus de rosto que cobrem a tela, na horizontal e na ve
 GLANCE_FAR = 0.3
 TAPS = ("tap_index", "tap_middle", "tap_ring", "tap_pinky")
 LOOK_PAUSE, LOOK_WAIT = 0.35, 1.5  # s sem tecla para mudar o foco; s que o olhar espera por isso
+REST_AFTER, REST_PERIOD = 6.0, 0.075  # s sem mão até descansar; s entre olhadas descansando
 TYPING_PAUSE = 0.6  # s sem tecla nem mouse antes de aceitar a mão
 
 
@@ -134,6 +135,8 @@ class Pipeline:
         habit: Habit | None = None,
         on_look: Callable[[str], None] = lambda side: None,
         mine: Mine | None = None,
+        on_rest: Callable[[bool], None] = lambda resting: None,
+        economy: Callable[[], bool] = lambda: False,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
@@ -161,6 +164,10 @@ class Pipeline:
         self._looked: tuple[str, float] = ("", 0.0)
         self._on_look = on_look
         self._mine = mine or Mine()
+        self._on_rest, self._economy = on_rest, economy
+        self._resting = False
+        self._seen_t = time.perf_counter()
+        self._looked_at = -math.inf  # quando a última imagem passou pelo modelo
         self._tune()
         self._stage_kind = ""
         self._captured = False
@@ -315,6 +322,9 @@ class Pipeline:
             return
         with self._control:
             tap = self._frame_tap
+        if self._rests(frame.t_recv, busy=tap is not None):
+            self._publish(frame=frame)
+            return
         if tap is not None:
             tap(frame)
             self._publish(frame=frame, hands=None)
@@ -328,6 +338,9 @@ class Pipeline:
             self._asked_hands = count
             tracker.set_num_hands(count)
         hands = tracker.process(frame)
+        if hands.hands:
+            self._seen_t = frame.t_recv
+            self._rest(False)
         self._inference.add(time.perf_counter(), (time.perf_counter() - started) * 1000)
         with self._control:
             session = self._training
@@ -351,8 +364,26 @@ class Pipeline:
             inference_ms=self._inference.median(now) or 0.0,
             pipeline_ms=self._latency.median(now) or 0.0,
             delegate=tracker.delegate,
+            resting=self._resting,
         )
         self._publish(**changes)
+
+    def _rests(self, t: float, busy: bool) -> bool:
+        """Verdadeiro se esta imagem pode ser pulada: ninguém mostra a mão há um tempo."""
+        recording = self._recorder is not None and self._recorder.active
+        teaching = self._training is not None or self._practice is not None
+        if busy or recording or teaching or not self._economy():
+            self._seen_t = t
+        self._rest(t - self._seen_t > REST_AFTER)
+        if self._resting and t - self._looked_at < REST_PERIOD:
+            return True
+        self._looked_at = t
+        return False
+
+    def _rest(self, resting: bool) -> None:
+        if resting != self._resting:
+            self._resting = resting
+            self._on_rest(resting)
 
     def _apply(self, advance: Callable[[], EngineOutput]) -> EngineOutput:
         with self._control:
@@ -504,7 +535,7 @@ class Pipeline:
                     support.back_to = None
             elif self._habit is not None and self._habit.watch(
                 hands.t,
-                output.commands,
+                self._judged(output.commands),
                 output.state,
                 self._engine.last_press,
                 self._config,
@@ -526,6 +557,12 @@ class Pipeline:
         else:
             fine = EngineOutput(state)
         return EngineOutput(fine.state, (*fine.commands, *big.commands))
+
+    def _judged(self, commands: Sequence[Command]) -> Sequence[Command]:
+        """Com um menu aberto, petelecos de ida e volta são escolha, não engano."""
+        if self._stage is None or not self._stage.view.kind:
+            return commands
+        return [c for c in commands if not isinstance(c, Flick)]
 
     def _practise(self, hands: HandFrame, state: EngineState) -> EngineOutput:
         """Só o motor fino e as poses: varrer a palma ou olhar para fora confundiria a lição."""

@@ -288,6 +288,8 @@ def test_passwords_show_nothing_and_are_never_recorded():
     assert board.stage.view.reading == "el"
 
     class Log:
+        active = True
+
         def __init__(self):
             self.lines = []
 

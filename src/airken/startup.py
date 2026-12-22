@@ -21,6 +21,8 @@ def wants_tray(argv: Sequence[str]) -> bool:
 def command(executable: str | None = None) -> str:
     """Linha gravada no registro. ``pythonw`` não abre janela de console."""
     python = Path(executable or sys.executable)
+    if getattr(sys, "frozen", False):  # instalado: o próprio programa é o executável
+        return f'"{python}" {TRAY_FLAG}'
     windowless = python.with_name("pythonw.exe")
     if windowless.exists():
         python = windowless

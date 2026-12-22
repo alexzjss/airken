@@ -71,7 +71,15 @@ class Converter:
 
 
 class PhoneSession:
-    def __init__(self, converter: Converter, on_first_frame: Callable[[], None]) -> None:
+    """``on_message`` recebe o texto que o celular manda pelo canal de dados."""
+
+    def __init__(
+        self,
+        converter: Converter,
+        on_first_frame: Callable[[], None],
+        on_message: Callable[[str], None] = lambda text: None,
+        on_channel: Callable[[], None] = lambda: None,
+    ) -> None:
         self.id = secrets.token_hex(8)
         self.created = time.perf_counter()
         self.last_frame = 0.0
@@ -84,6 +92,19 @@ class PhoneSession:
         # Sem STUN/TURN (o padrão do aiortc consultaria um servidor do Google).
         self.pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         self.pc.on("track", self._on_track)
+        self.pc.on("datachannel", self._on_datachannel)
+        self._on_message, self._on_channel = on_message, on_channel
+        self._channel = None
+
+    def _on_datachannel(self, channel) -> None:
+        self._channel = channel
+        channel.on("message", lambda data: self._on_message(data) if type(data) is str else None)
+        self._on_channel()
+
+    def send(self, text: str) -> None:
+        """Só no loop da captura. Sem canal aberto, a mensagem se perde: nenhuma é essencial."""
+        if self._channel is not None and self._channel.readyState == "open":
+            self._channel.send(text)
 
     async def answer(self, offer_sdp: str) -> str:
         transceiver = self.pc.addTransceiver("video", direction="recvonly")

@@ -16,6 +16,7 @@ let stream = null;
 let pc = null;
 let sender = null;
 let session = null;
+let resting = false; // o PC não vê mão há um tempo e pediu poucos quadros
 let wakeLock = null;
 let retryTimer = 0;
 let pollTimer = 0;
@@ -37,6 +38,7 @@ const MEASURE_MS = 1500;
 const SLOW_FPS = 27;
 const REMEMBER_MS = 12 * 3600 * 1000; // a luz muda; no dia seguinte vale tentar 720p de novo
 const DIM_AFTER_MS = 8000;
+const REST_FPS = 12;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -328,12 +330,26 @@ function waitForIce(peer) {
 }
 
 async function tuneSender() {
+  if (!sender) return;
   const parameters = sender.getParameters();
   if (!parameters.encodings || !parameters.encodings.length) return;
   parameters.encodings[0].maxBitrate = 8000000;
-  parameters.encodings[0].maxFramerate = settings.fps;
+  parameters.encodings[0].maxFramerate = resting ? REST_FPS : settings.fps;
   parameters.degradationPreference = "maintain-framerate";
   await sender.setParameters(parameters).catch(() => {});
+}
+
+// O PC fala por aqui: chega em milissegundos, sem esperar a próxima consulta.
+function openChannel(peer) {
+  const channel = peer.createDataChannel("airken");
+  channel.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if ("rest" in message && peer === pc) {
+      resting = message.rest;
+      tuneSender();
+    }
+  };
+  return channel;
 }
 
 async function connect(current) {
@@ -352,6 +368,8 @@ async function connect(current) {
     streams: [stream],
   }).sender;
   peer.onconnectionstatechange = () => onConnectionState(peer);
+  resting = false;
+  openChannel(peer);
 
   await peer.setLocalDescription(await peer.createOffer());
   await waitForIce(peer);

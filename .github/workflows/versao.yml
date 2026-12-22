@@ -1,0 +1,78 @@
+# Versão nova em src/airken/__init__.py, na main: monta o instalador, abre o programa
+# montado para conferir e só então publica.
+name: Versão
+
+on:
+  push:
+    branches: [main]
+    paths: [src/airken/__init__.py, tools/windows/**, .github/workflows/versao.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: versao
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write # criar a página da versão com o instalador
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install . pyinstaller pytest pytest-asyncio
+      - id: versao
+        run: |
+          $version = python -c "import airken; print(airken.__version__)"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          gh release view "v$version" *> $null
+          "new=$(if ($LASTEXITCODE) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+          exit 0
+      - run: python tools/windows/notes.py ${{ steps.versao.outputs.version }} > notas.md
+      - run: python -m pytest -q
+      - run: pyinstaller -y tools/windows/airken.spec
+      - name: Instalador
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $folder = "${env:ProgramFiles(x86)}\Inno Setup 6"
+            if (-not (Test-Path $folder)) { choco install innosetup -y --no-progress }
+            $env:Path += ";$folder"
+          }
+          iscc /Q /DVersion=${{ steps.versao.outputs.version }} tools\windows\airken.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Instala e abre
+        run: |
+          Start-Process -Wait dist\airken-instalador.exe "/VERYSILENT /SUPPRESSMSGBOXES /NOICONS"
+          Get-Process airken -ErrorAction SilentlyContinue | Stop-Process -Force
+          $exe = "$env:LOCALAPPDATA\Programs\airken\airken.exe"
+          $run = Start-Process -Wait -PassThru $exe "--check `"$PWD\check.json`""
+          Get-Content check.json
+          if ($run.ExitCode) {
+            Get-Content "$env:LOCALAPPDATA\airken\airken.log" -Tail 60
+            exit 1
+          }
+          $found = Get-Content check.json | ConvertFrom-Json
+          if (-not ($found.targets -and $found.context -and $found.bridge)) { exit 1 }
+          Get-ChildItem dist\airken-instalador.exe | ForEach-Object { "$([int]($_.Length / 1MB)) MB" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: airken-instalador
+          path: dist/airken-instalador.exe
+          retention-days: 7
+      - name: Publica
+        if: steps.versao.outputs.new == 'true'
+        run: >-
+          gh release create "v${{ steps.versao.outputs.version }}" dist/airken-instalador.exe
+          --target ${{ github.sha }} --title "airken ${{ steps.versao.outputs.version }}"
+          --notes-file notas.md

@@ -1,0 +1,14 @@
+# Novidades
+
+O airken mostra o trecho da versão nova antes de atualizar.
+
+## 0.2.0
+
+- **Instalador.** Um arquivo só, sem Python nem comandos. As próximas versões chegam por dentro do airken.
+- **Passo a passo inicial**, com perfis prontos e um teste de posição da câmera.
+- **Meus gestos.** Tudo numa tela: ligue, desligue e mude o que cada gesto faz.
+- **Gestos próprios** e ações diferentes em cada programa.
+- **Teclado no ar**, com sugestões de palavras. Nada do que você digita é guardado.
+- **Apresentação.** Ponteiro luminoso, zoom, risco e cronômetro.
+- **Ajuste contínuo à vista.** O airken diz o que mudou sozinho e você desfaz com um clique.
+- **Modo econômico.** Sem mão à vista, o PC e o celular trabalham bem menos.

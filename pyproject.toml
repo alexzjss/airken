@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "airken"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Controle o Windows com gestos, usando o celular como câmera"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
@@ -28,6 +28,9 @@ dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.14"]
 
 [project.scripts]
 airken = "airken.app:main"
+
+[tool.hatch.version]
+path = "src/airken/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/airken"]
