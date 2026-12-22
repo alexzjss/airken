@@ -9,12 +9,11 @@ from PySide6.QtWidgets import QApplication
 
 from airken.config import BigConfig, GestureConfig, StageConfig
 from airken.desktop.shell import NullShell
-from airken.eyes import Course, Lead, Sight, Watch, measure
-from airken.gestures.engine import EngineOutput
+from airken.eyes import Course, Sight, Watch, measure
 from airken.pipeline import Pipeline
 from airken.stage import Stage, hop
-from airken.types import BodyFrame, EngineState, Face, Mode, MoveTo, Target
-from airken.ui.eyes import EyesWindow
+from airken.types import BodyFrame, Face, HandFrame, Mode, MoveTo, Target
+from airken.ui.eyes import EyesWindow, placement
 from airken.vision.body import cut, eyes_box
 
 SCREEN, IMAGE = 16 / 9, 9 / 16
@@ -41,7 +40,7 @@ def calibrated(path=None, seed=1):
         round_ = course.view.phase == "turn"
         turn = (12 * math.sin(2 * t), 7 * math.cos(1.4 * t)) if round_ else (0.0, 0.0)
         course.update(t, measure(look(*course.view.dot, noise, turn), IMAGE))
-    assert t < 40
+    assert t < 70
     return sight, course.view
 
 
@@ -102,20 +101,38 @@ def test_a_fixation_ignores_one_bad_reading_and_follows_a_jump():
     assert watch.place == pytest.approx((1.2, 0.2))
 
 
-def test_the_hand_corrects_until_the_eyes_go_far():
-    lead, spot, t = Lead(), np.array((0.5, 0.5)), 0.0
+def test_three_dots_find_how_much_the_phone_moved():
+    sight, _ = calibrated()
+    moved = (6.0, 2.0)  # graus: outro lugar para o celular
+    spot = (0.7, 0.4)
 
-    def step(gaze, hand, speed=0.0, closing=0.0):
-        nonlocal t
-        t += 1 / 30
-        return lead.update(t, np.array(gaze), spot, np.array((hand, 0.0)), speed, closing, 0.05)
+    def miss():
+        return math.dist(sight.see(measure(look(*spot, turn=moved), IMAGE)), (0.7 * SCREEN, 0.4))
 
-    assert step((0.5, 0.5), 0.0) is not None
-    assert step((0.5, 0.5), 0.0, closing=0.6) is None  # a pinça já vem: o cursor não foge
-    assert step((0.5, 0.5), 0.02, speed=0.2) is None and not lead.by_eyes
-    for _ in range(20):
-        assert step((0.52, 0.5), 0.02) is None
-    assert step((1.2, 0.3), 0.02) is not None and lead.by_eyes
+    sight.bias = np.array((0.2, -0.1))
+    before, t = miss(), 0.0
+    course = Course(sight, SCREEN, quick=True)
+    course.start(t)
+    while course.view.phase != "done":
+        t += 1 / 24
+        course.update(t, measure(look(*course.view.dot, turn=moved), IMAGE))
+    assert t < 7 and course.view.verdict == "good"
+    assert miss() < 0.05 < before
+    kept = sight.bias.copy()
+    rows = [measure(look(x, 0.5), IMAGE) for x in (0.1, 0.5, 0.9)]
+    assert not sight.touch_up(rows, [(0.9, 0.5), (0.5, 0.1), (0.1, 0.9)], SCREEN)
+    np.testing.assert_array_equal(sight.bias, kept)  # sem acordo entre os pontos nada muda
+
+
+def test_the_guide_says_what_to_fix():
+    def wrong(**changes):
+        face = dict(yaw=0, pitch=0, roll=0, x=0.5, y=0.5, size=0.3) | changes
+        return [how for _, ok, how in placement(Face(**face)) if not ok]
+
+    assert wrong() == []
+    assert "Aproxime" in wrong(size=0.1)[0]
+    assert "direita" in wrong(yaw=25)[0] and "esquerda" in wrong(yaw=-25)[0]
+    assert len(wrong(x=0.1)) == 1 and not placement(None)[0][1]
 
 
 def test_the_cursor_holds_an_item_near_the_gaze():
@@ -146,21 +163,22 @@ class Desk:
     def release_all(self): ...
 
 
-def test_the_pipeline_moves_the_cursor_to_the_gaze():
-    stage = Stage(NullShell(), config=StageConfig())
+def test_the_gaze_moves_the_cursor_without_a_hand():
+    stage, source = Stage(NullShell(), config=StageConfig()), Desk()
     pipe = Pipeline(
-        None, None, Desk(), GestureConfig(move="eyes"), big=BigConfig(head=False), stage=stage
-    )
-    pointing = EngineOutput(EngineState(Mode.POINTING, (0.1, 0.1)), (MoveTo(0.1, 0.1),))
-    assert pipe._by_eyes(pointing) is pointing  # sem calibração, quem leva é a mão
+        None, None, Desk(), GestureConfig(move="eyes"), big=BigConfig(head=False), stage=stage,
+        body=source,
+    )  # fmt: skip
     pipe.sight, _ = calibrated()
-    pipe._engine.jump(0.1, 0.1)
+    moves = []
     for i in range(12):
-        pipe._hands_t = 5 + i / 24
-        pipe._read_eyes(BodyFrame(5 + i / 24, IMAGE, look(0.8, 0.4)))
-        output = pipe._by_eyes(pointing)
+        t = 5 + i / 24
+        source.latest = lambda t=t: BodyFrame(t, IMAGE, look(0.8, 0.4))
+        output = pipe._advance(HandFrame(i, t, IMAGE))
+        moves += output.commands
+    assert output.state.mode is Mode.POINTING
     assert output.state.cursor == pytest.approx((0.8, 0.4), abs=0.06)
-    assert [type(c) for c in output.commands] == [MoveTo] and output.commands[0].exact
+    assert moves and all(isinstance(c, MoveTo) and c.exact for c in moves)
 
 
 def test_the_window_calibrates_and_asks_before_using():
@@ -175,7 +193,7 @@ def test_the_window_calibrates_and_asks_before_using():
     window.show()
     window._start()
     window.tick()
-    assert window.course.view.phase == "dots" and not window.usable
+    assert window.course.view.phase == "follow" and not window.usable
     window.grab()
     window.close()
     app.processEvents()

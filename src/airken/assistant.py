@@ -185,7 +185,7 @@ class Assistant:
             self._listen_on()
             return
         self._typed = None
-        intent = understand(text, labels=self._stage.showing == "labels")
+        intent = understand(text, labels=self._stage.numbered)
         self._say(f"“{text}”"[:120])
         if intent is None or not self._run(intent):
             self._told = False

@@ -2,6 +2,18 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.15.0
+
+**Só com os olhos.** A mão deixou de ser mouse neste modo e nem precisa ficar erguida. Calibre de novo em **Ajustes → Calibrar o olhar**.
+
+- **Olhar duas vezes.** Quando há botões perto demais uns dos outros, a região cresce ou eles viram cartões separados, com números. Você olha de novo e acerta.
+- **Quatro jeitos de clicar:** juntar os dedos ou fechar a mão em qualquer lugar, continuar olhando para um botão, piscar demorado ou dizer "clica".
+- **A cabeça ajusta.** Um giro pequeno do rosto empurra o ponto para o vizinho.
+- **Pegar e levar com o olhar.** Feche a mão, olhe para um lado da tela e abra: a janela vai para lá.
+- **Guia para o celular** e calibração seguindo um ponto por um minuto, que repete os lugares onde errou mais. Ao ligar o controle, três pontos corrigem o que saiu do lugar.
+- **1080p** pedido ao celular neste modo, para os olhos terem mais pixels. Toque em Parar e Começar nele uma vez.
+- Usar o teclado ou o mouse de verdade suspende o olhar na hora.
+
 ## 0.14.0
 
 Gestos grandes primeiro. Com **Os olhos levam, a mão ajusta** ligado:

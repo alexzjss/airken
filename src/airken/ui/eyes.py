@@ -1,4 +1,4 @@
-"""A calibração do olhar: treze pontos, a cabeça girando e, no fim, o olhar ao vivo."""
+"""A calibração do olhar: o lugar do celular, o ponto a seguir e, no fim, o olhar ao vivo."""
 
 from __future__ import annotations
 
@@ -10,33 +10,59 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
-from airken.eyes import DOTS, SETTLE, Course, Sight, Watch, measure
-from airken.types import BodyFrame
+from airken.eyes import SETTLE, Course, Sight, Watch, measure
+from airken.types import BodyFrame, Face
 
 from . import holo, theme
 
 FRAME_MS = 16
 FRESH = 0.6  # s
-SMALL = 0.15  # altura do rosto na imagem; menor que isso faltam pixels nos olhos
+NEAR, ENOUGH = 0.24, 0.17  # altura do rosto na imagem: bom, e o mínimo que ainda serve
+TURNED = 14.0  # graus de rosto virado em relação ao celular
+STEEP = 28.0
+SMOOTH = 0.12
+QUICK_MOST = 15.0  # s; o ajuste ao ligar nunca prende ninguém
 VERDICTS = {
-    "good": ("Seu olhar já serve de cursor", "Os olhos levam, a mão corrige e a pinça clica."),
+    "good": ("Seu olhar já controla sozinho", "Olhe para um botão até ele acender e confirme."),
     "fair": (
-        "Dá para usar, com a mão ajudando",
-        "Para melhorar: celular mais perto, logo abaixo da tela, e luz no rosto.",
+        "Dá para usar",
+        "Nos alvos pequenos a tela vai ampliar mais. Celular mais perto e no centro melhora.",
     ),
     "poor": (
         "O olhar ainda erra demais",
-        "Ponha o celular logo abaixo da tela, mais perto do rosto, com luz na frente, e repita.",
+        "Acerte o lugar do celular pelo guia, com luz no rosto, e repita.",
     ),
     "none": ("Não consegui ver seus olhos", "Confira a imagem do celular e a luz no rosto."),
 }
+
+
+def placement(face: Face | None) -> tuple[tuple[str, bool, str], ...]:
+    """O que o guia confere: nome, se está bom e o que fazer."""
+    if face is None:
+        return (("Rosto", False, "Aponte o celular para o seu rosto"),)
+    middle = 0.25 < face.x < 0.75 and 0.2 < face.y < 0.8
+    across, along = abs(face.yaw) <= TURNED, abs(face.pitch) <= STEEP
+    side = "direita" if face.yaw > 0 else "esquerda"
+    return (
+        ("Distância", face.size >= NEAR,
+         "Aproxime o celular: 40 a 60 cm" if face.size < ENOUGH else "Um pouco mais perto"),
+        ("De frente", across and along,
+         f"Leve o celular para a sua {side}, até o meio da tela" if not across
+         else "Incline o celular até ele encarar o seu rosto"),
+        ("Rosto no meio", middle, "Aponte o celular para o rosto ficar no meio da imagem"),
+    )  # fmt: skip
+
+
 USE, AGAIN = (0.36, 0.60, 0.64, 0.69), (0.36, 0.72, 0.64, 0.80)
 
 
 class EyesWindow(QWidget):
     closed = Signal(bool)  # a pessoa quer usar os olhos
 
-    def __init__(self, sight: Sight, latest: Callable[[], BodyFrame | None]) -> None:
+    def __init__(
+        self, sight: Sight, latest: Callable[[], BodyFrame | None], quick: bool = False
+    ) -> None:
+        """``quick``: só três pontos, sem perguntas, para quem acabou de ligar o controle."""
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
         self.setWindowTitle("airken — olhar")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -44,7 +70,9 @@ class EyesWindow(QWidget):
         self._sight, self._latest = sight, latest
         self.course: Course | None = None
         self._watch = Watch()
-        self._t, self._size, self._gone = -math.inf, 0.0, False
+        self._t, self._gone = -math.inf, False
+        self._quick, self._opened = quick, time.perf_counter()
+        self._face: Face | None = None  # suavizado, para o guia não piscar
         self._dot_t, self._step = 0.0, -1
         self._timer = QTimer(self)
         self._timer.setInterval(FRAME_MS)
@@ -58,15 +86,20 @@ class EyesWindow(QWidget):
     def tick(self) -> None:
         now = time.perf_counter()
         if self.course is None:
-            self.course = Course(self._sight, self.aspect)
+            self.course = Course(self._sight, self.aspect, self._quick)
         body, row = self._latest(), None
         if body is not None and body.t > self._t and now - body.t < FRESH:
             self._t = body.t
             row = measure(body.face, body.aspect)
-            if body.face is not None:
-                self._size = body.face.size
+            self._see(body.face)
         self.course.update(now, row)
         view = self.course.view
+        if self._quick:
+            if view.phase == "wait" and view.seen:
+                self.course.start(now)
+            elif view.phase == "done" or now - self._opened > QUICK_MOST:
+                self._leave(view.phase == "done" and view.verdict != "none")
+                return
         if view.phase == "done":
             self.setCursor(Qt.CursorShape.ArrowCursor)
             if row is not None and view.verdict != "none":
@@ -74,6 +107,16 @@ class EyesWindow(QWidget):
         if view.step != self._step:
             self._step, self._dot_t = view.step, now
         self.update()
+
+    def _see(self, face: Face | None) -> None:
+        if face is None or self._face is None:
+            self._face = face
+            return
+        old = self._face
+        self._face = Face(*(
+            getattr(old, name) + SMOOTH * (getattr(face, name) - getattr(old, name))
+            for name in ("yaw", "pitch", "roll", "x", "y", "size")
+        ))  # fmt: skip
 
     def _start(self) -> None:
         if self.course is None:
@@ -100,7 +143,7 @@ class EyesWindow(QWidget):
         if event.key() == Qt.Key.Key_Escape:
             self._leave(False)
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            self._leave(True) if self.usable else self._start()
+            self._leave(True) if self.usable and not self._quick else self._start()
 
     def mousePressEvent(self, event) -> None:
         phase = self.course.view.phase if self.course else ""
@@ -134,39 +177,77 @@ class EyesWindow(QWidget):
             return
         view = self.course.view
         if view.phase == "wait":
-            self._line(painter, 24, "Vamos ensinar o airken a seguir seu olhar", 4.2)
-            self._line(painter, 36, "Olhe para cada ponto até ele sumir. Leva meio minuto.", 2.6)
-            tip = "Celular logo abaixo da tela, reto para o seu rosto, e luz na sua frente."
-            self._line(painter, 43, tip, 2.2, theme.MUTED)
+            if self._quick:
+                self._line(painter, 46, "Procurando seus olhos…", 2.6, theme.WARN)
+                self._line(painter, 92, "Esc pula", 1.8, theme.MUTED)
+                return
+            self._line(painter, 14, "Vamos ensinar o airken a seguir seu olhar", 4.2)
+            tip = "Celular logo abaixo do meio da tela, em pé e reto para o seu rosto."
+            self._line(painter, 24, tip, 2.4, theme.MUTED)
+            self._guide(painter)
             if not view.seen:
-                self._line(painter, 60, "Procurando seus olhos…", 2.6, theme.WARN)
+                self._line(painter, 74, "Procurando seus olhos…", 2.6, theme.WARN)
             else:
-                if self._size < SMALL:
-                    near = "Seu rosto está pequeno na imagem: aproxime o celular se puder."
-                    self._line(painter, 54, near, 2.2, theme.WARN)
-                self._line(painter, 60, "Espaço ou um clique começa", 2.6, theme.ACCENT)
+                self._line(painter, 74, "Espaço ou um clique começa", 2.8, theme.ACCENT)
+            how = "Siga o ponto com os olhos, sem mover muito a cabeça. Leva um minuto."
+            self._line(painter, 81, how, 2.2)
             self._line(painter, 92, "Esc sai", 1.8, theme.MUTED)
         elif view.phase == "done":
             self._result(painter, view)
         else:
             self._dot(painter, view)
 
+    def _guide(self, painter: QPainter) -> None:
+        """O enquadramento ao vivo e o que falta acertar."""
+        unit = self.height() / 100
+        middle, face = self.width() / 2, self._face
+        frame = QRectF(middle - 48 * unit, 34 * unit, 20 * unit, 35 * unit)
+        checks = placement(face)
+        good = all(ok for _, ok, _ in checks)
+        holo.glass(painter, frame, radius=2 * unit, on=good)
+        wanted = NEAR * 1.15 * frame.height()
+        centre = frame.center()
+        holo.ring(painter, centre, wanted / 2, theme.MUTED, 2, 150)
+        if face is not None:
+            x = frame.left() + min(max(face.x, 0.0), 1.0) * frame.width()
+            y = frame.top() + min(max(face.y, 0.0), 1.0) * frame.height()
+            radius = min(face.size, 0.5) * frame.height() / 2
+            tone = theme.ACCENT if good else theme.WARN
+            holo.ring(painter, QPointF(x, y), radius, tone, 3)
+        for index, (name, ok, how) in enumerate(checks):
+            y = (37 + 11 * index) * unit
+            dot = QPointF(middle - 20 * unit, y + 2.6 * unit)
+            holo.ring(painter, dot, 1.1 * unit, theme.ACCENT if ok else theme.WARN, 3)
+            if ok:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(theme.color(theme.ACCENT))
+                painter.drawEllipse(dot, 0.6 * unit, 0.6 * unit)
+            line = QRectF(middle - 16 * unit, y, 74 * unit, 4.6 * unit)
+            holo.write(painter, line, name, 2.6 * unit, left=True)
+            line.translate(0, 4.4 * unit)
+            text, tone = ("Bom", theme.MUTED) if ok else (how, theme.WARN)
+            holo.write(painter, line, text, 2.1 * unit, tone, left=True)
+
     def _dot(self, painter: QPainter, view) -> None:
         unit = self.height() / 100
         x, y = view.dot
-        if view.phase == "dots" and view.step > 0 and theme.MOTION != "none":
+        if view.phase != "follow" and view.before is not None and theme.MOTION != "none":
             # Desliza do ponto anterior: o olho o segue em vez de procurar
             part = min((time.perf_counter() - self._dot_t) / (SETTLE * 0.5), 1.0)
             part = part * part * (3 - 2 * part)
-            before = DOTS[view.step - 1]
-            x, y = (b + (a - b) * part for a, b in zip((x, y), before, strict=True))
+            x, y = (b + (a - b) * part for a, b in zip((x, y), view.before, strict=True))
         at = QPointF(x * self.width(), y * self.height())
-        holo.ring(painter, at, unit * (3.4 - 2.4 * view.progress), theme.ACCENT, 3)
+        size = 2.0 if view.phase == "follow" else 3.4 - 2.4 * view.progress
+        holo.ring(painter, at, unit * size, theme.ACCENT, 3)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(theme.color(theme.TEXT))
         painter.drawEllipse(at, unit * 0.55, unit * 0.55)
         if not view.seen:
             self._line(painter, 30, "Não estou vendo seus olhos", 2.6, theme.WARN)
+        elif view.phase == "follow" and view.progress < 0.08:
+            self._line(painter, 62, "Siga o ponto com os olhos", 2.8)
+        elif self._quick and view.step == 0:
+            self._line(painter, 62, "Olhe para os três pontos", 2.8)
         elif view.phase == "turn":
             text = "Sem tirar os olhos do ponto, gire a cabeça devagar em círculo"
             self._line(painter, 30, text, 2.8)

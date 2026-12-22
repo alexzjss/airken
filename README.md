@@ -106,17 +106,26 @@ Com as duas mãos (com o celular deitado há mais espaço para elas):
 
 ### Olhos como cursor
 
-Em **Ajustes → Calibrar o olhar**, olhe para treze pontos durante meio minuto. Depois:
+Só os olhos levam o cursor; a mão não move nada e nem precisa estar erguida. Em **Ajustes → Calibrar o
+olhar**, um guia ajuda a pôr o celular no lugar e você segue um ponto por um minuto. Depois:
 
-1. Olhe para onde quer ir. O cursor vai até lá e gruda no botão mais próximo.
-2. Se ele parar no vizinho, mova a mão 1 ou 2 cm para corrigir.
-3. Junte polegar e indicador para clicar. Cada clique também corrige o olhar.
+1. **Olhe.** O botão mais provável acende.
+2. **Confirme**, do jeito que preferir:
+   - junte polegar e indicador, ou feche e abra a mão, em qualquer lugar que a câmera veja;
+   - continue olhando: um anel se fecha e clica (só em botões, para ler um link não o abrir);
+   - feche os olhos por meio segundo;
+   - diga "clica", com os comandos falados ligados.
+3. **Na dúvida, olhe de novo.** Se há vizinhos perto demais, a região cresce ou os candidatos viram cartões
+   separados. Olhe para o certo e confirme, ou diga o número, ou mostre de um a quatro dedos. Olhar para
+   fora dos cartões desiste.
 
-Neste modo os gestos principais são os do braço inteiro, e dedos e mão só agem enquanto o airken vê seus
-olhos:
+Um giro pequeno da cabeça empurra o ponto quando ele para ao lado. Dois toques seguidos dão um clique duplo,
+e polegar com o dedo médio é o botão direito.
 
 | Gesto | Ação |
 |---|---|
+| Fechar a mão, olhar para um lado da tela, abrir | Leva a janela para aquela metade; no meio, tela cheia |
+| Palma aberta parada, inclinando | Rola a página; mais inclinada, mais rápido |
 | Varrer com um braço | Próxima janela, aba, foto ou slide, ou a anterior. Repetir continua |
 | Varrer com os dois braços para o mesmo lado | Leva a janela para aquela metade da tela |
 | Mão fechada que sobe e se abre | Tela cheia na janela para onde você olha |
@@ -125,12 +134,12 @@ olhos:
 | Mãos abertas, recolhendo e fechando | Guarda; de novo, área de trabalho |
 | Braços cruzados | Pausa e retoma |
 
-Lançar e puxar pedem o controle ativo, com a palma aberta por meio segundo antes. Em **Meus gestos →
-Braço inteiro** dá para desligar.
+Usar o teclado ou o mouse de verdade suspende o olhar na hora. Anel de menus, desenho no ar, poses e
+petelecos dependem da mão como cursor e ficam de fora deste modo.
 
-Uma câmera comum lê o olhar com erro de alguns centímetros, então a mão continua sendo o ajuste fino.
-Ajuda muito deixar o celular logo abaixo da tela, perto do rosto, com luz na frente. A calibração mostra o
-erro medido e só oferece ligar se ele servir. Mudou o celular de lugar? Calibre de novo.
+Uma câmera comum lê o olhar com erro de alguns centímetros. O que mais ajuda é o celular logo abaixo do
+meio da tela, reto para o rosto, a 40 a 60 cm, com luz na frente. Ao ligar o controle, três pontos em cinco
+segundos corrigem o que saiu do lugar. Tudo isso se liga e desliga em **Ajustes → Olhar**.
 
 Em **Ajustes → Mover-se pela tela** também dá para usar um foco que salta de botão em botão ou empurrar o
 cursor como num touchpad. Ligando **Rosto leva o foco**, virar o rosto para um lado da tela leva o cursor
@@ -374,6 +383,7 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - Os lembretes que você cria ficam em `reminders.json`, no PC, e são apagados quando tocam.
 - Com os olhos como cursor, `eyes.json` guarda no PC as medidas da calibração: posição da íris, abertura dos
   olhos e ângulo da cabeça, em números. Nenhuma imagem. Uma sessão gravada também leva essas medidas.
+- A imagem da tela, só enquanto a segunda olhada a mostra ampliada. Fica na memória e some em seguida.
 - Se há alguém diante da câmera, sem guardar imagem nem saber quem é.
 - A imagem das janelas abertas, só enquanto a troca de janelas, a central ou o espaço estão na tela.
 - Quanto do processador, da memória e do disco está em uso, só com a central aberta.

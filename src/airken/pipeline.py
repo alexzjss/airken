@@ -17,14 +17,16 @@ from typing import Literal, Protocol
 import numpy as np
 
 from airken import eyes
+from airken.aim import Aim, Click, Wink, aside
 from airken.around import NAMES, Around, Glance
 from airken.big import BigGestures, BigOutput, HeadPointer, People
 from airken.big.arms import Sweep, Throw
 from airken.big.gaze import Gaze
+from airken.big.grip import Grip
 from airken.big.hands import look, raised
 from airken.big.pair import Pair, PairOutput
 from airken.big.steer import Steer, Steering
-from airken.config import BigConfig, ComfortConfig, GestureConfig
+from airken.config import BigConfig, ComfortConfig, EyesConfig, GestureConfig
 from airken.context import ContextMapper
 from airken.gestures.answer import Nod, Thumb
 from airken.gestures.comfort import ComfortTest
@@ -47,6 +49,7 @@ from airken.types import (
     Action,
     BodyFrame,
     ButtonDown,
+    ButtonUp,
     Command,
     Context,
     Desktop,
@@ -55,6 +58,7 @@ from airken.types import (
     Flick,
     Frame,
     FrameSlot,
+    GrabEnd,
     GrabStart,
     Hand,
     HandFrame,
@@ -69,10 +73,13 @@ from airken.types import (
     ScrollStart,
     Shortcut,
     StageView,
+    Target,
 )
 from airken.undo import Undo
 from airken.usage import Usage
 from airken.vision.stats import RollingStats
+from airken.zones import LABELS as ZONE_LABELS
+from airken.zones import ZONES
 
 log = logging.getLogger(__name__)
 
@@ -92,11 +99,13 @@ SWEEP_LABELS = {
     (Scene.PHOTOS, "Próxima janela"): "Próxima foto",
     (Scene.PHOTOS, "Janela anterior"): "Foto anterior",
 }
-BLIND = 1.2  # s sem ver os olhos até a mão parar de agir; a mão passa na frente do rosto
+TYPED, YIELD = 1.0, 1.5  # s desde o nosso último envio, para saber que foi a pessoa; s cedidos
+CARRY = 0.25  # alturas de tela que o olhar anda até a mão fechada estar levando a janela
+SHOWN_AFTER = 0.35  # s de punho até mostrar para onde a janela vai
+RISEN = 0.07  # m; subindo assim, abrir a mão é lançar
 WATCHING, ENGAGED = 1.0, 1.0  # s desde a última leitura do olhar e desde o controle ativo
 LIMB_AGAIN = 0.6  # s entre um gesto grande e outro
 PAIR_TAIL = 1.2  # s em que uma das duas mãos, sozinha, ainda é o resto daquele gesto
-NUDGE = 0.22  # alturas de tela que a mão corrige em volta do olhar
 LIMBS = {
     "up": ("maximize", "Tela cheia"),
     "down": ("minimize", "Minimizada"),
@@ -115,9 +124,6 @@ THUMB_LABELS = {
     ("button", "yes"): "Segure: apertar o botão",
     ("button", "no"): "Segure: campo anterior",
 }
-# Onde o olhar leva o cursor. No teclado e no desenho a mão precisa ser exata
-EYES_IN = ("", "grid", "labels", "space", "hub", "album", "offer", "place")
-REACH = (0.05, 0.16)  # alturas de tela: folga dada ao erro medido na calibração
 OUTSIDE = 0.2
 SIDE_SECONDS, SIDE_AGAIN = 0.25, 1.2  # s de rosto virado com a palma; s depois de agir
 GOING_BACK = 2.5  # s em que o movimento contrário é só a mão voltando
@@ -205,6 +211,7 @@ class Pipeline:
         economy: Callable[[], bool] = lambda: False,
         comfort: ComfortConfig | None = None,
         usage: Usage | None = None,
+        seeing: EyesConfig | None = None,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
@@ -225,8 +232,14 @@ class Pipeline:
         self._head = HeadPointer()
         self.sight: eyes.Sight | None = None
         self.calibrating = False  # os olhos estão sendo medidos: nenhuma imagem é pulada
-        self._fixed, self._lead = eyes.Watch(), eyes.Lead()
-        self._eyes_lead = False
+        self._fixed = eyes.Watch()
+        self._seeing = seeing or EyesConfig()
+        self._aim, self._grip, self._wink = Aim(self._seeing), Grip(), Wink()
+        self._sight_state = EngineState()  # vale também entre um quadro e outro
+        self._first_look: np.ndarray | None = None  # medidas de quando a dúvida apareceu
+        self._from: tuple | None = None  # onde o punho fechou
+        self._wished: list[tuple[str, int]] = []  # cliques e números falados
+        self._sent_t = self._typed_t = self._blink_t = -math.inf
         self._sweep, self._throw = Sweep(), Throw()
         # Controle ativo, último gesto grande e último das duas mãos
         self._engaged = self._acted = self._paired = -math.inf
@@ -271,6 +284,8 @@ class Pipeline:
         self._seen_t = time.perf_counter()
         self._looked_at = -math.inf  # quando a última imagem passou pelo modelo
         self._tune()
+        if stage is not None:
+            stage.on_press, stage.on_number = self._press, self._number
         self._stage_kind = ""
         self._captured = False
         self._starved = False
@@ -490,6 +505,7 @@ class Pipeline:
         recording = self._recorder is not None and self._recorder.active
         teaching = self._training is not None or self._practice is not None
         head = self._head_on and self._enabled
+        head = head or (self._eyes_on and self._enabled and t - self._fixed.t < REST_AFTER)
         if busy or recording or teaching or head or self.calibrating or not self._economy():
             self._seen_t = t
         self._rest(t - self._seen_t > REST_AFTER)
@@ -526,8 +542,7 @@ class Pipeline:
                 self._undo.forget()
                 self._gaze.reset()
                 self._fixed.reset()
-                self._lead.reset()
-                self._eyes_lead = False
+                self._forget_sight()
                 self._head.reset()
                 self._head.asleep = False
                 self._people.reset()
@@ -548,7 +563,7 @@ class Pipeline:
                     self._engine.start = start
                 if self._stage is not None:
                     held = self._support.pose in ("fist", "two")
-                    self._engine.can_flick = self._stage.can_flick and not (held or self._eyes_on)
+                    self._engine.can_flick = self._stage.can_flick and not held
                     self._engine.can_step = self._stage.can_step and not held
                 output = advance()
                 if any(isinstance(c, ReleaseAll) for c in output.commands):
@@ -572,6 +587,10 @@ class Pipeline:
 
     def _tick(self) -> EngineOutput:
         now = time.perf_counter()
+        if self._eyes_on:
+            if now - self._hands_t > eyes.STALE:  # o vídeo parou
+                self._sight_state = EngineState()
+            return EngineOutput(self._sight_state)
         if self._captured and not self._starved:
             # O motor fino está parado; sem isto a janela ficaria presa se o vídeo caísse.
             if now - self._hands_t > self._config.lost_seconds:
@@ -616,7 +635,7 @@ class Pipeline:
             stage.moved_to = None
             self._engine.jump(*place)
         hint = ""
-        if self._hints is not None:
+        if self._hints is not None and not self._eyes_on:  # falam da mão como mouse
             hint = self._hints.update(commands, output.state, stage.view, time.perf_counter())
         if self._usage is not None:
             now = time.perf_counter()
@@ -660,6 +679,8 @@ class Pipeline:
         return SWEEP_LABELS.get((scene.scene, label), label)
 
     def _advance(self, hands: HandFrame) -> EngineOutput:
+        if self._eyes_on:
+            return self._by_sight(hands)
         output = self._with_head(self._by_hand(hands), hands)
         stage = self._stage
         if stage is None or not stage.config.talk or self._practice is not None or self._head_on:
@@ -684,8 +705,7 @@ class Pipeline:
         if self._people.passed or self._people.passing > 0.25:
             return self._hand_over(hands)
         self._nodded(body)
-        self._read_eyes(body)
-        self._big.crossing = self._eyes_on and self._big.config.arms
+        self._big.crossing = False
         idle = state.mode in (Mode.IDLE, Mode.ARMING)
         # Para o Windows, o cursor que a cabeça move também é alguém usando o mouse
         if idle and not self._head_on and self._idle_seconds() < TYPING_PAUSE:
@@ -727,8 +747,6 @@ class Pipeline:
         if not (big.capture or big.paused):
             posing = self._pose(hands, state)
             since = self._poses.since
-            if not posing and self._blind(state, hands.t):
-                posing, since = True, None
         if not (big.capture or big.paused or posing):
             self._captured = False
             output = self._engine.process(support.alone(hands))
@@ -750,7 +768,6 @@ class Pipeline:
                 self._engine.screen_aspect,
             ):
                 self._tune()
-            output = self._by_eyes(output)
             glance = self._glance(state, output.state)
             commands = (*release, *big.commands, *output.commands, *glance)
             return EngineOutput(output.state, commands)
@@ -776,7 +793,7 @@ class Pipeline:
     def _with_head(self, output: EngineOutput, hands: HandFrame | None) -> EngineOutput:
         """A cabeça leva o cursor; a mão, se estiver ativa, só clica, rola e escolhe."""
         self._hand_state = output.state
-        self._engine.anchored = self._head_on or self._eyes_lead
+        self._engine.anchored = self._head_on
         if not self._head_on:
             return output
         head, mode = self._head, output.state.mode
@@ -900,13 +917,6 @@ class Pipeline:
             if row is not None:
                 self._fixed.update(body.t, self.sight.see(row), row, self.sight.error)
 
-    def _blind(self, state: EngineState, t: float) -> bool:
-        """Com os olhos como cursor, dedos e mão só agem sobre o que se está olhando."""
-        if not self._eyes_on or state.mode is not Mode.POINTING or t - self._fixed.t < BLIND:
-            return False
-        self._big.say(t, "Olhe para a tela")
-        return True
-
     def _limbs(
         self, big: BigOutput, hands: HandFrame, state: EngineState, body: BodyFrame | None
     ) -> BigOutput:
@@ -949,57 +959,177 @@ class Pipeline:
         self._on_pose(f"{'here' if engaged else 'front'}:{what}")
         return replace(big, capture=True)
 
-    def _by_eyes(self, output: EngineOutput) -> EngineOutput:
-        """O olhar leva o cursor até perto; a mão corrige, e o clique ensina o olhar."""
-        lead, watch, mode = self._lead, self._fixed, output.state.mode
-        self._eyes_lead = False
-        if not self._eyes_on or output.state.cursor is None:
-            lead.reset()
-            return output
-        aspect = self._engine.screen_aspect
-        cursor = np.array(output.state.cursor) * (aspect, 1.0)
-        if any(isinstance(c, ButtonDown) and c.button == "left" for c in output.commands):
-            if watch.row is not None and self._hands_t - watch.t < eyes.STALE:
-                self.sight.learn(watch.row, cursor)
-        if mode is not Mode.POINTING:
-            lead.rest()
-            return output
-        if self._stage_kind not in EYES_IN:
-            return output
-        fresh = self._hands_t - watch.t < eyes.STALE
-        reach = min(max(self.sight.error, REACH[0]), REACH[1])
-        gaze = lead.update(
-            self._hands_t, watch.place if fresh else None, cursor, *self._engine.reading, reach
-        )
-        self._eyes_lead = lead.by_eyes
-        if not lead.by_eyes:
-            return self._near_gaze(output, cursor, lead.left, max(NUDGE, 2.5 * reach))
-        place = None
-        if gaze is not None and -OUTSIDE < gaze[0] < aspect + OUTSIDE and abs(gaze[1] - 0.5) < 0.7:
-            x, y = min(max(gaze[0] / aspect, 0.0), 1.0), min(max(gaze[1], 0.0), 1.0)
-            place = self._stage.held((x, y), output.state.cursor, reach)
-        if place is None:
-            return output
-        self._engine.jump(*place)
-        kept = tuple(c for c in output.commands if not isinstance(c, MoveTo))
-        state = replace(output.state, cursor=place)
-        return EngineOutput(state, (*kept, MoveTo(*place, exact=True)))
+    # --- só o olhar ---
 
-    def _near_gaze(
-        self, output: EngineOutput, cursor: np.ndarray, gaze: np.ndarray | None, most: float
-    ) -> EngineOutput:
-        """A mão só ajusta em volta do olhar; para ir longe, basta olhar para lá."""
-        if gaze is None or (away := math.dist(cursor, gaze)) <= most:
-            return output
-        x, y = gaze + (cursor - gaze) * most / away
-        place = min(max(x / self._engine.screen_aspect, 0.0), 1.0), min(max(y, 0.0), 1.0)
-        self._engine.jump(*place)
-        kept = tuple(c for c in output.commands if not isinstance(c, MoveTo))
-        return EngineOutput(replace(output.state, cursor=place), (*kept, MoveTo(*place)))
+    def _forget_sight(self) -> None:
+        self._aim.reset()
+        self._grip.reset()
+        self._wink.reset()
+        self._first_look = self._from = None
+        self._wished.clear()
+        self._sight_state = EngineState()
+        if self._stage is not None:
+            self._stage.closer = None
+
+    def _press(self, button: str, count: int) -> bool:
+        """Clique falado: vale para onde se olha, com a mesma dúvida dos outros."""
+        if not self._eyes_on or not self._enabled:
+            return False
+        with self._control:
+            self._wished.append((button, count))
+        return True
+
+    def _number(self, n: int) -> bool:
+        with self._control:
+            view = self._aim.view
+            if view is None or not 0 < n <= len(view.boxes):
+                return False
+            self._wished.append(("number", n))
+        return True
+
+    def _typing_now(self, t: float) -> bool:
+        """Teclado ou mouse de verdade em uso. O Windows conta também o que nós enviamos."""
+        idle = self._idle_seconds()
+        if idle < TYPING_PAUSE and t - idle > self._sent_t + TYPED:
+            self._typed_t = t
+        return t - self._typed_t < YIELD
+
+    def _by_sight(self, hands: HandFrame) -> EngineOutput:
+        """O olhar leva e escolhe; a mão, sem mover nada, confirma, pega e rola."""
+        t, stage = hands.t, self._stage
+        self._hands_t, self._starved, self._captured = t, False, False
+        body = self._body_for(hands)
+        if self._people.passed or self._people.passing > 0.25:
+            return self._hand_over(hands)
+        self._nodded(body)
+        self._read_eyes(body)
+        if self._typing_now(t):
+            self._forget_sight()
+            self._big.update(HandFrame(hands.seq, t, hands.aspect), None, Mode.IDLE, None)
+            return EngineOutput(EngineState())
+        state, seen = self._sight_state, look(hands)
+        # O rosto acompanha o olhar: aqui ele não pausa nem abre a mesa em volta
+        rest = replace(body, face=None) if body is not None else None
+        self._big.crossing = self._big.config.arms
+        big = self._big.update(hands, rest, state.mode, state.cursor, None)
+        self._publish(paused=big.paused, side=None, label=self._label(big.label))
+        big = self._both(self._replied(big, hands), hands, state)
+        acted = self._acted
+        big = self._limbs(big, hands, state, body)
+        big = self._steered(self._measured(big), hands, state)
+        if big.paused:
+            self._forget_sight()
+            return EngineOutput(EngineState(), big.commands)
+        if self._acted != acted or self._throw.busy or big.capture:
+            self._grip.void()
+            self._from = None
+        ask = self._grip.update(t, seen)
+        items, menu = stage.known
+        place = self._watching(t)
+        head = (body.face.yaw, body.face.pitch) if body is not None and body.face else None
+        fresh = place is not None and t - self._fixed.t < eyes.STALE
+        gaze = (float(place[0]), float(place[1])) if fresh else None
+        before = self._aim.cursor
+        row, had = self._fixed.row, self._aim.view is not None
+        click = self._aim.update(
+            t, gaze, self.sight.error, items, self._engine.screen_aspect, head, menu
+        )
+        click = self._confirmed(t, body, seen, ask, menu, big) or click
+        out: list[Command] = list(big.commands)
+        out += self._carried(t, ask)
+        if self._aim.view is not None and not had:
+            self._first_look = row  # é este olhar que o clique final corrige
+        cursor = self._aim.cursor
+        if click is not None:
+            learnt = self._first_look if self._first_look is not None else row
+            if learnt is not None and not menu:
+                spot = np.array(click.place) * (self._engine.screen_aspect, 1.0)
+                self.sight.learn(learnt, spot)
+            out.append(MoveTo(*click.place, exact=True))
+            down, up = ButtonDown(*click.place, click.button), ButtonUp(*click.place, click.button)
+            out += (down, up) * click.count
+        elif cursor is not None and cursor != before and self._aim.view is None:
+            out.append(MoveTo(*cursor, exact=True))
+        if self._aim.view is None:
+            self._first_look = None
+        stage.closer = self._aim.view and replace(self._aim.view, progress=self._aim.dwell)
+        mode = Mode.IDLE
+        if cursor is not None and (place is not None or self._from is not None):
+            mode = Mode.GRABBING if self._from is not None else Mode.POINTING
+        if mode is Mode.IDLE:
+            cursor = None
+        self._sight_state = EngineState(mode, cursor, pinch=self._aim.dwell)
+        self._hand_state = self._sight_state
+        if out:
+            self._sent_t = t
+        return EngineOutput(self._sight_state, tuple(out))
+
+    def _watching(self, t: float) -> np.ndarray | None:
+        """O ponto olhado, se for mesmo na tela."""
+        place = self._fixed.place
+        if place is None or t - self._fixed.t > WATCHING:
+            return None
+        inside = -OUTSIDE < place[0] < self._engine.screen_aspect + OUTSIDE
+        return place if inside and abs(place[1] - 0.5) < 0.5 + OUTSIDE else None
+
+    def _confirmed(self, t, body, seen, ask, menu: bool, big: BigOutput) -> Click | None:
+        """Pinça, punho rápido, piscada longa, número nos dedos ou voz."""
+        aim, stage = self._aim, self._stage
+        wished, self._wished = self._wished, []
+        for what, n in wished:
+            if what == "number":
+                return aim.number(t, n)
+            return aim.confirm(t, button=what, count=n, menu=menu)
+        if stage.asking:
+            if ask.kind == "take":
+                stage.answer(False)
+                self._grip.void()
+            return None
+        if self._seeing.blink and body is not None and body.t > self._blink_t:
+            self._blink_t = body.t
+            shut = self._wink.update(body.t, body.face.blink if body.face else None)
+            if shut:
+                return aim.confirm(t, shut + 0.15, menu=menu)
+        if big.capture:
+            return None
+        if ask.kind in ("click", "right"):
+            return aim.confirm(t, ask.back, "right" if ask.kind == "right" else "left", menu=menu)
+        if ask.kind == "drop" and ask.still and self._from is not None and not self._went():
+            return aim.confirm(t, ask.back, menu=menu)
+        if aim.view is not None and self._seeing.numbers and (n := self._grip.count(t, seen)):
+            return aim.number(t, n)
+        return None
+
+    def _went(self) -> bool:
+        gaze = self._aim.gaze
+        return gaze is not None and math.dist(gaze, self._from[1]) > CARRY
+
+    def _carried(self, t: float, ask) -> tuple[Command, ...]:
+        """Fechar a mão pega a janela olhada; abrir a deixa para onde se olha."""
+        aim, stage = self._aim, self._stage
+        if ask.kind == "take" and aim.gaze is not None and aim.cursor is not None:
+            free = aim.view is None and not stage.view.kind
+            self._from = (aim.cursor, np.array(aim.gaze), t, free) if free else None
+            return ()
+        if self._from is None:
+            return ()
+        source, _, since, _ = self._from
+        going, zone = self._went(), aside(aim.gaze, self._engine.screen_aspect)
+        if ask.kind == "drop" or not self._grip.closed:
+            self._from = None
+            if ask.kind != "drop" or not going or ask.moved > RISEN:
+                return ()
+            self._acted = t
+            self._big.say(t, ZONE_LABELS[zone])
+            return (MoveTo(*source, exact=True), GrabStart(*source), GrabEnd(*source, zone=zone))
+        if going and t - since > SHOWN_AFTER:
+            box = Target(*ZONES[zone], kind=zone)
+            stage.lend(StageView("zone", ZONE_LABELS[zone], boxes=(box,)))
+        return ()
 
     def _glance(self, before: EngineState, after: EngineState) -> tuple[Command, ...]:
         """O rosto leva o foco à parte da tela para onde aponta; a mão só ajusta."""
-        off = self._stage is None or not self._stage.config.glance or self._eyes_on
+        off = self._stage is None or not self._stage.config.glance
         if off or after.mode is not Mode.POINTING:
             self._faced = None
             return ()
@@ -1146,7 +1276,7 @@ class Pipeline:
                 self._support.hand,
                 hands.aspect,
                 self._engine.screen_aspect,
-                menu=not space and stage.config.support,
+                menu=not space and stage.config.support and not self._eyes_on,
             )
         view = None
         if pair.event:

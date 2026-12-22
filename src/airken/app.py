@@ -131,6 +131,7 @@ PICTURE_SIDE = 1600  # px; maior que isto só gastaria memória no visualizador
 CHECK_SECONDS = 180.0
 MOST_PEOPLE = 3
 USAGE_SECONDS = 60.0
+TUNED_FOR = 120.0  # s em que ligar de novo não repete o ajuste do olhar
 LATENCY_FLASHES = 24
 LATENCY_MAX_SECONDS = 45
 
@@ -166,6 +167,7 @@ class App(QObject):
         self.recorder = SessionRecorder()
         self._sighting: EyesWindow | None = None
         self._was_on = False  # o controle, antes de medir o olhar
+        self._quick, self._tuned_t = False, -math.inf
         self.sight = Sight(data_dir() / "eyes.json")
         if config.gestures.move == "eyes" and not self.sight.ready:
             config.gestures.move = "hand"
@@ -245,6 +247,7 @@ class App(QObject):
             lambda: self.config.vision.economy,
             config.comfort,
             self.usage,
+            config.eyes,
         )
         self.offers = self.pipeline.offers = Offers()
         self.offers.enabled = config.stage.offers
@@ -275,6 +278,7 @@ class App(QObject):
             self.remote.handle,
             self.remote.release,
         )
+        self.capture.sharp = config.gestures.move == "eyes" and config.eyes.sharp
         self.downloads = Downloads(Path(folder), self._on_download)
         self._allow_pad()
         self.bin = Bin()
@@ -475,6 +479,15 @@ class App(QObject):
         self._stood_down = self._stood_down and not enabled
         self._set_control(enabled)
         self._offer_eyes()
+        if enabled and self.config.gestures.move == "eyes" and self.config.eyes.tune:
+            self._tune_eyes()
+
+    def _tune_eyes(self) -> None:
+        """Três pontos ao ligar: o celular e a cadeira nunca ficam no mesmo lugar."""
+        if time.perf_counter() - self._tuned_t < TUNED_FOR or not self.sight.ready:
+            return
+        if self.pipeline.snapshot().enabled:
+            self._calibrate(quick=True)
 
     def _offer_eyes(self) -> None:
         """Uma vez só, com o vídeo já chegando: os gestos grandes partem do olhar."""
@@ -550,6 +563,7 @@ class App(QObject):
         self._allow_pad()
         self.body.presence = self._watches()
         self.speaker.enabled = self.config.voice.speak
+        self.capture.sharp = self.config.gestures.move == "eyes" and self.config.eyes.sharp
         self._apply_screen()
 
     def _needs_face(self) -> bool:
@@ -1173,7 +1187,7 @@ class App(QObject):
         self.panel.custom_page.progress.set_tuned(before, why)
         self._on_config()
 
-    def _calibrate(self) -> None:
+    def _calibrate(self, quick: bool = False) -> None:
         """Mede o olhar na tela controlada. Só vale no fim, se a pessoa aceitar."""
         if self._sighting is not None:
             return
@@ -1181,7 +1195,8 @@ class App(QObject):
         self._show_control(False)
         self.pipeline.set_enabled(False)
         screen = controlled_screen(self.config.desktop.monitor)
-        window = self._sighting = EyesWindow(self.sight, self.body.latest)
+        window = self._sighting = EyesWindow(self.sight, self.body.latest, quick)
+        self._quick = quick
         window.closed.connect(self._end_calibration)
         self.pipeline.calibrating = True
         self.body.set_enabled(self._needs_face(), self._needs_pose())
@@ -1198,6 +1213,12 @@ class App(QObject):
         self.pipeline.calibrating = False
         window.close()
         window.deleteLater()
+        self._tuned_t = time.perf_counter()
+        if self._quick:
+            self.sight.save() if accepted else None
+            self.overlay.flash("Olhar ajustado" if accepted else "Sem ajuste: calibre se errar")
+            self._set_control(self._was_on)
+            return
         if accepted:
             self.sight.save()
             self.config.gestures.move = "eyes"
@@ -1408,7 +1429,8 @@ class App(QObject):
         )
         # Na mira fina a lupa abre sobre qualquer coisa: quem pediu precisão quer ver de perto
         fine = self.config.stage.lens and state.fine and cursor is not None
-        if not (tiny or fine):
+        by_eyes = self.config.gestures.move == "eyes"  # a segunda olhada já amplia
+        if by_eyes or not (tiny or fine):
             self._lens_since = now
             self.lens.hide()
             return

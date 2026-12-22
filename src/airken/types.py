@@ -408,6 +408,7 @@ class StageView:
     kind: Literal[
         "", "ring", "grid", "labels", "zone", "lens", "ask", "listen", "dial", "draw", "keys",
         "present", "space", "hub", "model", "help", "offer", "album", "place",
+        "closer",
     ] = ""  # fmt: skip
     title: str = ""
     center: tuple[float, float] = (0.5, 0.5)  # tela normalizada
@@ -418,6 +419,7 @@ class StageView:
     boxes: tuple[Target, ...] = ()  # cartões, etiquetas, encaixe ou recorte da lupa
     progress: float = 0.0
     reading: str = ""  # valor do botão giratório por extenso, ou a revisão do desenho
+    # Segunda olhada: de onde na tela vem cada cartão, ou a região ampliada (x0, y0, x1, y1).
     # Espaço: (x, y, escala, graus) de cada janela. Visualizador: (volta, altura, tamanho, abertura)
     poses: tuple[tuple[float, float, float, float], ...] = ()
 

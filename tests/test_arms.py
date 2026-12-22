@@ -7,10 +7,9 @@ from airken.big.arms import Sweep, Throw
 from airken.big.hands import look
 from airken.config import BigConfig, GestureConfig, StageConfig
 from airken.desktop.shell import NullShell
-from airken.gestures.engine import EngineOutput
-from airken.pipeline import BLIND, Pipeline
+from airken.pipeline import Pipeline
 from airken.stage import Stage
-from airken.types import Action, BodyFrame, EngineState, HandFrame, Mode, MoveTo, Shortcut
+from airken.types import Action, BodyFrame, HandFrame, Shortcut
 from gesture_hands import FIST, OPEN, View, joints, render
 from test_eyes import IMAGE, Desk, calibrated
 from test_eyes import look as face
@@ -142,32 +141,14 @@ def test_without_eyes_or_with_the_switch_off_nothing_happens(rig):
 def test_two_arms_carry_the_window(rig):
     both = (0.2, (0.3, -0.1), (0.7, -0.1))
     play(rig, swing((0.8, (-0.2, -0.1), (0.2, -0.1)), both, (0.4, *both[1:])))
-    assert rig.ran == ["front:right"]
+    assert rig.ran == ["here:right"]  # a janela olhada
 
 
-@pytest.mark.parametrize("engaged", [True, False])
-def test_a_throw_needs_the_control_on(rig, engaged):
+@pytest.mark.parametrize("seeing", [True, False])
+def test_a_throw_needs_only_the_eyes(rig, seeing):
     hands = [hand(1 + i / 30, FIST, 0.6) for i in range(10)]
     hands += [hand(1.5 + i / 30, OPEN, 0.4) for i in range(12)]
     for f in hands:
-        rig._body.now = BodyFrame(f.t, IMAGE, face(0.5, 0.5))
-        if engaged and f.t < 1.4:
-            rig._engaged = f.t
+        rig._body.now = BodyFrame(f.t, IMAGE, face(0.5, 0.5) if seeing else None)
         rig._advance(f)
-    assert rig.ran == (["here:maximize"] if engaged else [])
-
-
-def test_the_hand_waits_for_the_eyes(rig):
-    pointing = EngineState(Mode.POINTING, (0.5, 0.5))
-    rig._fixed.t = 10.0
-    assert not rig._blind(pointing, 10.0 + BLIND / 2)
-    assert rig._blind(pointing, 10.1 + BLIND)
-    assert not rig._blind(EngineState(Mode.PINCHING, (0.5, 0.5)), 20.0)  # não larga um arrasto
-
-
-def test_the_hand_only_nudges_around_the_gaze(rig):
-    far = EngineOutput(EngineState(Mode.POINTING, (0.9, 0.5)), (MoveTo(0.9, 0.5),))
-    gaze, cursor = np.array((0.9, 0.5)), np.array((1.6, 0.5))
-    out = rig._near_gaze(far, cursor, gaze, 0.2)
-    assert out.state.cursor == pytest.approx((1.1 / (16 / 9), 0.5))
-    assert rig._near_gaze(far, gaze + 0.05, gaze, 0.2) is far
+    assert rig.ran == (["here:maximize"] if seeing else [])

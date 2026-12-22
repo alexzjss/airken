@@ -55,6 +55,7 @@ PACE_SETTLES = 2.0  # s até a taxa medida voltar ao normal depois de acordar
 CONNECT_SECONDS = 15.0  # sem imagem por tanto tempo, a conexão é descartada
 ANSWER_SECONDS = 10.0
 COOKIE = "airken"
+SHARP = (1920, 1080, 30)  # largura, altura e quadros por segundo com o olhar no comando
 COOKIE_SECONDS = 400 * 86400  # teto dos navegadores; renovado a cada visita
 MAX_FAILURES = 10  # tokens errados por IP dentro da janela
 FAILURE_WINDOW = 60.0
@@ -95,6 +96,7 @@ class CaptureServer:
         self._outbox: tuple[Item, ...] = ()  # só o que a pessoa mandou para o celular
         self._outbox_revision = 0
         self._config = config
+        self.sharp = False  # o olhar está no comando
         self._slot = slot
         self._on_status = on_status
         self._pairing = Pairing()
@@ -459,9 +461,9 @@ class CaptureServer:
     async def _get_config(self, request: web.Request) -> web.Response:
         self._authorize(request)
         config = self._config
-        response = web.json_response(
-            {"width": config.width, "height": config.height, "fps": config.fps}
-        )
+        # Para ler os olhos valem mais pixels que quadros
+        width, height, fps = SHARP if self.sharp else (config.width, config.height, config.fps)
+        response = web.json_response({"width": width, "height": height, "fps": fps})
         # Segunda memória do pareamento: o Safari pode apagar o localStorage, não este cookie.
         response.set_cookie(
             COOKIE,

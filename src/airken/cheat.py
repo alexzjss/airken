@@ -69,10 +69,17 @@ PRESENTING = (
     ("grab", "Apaga os riscos"),
     ("ring", "Cronômetro, tela preta e sair"),
 )
+# (gesto que empresta o desenho, o que faz, como se faz)
+SIGHT = (
+    ("click", "Clica no que está aceso", "Olhe e junte os dedos"),
+    ("right", "Botão direito", "Olhe e junte polegar e médio"),
+    ("grab", "Leva a janela para aquele lado", "Feche a mão, olhe para o lado, abra"),
+    ("knob", "Rola a página", "Palma parada, inclinada"),
+)
 LIMBS = (
-    ("sweep", "Varrer com o braço: próxima ou anterior"),
-    ("throw", "Lançar para cima amplia; puxar para baixo minimiza"),
-    ("spread", "Abrir os braços: todas as janelas"),
+    ("sweep", "Próxima ou anterior", "Varrer com o braço"),
+    ("throw", "Para cima amplia; para baixo minimiza", "Lançar ou puxar"),
+    ("spread", "Todas as janelas", "Abrir os braços"),
 )
 POSES = ("three", "horns", "pinky")
 ALWAYS = (
@@ -106,11 +113,13 @@ def cheat(
     """``action`` diz o que uma pose faz neste programa e ``name`` traduz isso para a pessoa."""
     if presenting:
         return tuple(Option(*item) for item in PRESENTING)
+    if config.gestures.move == "eyes":
+        shown = (*SIGHT, *(LIMBS if config.big.arms else ()))
+        known = [item for item in shown if item[0] in catalog.BY_ID]
+        return tuple(Option(gesture, what, path=how) for gesture, what, how in known)
     here = HERE[context.scene]
     if _writing(context):
         here = (*WRITING, *here)
-    if config.gestures.move == "eyes" and config.big.arms:
-        here = (*LIMBS, *here)
     chosen = [(gesture, action(gesture)) for gesture in (*POSES, *(g.id for g in own))]
     # Se o que muda por programa está desligado, dois dedos só rolam em todo lugar
     if not config.big.context:

@@ -232,7 +232,7 @@ GESTURES = (
             "Troca de janela, aba, foto ou slide. Repita para seguir; a volta não conta",
             figure="body", switch="big.arms",
             more=(("Os dois braços para o mesmo lado", "A janela vai para aquela metade da tela"),
-                  ("Precisa do olhar", "Funciona com “Os olhos levam” e você olhando para a tela"))),
+                  ("Precisa do olhar", "Funciona com “Só com os olhos” e você olhando para a tela"))),
     Gesture("throw", "Braço inteiro", "Mão fechada que sobe e se abre",
             "Amplia a janela para onde você olha",
             (Key(FIST, 0, 0.05, 0.4), Key(OPEN, 0, -0.05, 0.25), Key(OPEN, 0, -0.05, 0.7)),

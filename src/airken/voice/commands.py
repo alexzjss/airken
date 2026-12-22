@@ -43,7 +43,7 @@ _RULES: tuple[tuple[str, str, str], ...] = (
     (rf"{_ON} (?:outra tela|outro monitor|segunda tela|segundo monitor)", "window", "screen-other"),
     (rf"{_ON} (?:lado )?esquerd[ao]", "window", "left"),
     (rf"{_ON} (?:lado )?direit[ao]", "window", "right"),
-    (rf"(?:clica|clique|clicar|aperta|aperte) {_THERE}", "click", "left"),
+    (rf"(?:clica|clique|clicar|aperta|aperte)(?: {_THERE})?", "click", "left"),
     (r"(?:abre|abra|abrir) (?:isso|isto|esse|essa|este|esta|aqui)", "click", "double"),
     (r"(?:botao direito|menu)(?: (?:nisso|aqui))?", "click", "right"),
     (rf"{_SHOW}(?:botoes|etiquetas|numeros)", "show", "labels"),

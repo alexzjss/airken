@@ -1,7 +1,6 @@
-"""O olhar como cursor: a calibração, a estimativa e a vez de cada um, olhos ou mão.
+"""O olhar como cursor: a calibração e a estimativa. Quem decide o alvo é ``airken.aim``.
 
-Uma câmera comum erra o ponto olhado por alguns centímetros, e o olho nunca para. Por isso o
-olhar só leva o cursor até perto, um elemento conhecido o segura, e a mão corrige o resto.
+Uma câmera comum erra o ponto olhado por alguns centímetros, e o olho nunca para.
 Distâncias em alturas de tela, salvo indicação; ângulos em graus.
 """
 
@@ -68,7 +67,9 @@ class Sight:
         self.bias = np.zeros(2)
         self._rows: np.ndarray | None = None
         self._spots: np.ndarray | None = None
-        self._middle = self._weights = None
+        self._middle = self._weights = self._knots = None
+        self._bent = False
+        self.misses = np.zeros(0)  # o erro de cada medida, na ordem recebida
         self._load()
 
     @property
@@ -79,26 +80,62 @@ class Sight:
     def verdict(self) -> str:
         return "good" if self.error <= GOOD else "fair" if self.error <= FAIR else "poor"
 
-    def fit(self, rows: Sequence[np.ndarray], spots: Sequence[Point], aspect: float) -> bool:
-        """``spots`` em frações da tela. O erro vem de prever cada ponto só com os outros."""
-        if len({tuple(spot) for spot in spots}) < FEWEST:
+    def fit(
+        self,
+        rows: Sequence[np.ndarray],
+        spots: Sequence[Point],
+        aspect: float,
+        groups: Sequence[int] | None = None,
+    ) -> bool:
+        """``spots`` em frações da tela. O erro vem de prever cada grupo (sem ``groups``, cada
+        ponto) só com os outros."""
+        if len({(round(4 * x), round(4 * y)) for x, y in spots}) < FEWEST:
             return False
         a, y = np.array(rows, float), np.array(spots, float) * (aspect, 1.0)
-        misses = []
-        for spot in np.unique(y, axis=0):
-            out = (y == spot).all(axis=1)
-            middle, weights = _solve(a[~out], y[~out])
-            seen = np.median(_predict(a[out], middle, weights), axis=0)
-            misses.append(math.dist(seen, spot))
-        self.error = float(np.mean(misses))
+        if groups is None:
+            groups = np.unique(y, axis=0, return_inverse=True)[1].reshape(-1)
+        groups = np.asarray(groups)
+        off, self._bent = _held_out(a, y, groups)
+        self.misses = np.linalg.norm(off, axis=1)
+        # No uso cada olhar dura umas três medidas: o tremor delas se compensa, o desvio não
+        parts = [
+            np.linalg.norm(part.mean(axis=0))
+            for g in np.unique(groups)
+            for part in np.array_split(off[groups == g], max((groups == g).sum() // PARTS, 1))
+        ]
+        self.error = float(np.mean(parts))
         self._rows, self._spots = a, y
-        self._middle, self._weights = _solve(a, y)
+        self._solve()
         self.bias = np.zeros(2)
         return True
 
+    def _solve(self) -> None:
+        self._middle, self._weights = _solve(self._rows, self._spots)
+        self._knots = None
+        if self._bent:
+            seen = _predict(self._rows, self._middle, self._weights)
+            self._knots = seen, self._spots - seen
+
     def see(self, row: np.ndarray) -> np.ndarray:
         """O ponto olhado, em alturas de tela a partir do canto."""
-        return _predict(row[None], self._middle, self._weights)[0] + self.bias
+        seen = _predict(row[None], self._middle, self._weights)
+        if self._knots is not None:
+            seen = _bend(seen, *self._knots)
+        return seen[0] + self.bias
+
+    def touch_up(self, rows: Sequence[np.ndarray], spots: Sequence[Point], aspect: float) -> bool:
+        """Poucos pontos bastam para achar o quanto tudo saiu do lugar desde a calibração.
+
+        Falso se cada ponto diz uma coisa: aí só calibrando de novo."""
+        if not self.ready or len(rows) < 2:
+            return False
+        off = np.array([np.array(p) * (aspect, 1.0) - self.see(r) + self.bias
+                        for r, p in zip(rows, spots, strict=True)])  # fmt: skip
+        middle = np.median(off, axis=0)
+        if np.linalg.norm(off - middle, axis=1).mean() > max(FAIR, 1.5 * self.error):
+            return False
+        self.bias = middle
+        return True
 
     def learn(self, row: np.ndarray, spot: np.ndarray) -> None:
         """Quem clica olhava para lá: corrige o celular ou a cadeira que saiu do lugar."""
@@ -114,12 +151,13 @@ class Sight:
             "bias": [round(float(v), 4) for v in self.bias],
             "rows": np.round(self._rows, 4).tolist(),
             "spots": np.round(self._spots, 4).tolist(),
+            "bent": self._bent,
         }
 
     def restore(self) -> None:
         """Desiste da calibração nova: volta à guardada, se houver."""
         self.error, self.bias = math.inf, np.zeros(2)
-        self._rows = self._spots = self._middle = self._weights = None
+        self._rows = self._spots = self._middle = self._weights = self._knots = None
         self._load()
 
     def save(self) -> None:
@@ -138,13 +176,13 @@ class Sight:
             a, y = np.array(data["rows"], float), np.array(data["spots"], float)
             if a.ndim != 2 or a.shape[1] != len(SCALE) or y.shape != (len(a), 2):
                 raise ValueError("formato desconhecido")
-            weights = _solve(a, y)
-            self.error, self.bias = float(data["error"]), np.array(data["bias"], float).reshape(2)
+            error, bias = float(data["error"]), np.array(data["bias"], float).reshape(2)
         except (OSError, ValueError, KeyError, TypeError):
             log.warning("Calibração do olhar ilegível")
             return
+        self.error, self.bias, self._bent = error, bias, bool(data.get("bent"))
         self._rows, self._spots = a, y
-        self._middle, self._weights = weights
+        self._solve()
 
 
 def _solve(a: np.ndarray, y: np.ndarray) -> tuple[tuple[np.ndarray, np.ndarray], np.ndarray]:
@@ -158,6 +196,29 @@ def _solve(a: np.ndarray, y: np.ndarray) -> tuple[tuple[np.ndarray, np.ndarray],
 
 def _predict(a: np.ndarray, middle, weights: np.ndarray) -> np.ndarray:
     return (a - middle[0]) @ weights + middle[1]
+
+
+# A conta é quase reta e o olho não: o que sobra varia devagar de um canto a outro da tela
+BEND, STIFF = 0.22, 4.0  # alturas de tela; quantas medidas a correção pede para valer
+WORTH = 0.95
+
+
+def _bend(seen: np.ndarray, knots: np.ndarray, left: np.ndarray) -> np.ndarray:
+    near = np.exp(-((seen[:, None] - knots[None]) ** 2).sum(axis=2) / (2 * BEND**2))
+    return seen + near @ left / (near.sum(axis=1, keepdims=True) + STIFF)
+
+
+def _held_out(a: np.ndarray, y: np.ndarray, groups: np.ndarray) -> tuple[np.ndarray, bool]:
+    """O erro de cada medida prevista só com os outros grupos, e se vale a pena curvar."""
+    straight, bent = np.empty_like(y), np.empty_like(y)
+    for group in np.unique(groups):
+        out = groups == group
+        middle, weights = _solve(a[~out], y[~out])
+        knots, seen = _predict(a[~out], middle, weights), _predict(a[out], middle, weights)
+        straight[out] = seen - y[out]
+        bent[out] = _bend(seen, knots, y[~out] - knots) - y[out]
+    better = np.linalg.norm(bent, axis=1).mean() < WORTH * np.linalg.norm(straight, axis=1).mean()
+    return (bent, True) if better else (straight, False)
 
 
 # --- fixações ---
@@ -208,103 +269,80 @@ class Watch:
         self.place = np.median([p for _, p, _ in self._near], axis=0)
 
 
-# --- olhos ou mão ---
-
-HAND_MOVES = 0.012  # m: daí em diante é a mão que corrige
-CALM, CALM_FOR = 0.05, 0.25  # m/s e s de mão parada para os olhos voltarem a levar
-DRIFT = 0.8  # s em que a mão parada acomoda o repouso
-CLOSING = 0.35  # pinça a caminho: o olho costuma sair antes de os dedos se tocarem
-
-
-class Lead:
-    """Quem leva o cursor. Os olhos, até a mão andar; a mão, até o olhar ir para longe."""
-
-    def __init__(self) -> None:
-        self.reset()
-
-    def reset(self) -> None:
-        self.by_eyes = True
-        self._home: np.ndarray | None = None
-        self.left: np.ndarray | None = None  # para onde se olhava quando a mão assumiu
-        self._calm: float | None = None
-        self._t = -math.inf
-
-    def rest(self) -> None:
-        """Clicou ou rolou: a mão parte de onde estiver."""
-        self._home = self._calm = None
-
-    def update(
-        self,
-        t: float,
-        gaze: np.ndarray | None,
-        cursor: np.ndarray,
-        hand: np.ndarray,
-        speed: float,
-        closing: float,
-        error: float,
-    ) -> np.ndarray | None:
-        """Para onde o olhar leva o cursor agora; ``None`` deixa como está."""
-        dt, self._t = min(max(t - self._t, 0.0), 0.1), t
-        if self._home is None:
-            self._home = hand
-        self._calm = None if speed > CALM else self._calm if self._calm is not None else t
-        far = max(0.14, 2.0 * error)
-        if self.by_eyes:
-            if math.dist(hand, self._home) > HAND_MOVES:
-                self.by_eyes, self.left = False, gaze if gaze is not None else cursor
-                return None
-            if speed <= CALM:
-                self._home = self._home + (hand - self._home) * (1.0 - math.exp(-dt / DRIFT))
-        else:
-            calm = self._calm is not None and t - self._calm >= CALM_FOR
-            if gaze is None or not calm:
-                return None
-            if min(math.dist(gaze, self.left), math.dist(gaze, cursor)) < far:
-                return None
-            self.by_eyes, self._home = True, hand
-        if gaze is None or closing > CLOSING:
-            return None
-        return gaze
-
-
 # --- calibração ---
 
 DOTS: tuple[Point, ...] = (
     (0.5, 0.5), (0.06, 0.08), (0.94, 0.08), (0.94, 0.92), (0.06, 0.92), (0.5, 0.08), (0.94, 0.5),
     (0.5, 0.92), (0.06, 0.5), (0.28, 0.3), (0.72, 0.3), (0.72, 0.7), (0.28, 0.7),
 )  # fmt: skip
+QUICK: tuple[Point, ...] = ((0.12, 0.5), (0.5, 0.15), (0.88, 0.75))
 SETTLE, LOOK, LOOK_MOST = 0.75, 0.75, 3.0  # s até o olho chegar, s medindo e s de desistir
-TURN_FOR = 5.0  # s girando a cabeça com o olho no centro
+FOLLOW_FOR, TURN_FOR = 42.0, 7.0  # s seguindo o ponto; s girando a cabeça com o olho no centro
+LEAD_IN = 1.0  # s com o ponto parado antes de sair
 READINGS = 8
 PARTS = 3  # cada ponto entra em pedaços, para o tremor da leitura também contar
+BIN, BLOCK = 0.25, 3.0  # s de cada medida e de cada grupo seguindo o ponto
+LAGS = np.arange(0.0, 0.45, 0.05)  # s em que o olho e o vídeo podem vir atrás do ponto
+AGAIN = 4  # pontos repetidos onde a medida saiu pior
+
+
+def _route() -> np.ndarray:
+    """Vai e vem em linhas e depois em colunas: cada lugar é visto duas vezes, de dois jeitos."""
+    low, high = 0.05, 0.95
+    ends = [(0.5, 0.5), (0.5, low)]
+    for i, y in enumerate(np.linspace(low, high, 5)):
+        ends += [(low, y), (high, y)] if i % 2 == 0 else [(high, y), (low, y)]
+    for i, x in enumerate(np.linspace(high, low, 5)):
+        ends += [(x, high), (x, low)] if i % 2 == 0 else [(x, low), (x, high)]
+    return np.array(ends)
+
+
+ROUTE = _route()
+
+
+def followed(spent: float, aspect: float) -> Point:
+    """Onde o ponto está, a passo constante."""
+    steps = np.linalg.norm(np.diff(ROUTE, axis=0) * (aspect, 1.0), axis=1)
+    along = np.concatenate([[0.0], np.cumsum(steps)])
+    part = min(max((spent - LEAD_IN) / (FOLLOW_FOR - LEAD_IN), 0.0), 1.0) * along[-1]
+    return float(np.interp(part, along, ROUTE[:, 0])), float(np.interp(part, along, ROUTE[:, 1]))
 
 
 @dataclass(frozen=True, slots=True)
 class CourseView:
-    phase: str  # wait, dots, turn ou done
+    phase: str  # wait, follow, dots, turn ou done
     dot: Point | None = None
-    progress: float = 0.0  # deste ponto
+    progress: float = 0.0  # deste ponto, ou da volta inteira em ``follow``
     step: int = 0
     seen: bool = True  # os olhos estão à vista
     verdict: str = ""  # good, fair, poor ou none (não deu para medir)
     error: float = 0.0
+    before: Point | None = None  # de onde o ponto veio
 
 
 class Course:
-    """A calibração: treze pontos e, por fim, a cabeça girando com o olho parado."""
+    """A calibração: seguir um ponto por toda a tela, repetir onde saiu pior e girar a cabeça.
 
-    def __init__(self, sight: Sight, aspect: float) -> None:
-        self._sight, self._aspect = sight, aspect
+    ``quick``: só três pontos, para corrigir o que saiu do lugar desde a última."""
+
+    def __init__(self, sight: Sight, aspect: float, quick: bool = False) -> None:
+        self._sight, self._aspect, self._quick = sight, aspect, quick
         self._rows: list[np.ndarray] = []
         self._spots: list[Point] = []
+        self._groups: list[int] = []
         self._readings: list[np.ndarray] = []
+        self._trail: list[tuple[float, np.ndarray]] = []
+        self._dots: tuple[Point, ...] = QUICK if quick else ()
         self._step, self._since, self._seen = 0, 0.0, -math.inf
         self.view = CourseView("wait")
 
     def start(self, t: float) -> None:
         if self.view.phase == "wait":
             self._since = t
-            self.view = CourseView("dots", DOTS[0])
+            if self._quick:
+                self.view = CourseView("dots", self._dots[0])
+            else:
+                self.view = CourseView("follow", followed(0.0, self._aspect))
 
     def update(self, t: float, row: np.ndarray | None) -> None:
         """``row`` só quando há leitura nova."""
@@ -316,6 +354,9 @@ class Course:
                 self.view = CourseView("wait", seen=seen)
             return
         spent = t - self._since
+        if phase == "follow":
+            self._follow(t, spent, row, seen)
+            return
         if row is not None and spent >= SETTLE:
             self._readings.append(row)
         if phase == "turn":
@@ -323,29 +364,90 @@ class Course:
                 self._keep(DOTS[0], len(self._readings) // 5)
                 self._finish()
                 return
-            self.view = CourseView("turn", DOTS[0], spent / TURN_FOR, len(DOTS), seen)
+            self.view = CourseView("turn", DOTS[0], spent / TURN_FOR, self._step, seen)
             return
         enough = len(self._readings) >= READINGS and spent >= SETTLE + LOOK
         if enough or spent >= LOOK_MOST:
             if len(self._readings) >= READINGS // 2:
-                self._keep(DOTS[self._step], PARTS)
+                self._keep(self._dots[self._step], 1 if self._quick else PARTS)
             self._readings, self._since, self._step = [], t, self._step + 1
-            if self._step == len(DOTS):
-                self.view = CourseView("turn", DOTS[0], 0.0, self._step, seen)
+            if self._step == len(self._dots):
+                if self._quick:
+                    self._finish()
+                else:
+                    before = self._dots[-1]
+                    self.view = CourseView("turn", DOTS[0], 0.0, self._step, seen, before=before)
                 return
             spent = 0.0
         done = min(spent / (SETTLE + LOOK), 1.0)
-        self.view = CourseView("dots", DOTS[self._step], done, self._step, seen)
+        before = self._dots[self._step - 1] if self._step else DOTS[0]
+        self.view = CourseView("dots", self._dots[self._step], done, self._step, seen,
+                               before=before)  # fmt: skip
+
+    def _follow(self, t: float, spent: float, row: np.ndarray | None, seen: bool) -> None:
+        if row is not None and spent >= SETTLE:
+            self._trail.append((spent, row))
+        if spent < FOLLOW_FOR:
+            place = followed(spent, self._aspect)
+            self.view = CourseView("follow", place, spent / FOLLOW_FOR, 0, seen)
+            return
+        self._gather()
+        self._dots = self._worst()
+        self._readings, self._since = [], t
+        self.view = CourseView("dots", self._dots[0], 0.0, 0, seen, before=tuple(ROUTE[-1]))
+
+    def _gather(self) -> None:
+        """O rastro em medidas de um quarto de segundo, descontado o atraso do olho."""
+        bins: dict[int, list[tuple[float, np.ndarray]]] = {}
+        for at, row in self._trail:
+            bins.setdefault(int(at / BIN), []).append((at, row))
+        kept = [found for found in bins.values() if len(found) >= 3]
+        if len(kept) < 4 * FEWEST:
+            return
+        times = np.array([np.mean([at for at, _ in found]) for found in kept])
+        rows = np.array([np.median([row for _, row in found], axis=0) for found in kept])
+
+        def spots(lag: float) -> np.ndarray:
+            return np.array([followed(at - lag, self._aspect) for at in times])
+
+        def left(lag: float) -> float:
+            goal = spots(lag) * (self._aspect, 1.0)
+            return float(np.linalg.norm(_predict(rows, *_solve(rows, goal)) - goal, axis=1).mean())
+
+        lag = min(LAGS, key=left)
+        self._rows += list(rows)
+        self._spots += [tuple(p) for p in spots(lag)]
+        self._groups += [int(at / BLOCK) for at in times]
+
+    def _worst(self) -> tuple[Point, ...]:
+        """Os lugares em que mais falta medir."""
+        trial = Sight()
+        if not self._rows or not trial.fit(self._rows, self._spots, self._aspect, self._groups):
+            return DOTS
+        size = np.array((self._aspect, 1.0))
+        places = np.array(self._spots) * size
+
+        def miss(dot: Point) -> float:
+            near = np.linalg.norm(places - np.array(dot) * size, axis=1) < 0.35
+            return float(trial.misses[near].mean()) if near.any() else math.inf
+
+        return tuple(sorted(DOTS[1:], key=miss, reverse=True)[:AGAIN])
 
     def _keep(self, spot: Point, parts: int) -> None:
         for part in np.array_split(np.array(self._readings), max(parts, 1)):
             if len(part):
                 self._rows.append(np.median(part, axis=0))
                 self._spots.append(spot)
+                self._groups.append(1000 + self._step)
 
     def _finish(self) -> None:
         # Só troca a calibração antiga se a nova der certo
-        if self._sight.fit(self._rows, self._spots, self._aspect):
-            self.view = CourseView("done", verdict=self._sight.verdict, error=self._sight.error)
+        sight = self._sight
+        if self._quick:
+            done = sight.touch_up(self._rows, self._spots, self._aspect)
+        else:
+            done = sight.fit(self._rows, self._spots, self._aspect, self._groups)
+        if done:
+            self.view = CourseView("done", verdict=sight.verdict, error=sight.error)
         else:
             self.view = CourseView("done", verdict="none")

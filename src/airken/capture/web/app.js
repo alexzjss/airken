@@ -32,7 +32,7 @@ const tuned = {}; // por câmera: true depois de escolhido o modo; número = bus
 
 // Os lados são os do sensor deitado: o navegador os troca sozinho quando o celular está
 // em pé, então nada aqui força uma orientação.
-const SMALLER_MODES = [[960, 540], [640, 480]];
+const SMALLER_MODES = [[1280, 720], [960, 540], [640, 480]];
 const WARMUP_MS = 2000; // a exposição e o codificador precisam assentar
 const MEASURE_MS = 1500;
 const SLOW_FPS = 27;
@@ -333,7 +333,7 @@ async function tuneSender() {
   if (!sender) return;
   const parameters = sender.getParameters();
   if (!parameters.encodings || !parameters.encodings.length) return;
-  parameters.encodings[0].maxBitrate = 8000000;
+  parameters.encodings[0].maxBitrate = settings.width > 1280 ? 14000000 : 8000000;
   parameters.encodings[0].maxFramerate = resting ? REST_FPS : settings.fps;
   parameters.degradationPreference = "maintain-framerate";
   await sender.setParameters(parameters).catch(() => {});
@@ -489,7 +489,20 @@ function start() {
   $("toggle").classList.add("stop");
   showMessage("");
   keepAwake();
-  run(attempt, false);
+  const current = attempt;
+  refreshSettings().then(() => {
+    if (running && current === attempt) run(current, false);
+  });
+}
+
+// O modo pode ter mudado no PC desde que a página abriu.
+async function refreshSettings() {
+  try {
+    const reply = await api("/api/config");
+    if (reply.ok) settings = await reply.json();
+  } catch {
+    // sem resposta: segue com o que já sabemos
+  }
 }
 
 function stop() {

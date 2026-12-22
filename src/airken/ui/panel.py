@@ -32,6 +32,7 @@ from airken.catalog import GESTURES
 from airken.config import (
     AssistConfig,
     Config,
+    EyesConfig,
     GestureConfig,
     PresenceConfig,
     StageConfig,
@@ -69,6 +70,16 @@ LEARNING = (
     ("usual", "assist", "Lugares de costume", "Prefere onde você já clica em cada programa"),
     ("glance", "stage", "Rosto leva o foco", "Vire o rosto para um lado da tela; a mão só ajusta"),
 )
+EYES = (
+    ("closer", "eyes", "Olhar duas vezes", "Na dúvida, a região cresce e você olha de novo"),
+    ("cards", "eyes", "Cartões", "Os botões mais prováveis aparecem grandes e separados"),
+    ("numbers", "eyes", "Números", "Diga o número ou mostre de um a quatro dedos"),
+    ("head", "eyes", "Ajuste com a cabeça", "Um giro pequeno do rosto empurra o ponto"),
+    ("dwell", "eyes", "Olhar parado clica", "Só em botões; um anel vai fechando antes"),
+    ("blink", "eyes", "Piscar demorado clica", "Olhos fechados por meio segundo"),
+    ("tune", "eyes", "Três pontos ao ligar", "Cinco segundos corrigem o celular que mudou"),
+    ("sharp", "eyes", "Câmera em 1080p", "Vale na próxima vez que o celular começar"),
+)
 LIGHT = (("economy", "vision", "Modo econômico", "Sem mão à vista, o celular e o PC descansam"),)
 
 ASSISTANT = (
@@ -96,7 +107,7 @@ SCREEN = (
     ("sounds", "stage", "Sons", "Um toque curto ao escolher ou cancelar"),
 )
 
-SWITCHES = (*LEARNING, *ASSISTANT, *SCREEN, *LIGHT)
+SWITCHES = (*LEARNING, *ASSISTANT, *SCREEN, *EYES, *LIGHT)
 CHOSEN = tuple(name for gesture in GESTURES for name, _ in gesture.actions)
 # (campo de config.startup, título, explicação)
 DAILY = (
@@ -137,6 +148,15 @@ SLIDERS = (
         (0.4, 2.5, 100),
         ("lenta", "rápida"),
         _times,
+    ),
+    (
+        "dwell_seconds",
+        "eyes",
+        "Tempo de olhar parado",
+        "Quanto olhar para um botão até ele clicar.",
+        (0.5, 2.0, 10),
+        ("rápido", "calmo"),
+        lambda value: f"{_decimal(value)} s",
     ),
     (
         "smoothing",
@@ -615,6 +635,7 @@ class ControlPanel(QMainWindow):
         self.learnt.again.connect(self.learn_again_requested)
         column.addWidget(self.learnt)
         column.addSpacing(8)
+        self._add_switches(column, "OLHAR", EYES)
         self._add_switches(column, "NA TELA", SCREEN)
         self._add_switches(column, "DESEMPENHO", LIGHT)
 
@@ -640,13 +661,13 @@ class ControlPanel(QMainWindow):
             "Mover-se pela tela",
             (
                 ("A mão vale a tela inteira", "hand"),
-                ("Os olhos levam, a mão ajusta", "eyes"),
+                ("Só com os olhos", "eyes"),
                 ("O foco salta de botão em botão", "focus"),
                 ("Empurrar o cursor", "push"),
             ),
         )
         self.eyes_button = QPushButton("Calibrar o olhar")
-        self.eyes_button.setToolTip("Meio minuto olhando para pontos na tela")
+        self.eyes_button.setToolTip("Um minuto seguindo um ponto na tela")
         self.eyes_button.clicked.connect(self.eyes_requested)
         column.addWidget(self.eyes_button)
         column.addSpacing(12)
@@ -822,7 +843,7 @@ class ControlPanel(QMainWindow):
         self.startup_changed.emit()
 
     def _restore_defaults(self) -> None:
-        defaults = {"gestures": GestureConfig(), "assist": AssistConfig()}
+        defaults = {"gestures": GestureConfig(), "assist": AssistConfig(), "eyes": EyesConfig()}
         for name, section, *_ in SLIDERS:
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         # As ações que a pessoa escolheu para as poses ficam: são dela, não um ajuste

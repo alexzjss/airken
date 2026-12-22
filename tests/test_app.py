@@ -513,6 +513,23 @@ def test_os_olhos_so_viram_cursor_depois_de_calibrar(app):
     assert app.panel.move_combo.currentData() == "eyes"
 
 
+def test_ligar_com_os_olhos_ajusta_em_tres_pontos(app):
+    rows = [np.eye(10)[i % 10] * i for i in range(12)]
+    app.sight.fit(rows, [(i / 12, i % 3 / 3) for i in range(12)], 16 / 9)
+    app.config.gestures.move = "eyes"
+    app._on_config()
+    assert app.capture.sharp
+    stream(app)
+    pump(lambda: app._streaming)
+    app._choose_control(True)
+    assert app._sighting is not None and not app.pipeline.snapshot().enabled
+    app._sighting.close()  # Esc pula
+    assert app._sighting is None and app.pipeline.snapshot().enabled
+    app._choose_control(False)
+    app._choose_control(True)
+    assert app._sighting is None  # acabou de ajustar
+
+
 def test_ligar_oferece_o_olhar_uma_vez(app):
     stream(app)
     pump(lambda: app._streaming)

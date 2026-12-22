@@ -41,8 +41,8 @@ class VisionConfig:
 
 @dataclass(slots=True)
 class GestureConfig:
-    # Como se anda pela tela. hand: um quadro de 20 cm no ar vale a tela; eyes: o olhar leva e a
-    # mão corrige, depois de calibrar; focus: o foco salta de elemento em elemento e o cursor só
+    # Como se anda pela tela. hand: um quadro de 20 cm no ar vale a tela; eyes: só o olhar leva,
+    # depois de calibrar; focus: o foco salta de elemento em elemento e o cursor só
     # aparece com o polegar na lateral do indicador; push: empurra o cursor, como num touchpad.
     move: str = "hand"
     # 1.0 = velocidade padrão
@@ -69,6 +69,21 @@ class GestureConfig:
     reach: float = 1.0  # quanto a mão precisa andar; 0.5 = metade do movimento
     steady: float = 0.0  # 0..1, contra o tremor
     ease: float = 0.0  # 0..1, para a mão cansada: meia pinça basta, o pulso pode pender
+
+
+@dataclass(slots=True)
+class EyesConfig:
+    """Com ``gestures.move`` em "eyes": como o olhar acerta e como confirma."""
+
+    closer: bool = True  # na dúvida, a região cresce para uma segunda olhada
+    cards: bool = True  # os mais prováveis viram cartões separados
+    numbers: bool = True  # e ganham números, para dizer ou mostrar com os dedos
+    head: bool = True  # girar pouco a cabeça ajusta o ponto
+    dwell: bool = True  # olhar parado clica, só em botões
+    dwell_seconds: float = 0.8
+    blink: bool = True  # olhos fechados por meio segundo clicam
+    tune: bool = True  # três pontos ao ligar o controle
+    sharp: bool = True  # pede 1080p ao celular
 
 
 @dataclass(slots=True)
@@ -194,6 +209,7 @@ class Config:
     vision: VisionConfig = field(default_factory=VisionConfig)
     gestures: GestureConfig = field(default_factory=GestureConfig)
     desktop: DesktopConfig = field(default_factory=DesktopConfig)
+    eyes: EyesConfig = field(default_factory=EyesConfig)
     assist: AssistConfig = field(default_factory=AssistConfig)
     big: BigConfig = field(default_factory=BigConfig)
     stage: StageConfig = field(default_factory=StageConfig)

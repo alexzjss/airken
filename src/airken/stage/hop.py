@@ -17,7 +17,7 @@ def centre(item: Target) -> tuple[float, float]:
     return (item.x0 + item.x1) / 2, (item.y0 + item.y1) / 2
 
 
-def _gap(item: Target, x: float, y: float, aspect: float) -> tuple[float, float]:
+def gap(item: Target, x: float, y: float, aspect: float) -> tuple[float, float]:
     """Vetor do ponto até o elemento. Zero no eixo em que o ponto já está dentro dele."""
     dx = max(item.x0 - x, 0.0) - max(x - item.x1, 0.0)
     dy = max(item.y0 - y, 0.0) - max(y - item.y1, 0.0)
@@ -28,7 +28,7 @@ def nearest(items: Sequence[Target], x: float, y: float, aspect: float) -> int:
     """Índice do elemento mais perto do ponto; -1 sem elementos. Entre os que o contêm, o menor."""
     best, score = -1, (math.inf, math.inf)
     for index, item in enumerate(items):
-        value = math.hypot(*_gap(item, x, y, aspect)), (item.x1 - item.x0) * (item.y1 - item.y0)
+        value = math.hypot(*gap(item, x, y, aspect)), (item.x1 - item.x0) * (item.y1 - item.y0)
         if value < score:
             best, score = index, value
     return best
@@ -51,7 +51,7 @@ def neighbour(
         away = math.hypot(vx, vy)
         along = vx * ux + vy * uy
         # Alinhado em um eixo, um elemento largo fica "bem à frente" mesmo com o centro longe
-        gx, gy = _gap(item, x, y, aspect)
+        gx, gy = gap(item, x, y, aspect)
         edge = gx * ux + gy * uy
         aside = min(abs(vx * uy - vy * ux), abs(gx * uy - gy * ux))
         if along <= 0.004 or edge < 0 or (along < CONE * away and aside > 0.004):
@@ -84,7 +84,7 @@ def thrown(
         aligned = (vx * wx + vy * wy) / (away * size)
         if aligned < THROW_CONE:
             continue
-        off = math.hypot(*_gap(item, *end, aspect)) + 0.05 * (1 - aligned)
+        off = math.hypot(*gap(item, *end, aspect)) + 0.05 * (1 - aligned)
         off -= USUAL_REACH * usual(item)
         if off < score:
             best, score = index, off
@@ -104,15 +104,15 @@ def held(
     perto, senão o cursor piscaria entre vizinhos.
     """
     here = nearest(items, *cursor, aspect)
-    if here >= 0 and math.hypot(*_gap(items[here], *cursor, aspect)) > 0.002:
+    if here >= 0 and math.hypot(*gap(items[here], *cursor, aspect)) > 0.002:
         here = -1
     found = nearest(items, *gaze, aspect)
-    away = math.hypot(*_gap(items[found], *gaze, aspect)) if found >= 0 else math.inf
+    away = math.hypot(*gap(items[found], *gaze, aspect)) if found >= 0 else math.inf
     if away > reach:
         near = math.hypot((gaze[0] - cursor[0]) * aspect, gaze[1] - cursor[1]) < 0.6 * reach
         return None if near else gaze
     if here >= 0:
-        stay = math.hypot(*_gap(items[here], *gaze, aspect))
+        stay = math.hypot(*gap(items[here], *gaze, aspect))
         if found == here or stay < away + 0.4 * reach:
             return None
     item = items[found]
