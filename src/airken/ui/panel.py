@@ -58,12 +58,12 @@ GUIDE = (
                 "Pinça polegar + indicador",
                 "Clica, arrasta e redimensiona pela borda. Após o treino, não precisa ser perfeita",
             ),
-            ("Pinça polegar + médio", "Botão direito"),
+            ("Polegar no médio, com os dedos esticados", "Botão direito"),
             (
                 "Dois dedos juntos",
-                "Rola como no celular; solte com um peteleco para seguir no embalo",
+                "Rola como no celular, com embalo no peteleco. Separe os dedos para voltar a apontar",
             ),
-            ("Baixar a mão", "Desativa"),
+            ("Baixar a mão para fora da imagem", "Desativa; o cursor fica onde estava"),
         ),
     ),
     (
@@ -79,7 +79,7 @@ GUIDE = (
     (
         "Janelas",
         (
-            ("Punho fechado", "Agarra a janela"),
+            ("Fechar a mão de uma vez", "Agarra a janela"),
             ("Lançar para cima / baixo", "Maximiza / minimiza"),
             ("Lançar para os lados", "Encaixa à esquerda ou direita"),
             ("Segurar no canto superior direito", "Fecha a janela (cerca de 1 s)"),

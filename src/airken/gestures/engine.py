@@ -66,7 +66,7 @@ PINCH_FREEZE_SPEED = 0.25  # m/s; mirando devagar, fechar os dedos freia o curso
 # toques rápidos feitos com os outros dedos dobrados.
 FIST_LOOKAHEAD, OPENNESS_WINDOW = 0.20, 0.05  # s
 CLOSING_NOISE = 0.4  # 1/s; com a mão longe, o ruído sozinho parece fechamento lento
-FIRM, LOOSE_OPENNESS = 0.33, 0.52  # palmas; abertura projetada mínima sem contato firme
+FIRM, LOOSE_OPENNESS = 0.27, 0.68  # palmas; abertura projetada mínima sem contato firme
 DRAG_RELEASE_SECONDS = 0.06
 
 SCROLL_FAST, SCROLL_FAST_SECONDS = 0.35, 0.25  # apontando depressa, exige mais certeza

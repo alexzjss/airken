@@ -28,7 +28,7 @@ AGAIN = 0.65  # segundo toque de um duplo clique: os dedos mal se afastam
 
 class PinchTracker:
     def __init__(self) -> None:
-        self._samples: deque[tuple[float, float, tuple[float, ...]]] = deque()
+        self._samples: deque[tuple[float, float, tuple[float, float, float]]] = deque()
         self.clear()
 
     def clear(self) -> None:
@@ -43,7 +43,7 @@ class PinchTracker:
         t: float,
         gap: float,
         finger: float,
-        others: tuple[float, ...],
+        others: tuple[float, float, float],
         opened: float,
         closed: float,
         rush: float,
@@ -59,10 +59,8 @@ class PinchTracker:
         # Mudar de pose (abrir a mão, passar a apontar) também aproxima o polegar. Se os
         # outros dedos mexeram junto, só conta um contato de verdade com o dedo dobrado:
         # quem passa a apontar encosta o polegar com o indicador esticado.
-        changes = [
-            max(abs(a - b) for a, b in zip(past, others, strict=True))
-            for _, _, past in self._samples
-        ]
+        x, y, z = others
+        changes = [max(abs(a - x), abs(b - y), abs(c - z)) for _, _, (a, b, c) in self._samples]
         level = LEVEL + (LEVEL_STRICT - LEVEL) * rush
         costs = [POSE_COST * max(0.0, c - SAME_POSE) for c in changes]
         easy = self._measure(t, gap, span, closed + level * span, again, costs)

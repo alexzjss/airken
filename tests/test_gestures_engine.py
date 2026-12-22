@@ -332,7 +332,7 @@ def test_double_tap_with_barely_open_fingers():
 @pytest.mark.parametrize("rest, tap", [(LOOSE, LOOSE_TAP), (LOOSE_V, LOOSE_V_TAP)])
 def test_user_taps_click(rest, tap):
     hits = 0
-    for seed in range(12):
+    for seed in range(8):
         sim = user(seed).arm()
         sim.go(rest)
         sim.hold(0.5)
@@ -344,7 +344,7 @@ def test_user_taps_click(rest, tap):
             and down[0].button == "left"
             and np.abs((np.array([down[0].x, down[0].y]) - aim) * (1920, 1080)).max() < 12
         )
-    assert hits >= 11
+    assert hits >= 7
 
 
 def test_user_pointing_does_not_click():

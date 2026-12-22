@@ -44,16 +44,16 @@ e se desliga se o celular cair. Para atualizar, rode `atualizar.bat`.
 | Palma aberta por 0,5 s | Ativa o cursor |
 | Mão relaxada | Empurra o cursor, como o dedo num touchpad: não há zona nem posição certa |
 | Pinça polegar + indicador | Clica e arrasta; na borda de uma janela, redimensiona |
-| Pinça polegar + médio | Botão direito |
-| Dois dedos esticados | Rola, com embalo |
-| Punho fechado | Agarra e move a janela |
+| Polegar no médio, com indicador e médio esticados | Botão direito |
+| Dois dedos esticados e juntos | Rola, com embalo; separe os dedos para voltar a apontar |
+| Fechar a mão de uma vez | Agarra e move a janela |
 | Lançar para cima / baixo | Maximiza / minimiza |
 | Lançar para os lados | Encaixa em metade da tela |
 | Segurar no canto superior direito por 1 s | Fecha a janela (o app ainda pode pedir para salvar) |
 | Palma varrendo para os lados / cima / baixo | Troca de janela / todas as janelas / área de trabalho |
 | Palma parada por 1 s | Toca ou pausa |
 | Virar o rosto para fora da tela | Pausa o controle |
-| Baixar a mão | Desativa |
+| Baixar a mão para fora da imagem | Desativa; o cursor fica onde estava |
 
 Alguns mudam conforme o aplicativo em primeiro plano:
 
@@ -93,6 +93,7 @@ luz faz a câmera reduzir os quadros por segundo) e confira se o processador mos
 
 ## Limites
 
+- Fechar o punho devagar pode dar um clique antes de agarrar a janela: feche de uma vez.
 - Programas abertos como administrador ignoram os gestos: o Windows bloqueia a entrada vinda de um
   programa comum.
 - O ímã depende de o programa informar onde estão os botões; em jogos e alguns apps ele não atua.
