@@ -152,3 +152,18 @@ def test_leaving_is_clean_and_keeps_what_was_copied():
     assert left.returncode == 0, left.stderr
     if sys.platform == "win32":
         assert "fica depois de sair" in run(READ).stdout
+
+
+def test_several_files_reach_the_phone_one_by_one_and_folders_do_not(rig, tmp_path):
+    from airken.objects.tray import files_item
+
+    paths = [tmp_path / name for name in ("a.txt", "b.txt")]
+    for path in paths:
+        path.touch()
+    (tmp_path / "pasta").mkdir()
+    rig.it.held = files_item([*map(str, paths), str(tmp_path / "pasta")])
+    rig.it.ask("up")
+    assert [item.paths for item in rig.sent] == [(str(paths[1]),), (str(paths[0]),)]
+    rig.it.held = files_item([str(tmp_path / "pasta")])
+    rig.it.ask("up")
+    assert len(rig.sent) == 2 and "Pastas" in rig.said[-1]

@@ -385,9 +385,13 @@ async def test_pc_sends_only_what_was_chosen(items, tmp_path):
     path.write_text("oi", "utf-8")
     assert not items.send(Item("text", "a", "a", id=1))  # nenhum celular
     items._status = server.replace(items._status, phase="streaming")
-    assert items.send(Item("text", "a", "a", id=1))
-    assert items.send(Item("files", path.name, paths=(str(path),), id=2))
-    assert items.send(Item("image", "Papel", image=b"png", id=3))
+    for item in (
+        Item("files", path.name, paths=(str(path),)),
+        Item("text", "a", "a", id=9),
+        Item("files", path.name, paths=(str(path),)),  # de novo: só vem para a frente
+        Item("image", "Papel", image=b"png"),
+    ):
+        assert items.send(item)
     async with aiohttp.ClientSession() as http:
 
         async def get(where):
@@ -395,10 +399,10 @@ async def test_pc_sends_only_what_was_chosen(items, tmp_path):
                 return reply.status, await reply.read()
 
         status, body = await get("/api/outbox")
-        assert [i["id"] for i in __import__("json").loads(body)["items"]] == [3, 2, 1]
+        assert [i["id"] for i in __import__("json").loads(body)["items"]] == [4, 3, 2]
         assert str(tmp_path) not in body.decode()  # as pastas do PC não interessam ao celular
-        assert await get("/api/outbox/2") == (200, b"oi")
-        assert await get("/api/outbox/3") == (200, b"png")
+        assert await get("/api/outbox/3") == (200, b"oi")
+        assert await get("/api/outbox/4") == (200, b"png")
         assert (await get("/api/outbox/9"))[0] == 404
         items.forget_devices()
         assert (await get("/api/outbox"))[0] == 403

@@ -10,6 +10,7 @@ import ctypes
 import logging
 import sys
 from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData, QObject, QTimer, QUrl
 from PySide6.QtGui import QClipboard, QGuiApplication, QImage
@@ -203,7 +204,14 @@ class Carrier(QObject):
 
     def _to_phone(self, item: Item) -> None:
         self.put_down()
-        if self._send(item):
+        parts = [item]
+        if item.kind == "files":  # o celular baixa um por vez, e pasta não tem como baixar
+            files = [path for path in item.paths if Path(path).is_file()]
+            parts = [files_item([path]) for path in files]
+            if not parts:
+                self._flash("Pastas não vão para o celular")
+                return
+        if all([self._send(part) for part in reversed(parts)]):
             self._sound("snap")
             self._flash("Enviado para o celular")
         else:

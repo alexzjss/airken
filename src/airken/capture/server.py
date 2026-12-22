@@ -125,8 +125,10 @@ class CaptureServer:
         """Deixa um item para o celular buscar. Falso se nenhum está conectado."""
         if self._status.phase != "streaming":
             return False
-        self._outbox = (item, *(i for i in self._outbox if i.id != item.id))[:MAX_OUTBOX]
         self._outbox_revision += 1
+        item = replace(item, id=self._outbox_revision)
+        rest = (old for old in self._outbox if replace(old, id=item.id) != item)
+        self._outbox = (item, *rest)[:MAX_OUTBOX]
         return True
 
     async def _forget(self) -> None:
