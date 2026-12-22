@@ -136,6 +136,29 @@ class GestureEngine:
         self._t = self._released_t = -math.inf
         return EngineOutput(EngineState(), tuple(out))
 
+    def suspend(self, t: float, since: float | None = None) -> EngineOutput:
+        """Outro gesto ficou com a mão: solta tudo, mas o controle segue ativo.
+
+        ``since``: quando esse gesto começou; o cursor volta para onde estava ali.
+        """
+        if not self._active:
+            self._clear()
+            return EngineOutput(EngineState(), (ReleaseAll(),))
+        out: list[Command] = [ReleaseAll()]
+        if self._mode is Mode.POINTING and since is not None:
+            self._pointer.rewind(since)
+            out.append(MoveTo(*self._xy()))
+        self._mode = Mode.POINTING
+        self._rest()
+        self.hold(t)
+        return EngineOutput(self._state(), tuple(out))
+
+    def hold(self, t: float) -> EngineOutput:
+        """Continua suspenso: a mão está ali, só não é daqui."""
+        if self._active and t > self._t:
+            self._t = self._seen_t = t
+        return EngineOutput(self._state())
+
     # --- Ciclo de vida ---
 
     def _clear(self) -> None:
@@ -191,7 +214,11 @@ class GestureEngine:
         if self._mode is not Mode.POINTING:
             out.append(ReleaseAll())
             self._mode = Mode.POINTING
-        self._pointer.jump(self._pointer.xy)
+        self._rest()
+
+    def _rest(self) -> None:
+        """Recomeça a ler a mão de onde ela estiver, sem mexer o cursor nem agarrar nada."""
+        self._pointer.detach()
         self._forget()
         self._fist_ready = False
 

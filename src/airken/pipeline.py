@@ -22,7 +22,6 @@ from airken.gestures.training import TrainingSession, TrainingStatus
 from airken.session import SessionRecorder
 from airken.types import (
     BodyFrame,
-    Command,
     Context,
     Desktop,
     EngineOutput,
@@ -118,7 +117,6 @@ class Pipeline:
         self._captured = False
         self._starved = False
         self._hands_t = 0.0
-        self._aspect = 0.0
         self._asked_hands = 0
         self._training: TrainingSession | None = None
         self._frame_tap: Callable[[Frame], None] | None = None
@@ -267,9 +265,6 @@ class Pipeline:
                 if training.step in ("done", "failed"):
                     self._training = None
                 self._publish(training=training)  # no lock: não pode vir depois do cancelar
-        if self._aspect and abs(hands.aspect / self._aspect - 1) > ASPECT_CHANGE:
-            self._needs_reset = True  # celular girou: posições antigas não valem mais
-        self._aspect = hands.aspect
         output = EngineOutput(EngineState())
         if session is None:
             output = self._apply(lambda: self._advance(hands))
@@ -361,13 +356,19 @@ class Pipeline:
             self._captured = False
             output = self._engine.process(hands)
             return EngineOutput(output.state, (*big.commands, *output.commands))
-        released: tuple[Command, ...] = ()
-        if not self._captured:
-            # O motor fino pode estar segurando algo; solta antes do gesto grande começar.
-            self._captured = True
+        # O motor fino pode estar segurando algo; solta antes do gesto grande começar.
+        first, self._captured = not self._captured, True
+        if big.paused:
+            # Quem volta a olhar mostra a palma de novo: a mão pode estar em qualquer pose.
             self._engine.reset()
-            released = (ReleaseAll(),)
-        return EngineOutput(EngineState(), (*released, *big.commands))
+            fine = EngineOutput(EngineState(), (ReleaseAll(),) if first else ())
+        elif first:
+            fine = self._engine.suspend(hands.t, self._big.since)
+        elif hands.hands:
+            fine = self._engine.hold(hands.t)
+        else:
+            fine = EngineOutput(state)
+        return EngineOutput(fine.state, (*fine.commands, *big.commands))
 
     def _watch(self) -> None:
         """Inferência travada não pode deixar um botão pressionado."""

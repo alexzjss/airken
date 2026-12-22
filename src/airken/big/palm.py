@@ -30,6 +30,7 @@ AXIS_X, AXIS_Y = 1.7, 2.2
 CONFIRM = 0.12  # s parada no fim: baixar a mão e acenar não param
 REFRACTORY = 0.60
 RETURN_BLOCK = 1.5
+SETTLED = 0.3  # s parada: a mão ficou por ali
 
 HOLD = 1.0
 HOLD_SETTLE = 0.6
@@ -64,6 +65,7 @@ class PalmGestures:
         self._still = (0.0, 0.0)
         self._not_open: float | None = None
         self._hold = False
+        self._fired: float | None = None  # última varredura, até a mão voltar
 
     def update(
         self, t: float, seen: list[Seen], mode: Mode, blocked: bool
@@ -98,7 +100,24 @@ class PalmGestures:
         label = ""
         if action is None:
             action, label = self._press(t, hand, strict, aligned, mode)
-        return action, self._stroke is not None or self._pending is not None, label
+        busy = self._stroke is not None or self._pending is not None
+        return action, busy or self._coming_back(t, hand), label
+
+    @property
+    def since(self) -> float | None:
+        """Quando a palma arrancou, durante uma varredura."""
+        # A velocidade é medida numa janela: a mão saiu um pouco antes de ela acusar
+        return self._stroke[0] - 0.1 if self._stroke else None
+
+    def _coming_back(self, t: float, hand: Seen) -> bool:
+        """Depois de varrer, a mão volta aberta; essa volta também não é do cursor."""
+        if self._fired is None or not hand.flat(True) or t - self._fired > RETURN_BLOCK:
+            self._fired = None
+        elif self._steady is not None:
+            # Parada perto de onde saiu, a volta acabou; no outro extremo, pode ainda vir
+            if t - self._steady >= (0.1 if self._return is None else SETTLED):
+                self._fired = None
+        return self._fired is not None
 
     def _follow(self, t: float, seen: list[Seen]) -> Seen | None:
         if not seen:
@@ -225,6 +244,7 @@ class PalmGestures:
 
     def _fire(self, t: float, action: Action) -> Action:
         self._free_at = t + REFRACTORY
+        self._fired = t
         self._pending = None
         _, x1, y1 = self._trail[-1]
         reach = 0.2 * self._scale

@@ -118,3 +118,8 @@ class Pointer:
     def jump(self, xy: np.ndarray) -> None:
         self.xy = xy
         self._history.clear()
+
+    def detach(self) -> None:
+        """O movimento recomeça do zero: a referência antiga viraria um salto."""
+        self._ref = None
+        self._history.clear()

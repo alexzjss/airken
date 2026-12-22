@@ -61,6 +61,11 @@ class BigGestures:
         self._label = ""
         self._label_until = -math.inf
 
+    @property
+    def since(self) -> float | None:
+        """Início da varredura em curso; até ali o cursor ainda era de quem aponta."""
+        return self._palm.since
+
     def recenter(self) -> None:
         """Chame ao trocar de monitor: para onde a pessoa olha agora vira o neutro."""
         self._head.recenter()

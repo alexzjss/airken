@@ -69,6 +69,12 @@ class FakeEngine:
     def tick(self, t):
         return EngineOutput(EngineState())
 
+    def suspend(self, t, since=None):
+        return EngineOutput(EngineState(), (ReleaseAll(),))
+
+    def hold(self, t):
+        return EngineOutput(EngineState())
+
     def reset(self):
         self.resets += 1
         return EngineOutput(EngineState())
@@ -197,7 +203,7 @@ def test_quem_digita_nao_ativa_a_mao(rig):
     wait(lambda: desktop.commands)
 
 
-def test_girar_o_celular_recomeca(rig, monkeypatch):
+def test_girar_o_celular_mantem_o_controle(rig, monkeypatch):
     pipe, slot, tracker, desktop = rig
     pipe.set_enabled(True)
     slot.put(frame(1))
@@ -205,7 +211,8 @@ def test_girar_o_celular_recomeca(rig, monkeypatch):
     resets = pipe._engine.resets
     monkeypatch.setattr(tracker, "process", lambda f: HandFrame(f.seq, f.t_recv, 9 / 16))
     slot.put(frame(2))
-    wait(lambda: pipe._engine.resets > resets)
+    wait(lambda: pipe.snapshot().hands.aspect == 9 / 16)
+    assert pipe.snapshot().enabled and pipe._engine.resets == resets
 
 
 def test_desvio_de_quadros_desliga_o_controle(rig):
