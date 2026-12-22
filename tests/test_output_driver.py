@@ -313,3 +313,14 @@ def test_ticks_near_120_hz(live) -> None:
     driver.execute(ScrollEnd(0, 40))
     time.sleep(0.5)
     assert 35 <= len(screen.log) <= 65
+
+
+def test_exact_jump_lands_at_once_and_the_hand_goes_on_from_there(rig: Rig) -> None:
+    glide(rig, 0.2, 0.3)
+    rig.do(MoveTo(0.8, 0.4, exact=True))
+    rig.run(1 / 120)
+    last = of(rig, MoveTo)[-1]
+    assert (last.x, last.y) == (0.8, 0.4)
+    rig.do(MoveTo(0.81, 0.4))
+    rig.run(0.3)
+    assert abs(of(rig, MoveTo)[-1].x - 0.81) < 0.01

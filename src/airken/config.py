@@ -54,6 +54,7 @@ class GestureConfig:
     middle_open: float = 0.95
     middle_closed: float = 0.25
     scroll_speed: float = 1.0
+    flick: bool = True  # movimentos rápidos pulam de um elemento a outro
 
 
 @dataclass(slots=True)
@@ -81,6 +82,27 @@ class BigConfig:
 
 
 @dataclass(slots=True)
+class StageConfig:
+    """O que aparece por cima da tela para encurtar o caminho da mão."""
+
+    ring: bool = True  # segurar polegar e médio abre o anel
+    zones: bool = True  # encaixes ao arrastar uma janela
+    lens: bool = True  # lupa sobre botões minúsculos
+    sounds: bool = True
+    glance: bool = False  # experimento: o cursor começa do lado para onde o rosto aponta
+    # Poses livres e o que cada uma faz (``Option.id`` de ``airken.stage.menus``); vazio = nada
+    horns: str = ""  # indicador e mínimo
+    three: str = ""  # indicador, médio e anelar
+    pinky: str = ""  # só o mínimo
+
+
+@dataclass(slots=True)
+class VoiceConfig:
+    enabled: bool = False
+    flyboard: str = ""  # pasta do Flyboard; vazio = procurar
+
+
+@dataclass(slots=True)
 class StartupConfig:
     with_windows: bool = False
     control_on_connect: bool = False  # liga o controle sozinho quando o celular pareado volta
@@ -94,6 +116,8 @@ class Config:
     desktop: DesktopConfig = field(default_factory=DesktopConfig)
     assist: AssistConfig = field(default_factory=AssistConfig)
     big: BigConfig = field(default_factory=BigConfig)
+    stage: StageConfig = field(default_factory=StageConfig)
+    voice: VoiceConfig = field(default_factory=VoiceConfig)
     startup: StartupConfig = field(default_factory=StartupConfig)
 
     @classmethod

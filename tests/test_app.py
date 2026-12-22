@@ -123,3 +123,31 @@ def test_teste_de_latencia_completo(app, monkeypatch):
     measured = float(messages[0].split("PC: ")[1].split(" ms")[0])
     assert 75 <= measured <= 125
     assert app._flash is None
+
+
+def test_menu_do_palco_aparece_e_some_com_o_f8(app):
+    stream(app)
+    app.panel.control_toggled.emit(True)
+    pump(lambda: app.pipeline.snapshot().enabled)
+    app.stage.show("windows")
+    pump(lambda: app.stage_window.isVisible())
+    app._on_hotkey()
+    pump(lambda: not app.stage_window.isVisible())
+    assert app.stage.showing == ""
+
+
+def test_voz_sem_flyboard_explica_o_que_falta(app, tmp_path):
+    app.config.voice.enabled = True
+    app.config.voice.flyboard = str(tmp_path)
+    app.panel.voice_changed.emit()
+    assert "Flyboard" in app.panel.voice_status.text() and not app.stage.can_listen
+
+
+def test_pose_escolhida_abre_janelas_ou_avisa_da_voz(app):
+    said = []
+    app.said.connect(said.append)
+    app._on_pose("do:windows")
+    assert app.stage.showing == "grid"
+    app.stage.close()
+    app._on_pose("do:listen")
+    assert app.stage.showing == "" and said

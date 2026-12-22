@@ -26,6 +26,7 @@ from airken.types import (
     Direction,
     EngineOutput,
     EngineState,
+    Flick,
     GrabEnd,
     GrabMove,
     GrabStart,
@@ -34,6 +35,9 @@ from airken.types import (
     Mode,
     MoveTo,
     ReleaseAll,
+    RingEnd,
+    RingMove,
+    RingStart,
     ScrollStart,
 )
 
@@ -58,6 +62,18 @@ DROP_TRAVEL, DROP_SPEED = 0.05, 0.15  # m, m/s
 DRAG_EARLY, DRAG_START, EARLY_SECONDS = 0.012, 0.007, 0.25  # m; logo ao apertar, a mão treme
 GRAB_MOVE_START = 0.006
 AFTER_CLICK, AFTER_CLICK_SECONDS = 0.008, 0.35
+# Polegar no médio: solto logo, é botão direito; segurado ou já levado para um lado, é o anel
+RING_SECONDS, RING_TRAVEL = 0.38, 0.018
+TAP_OPENS = 0.13  # palmas; num toque rápido o polegar mal se afasta do médio
+# Peteleco: liga nesta velocidade (m/s), acaba abaixo desta fração do pico, dura e anda isto
+FLICK_ON, FLICK_END, FLICK_SECONDS = 0.32, 0.40, 0.32
+FLICK_REST, FLICK_AGAIN = 0.20, 0.20  # m/s antes da arrancada; s entre dois petelecos
+FLICK_SHORTEST, FLICK_LONGEST = 0.018, 0.13  # m
+FLICK_WINDOW, FLICK_LEAD = 0.06, 0.08  # s; quando a velocidade acusa, a mão já saiu
+FLICK_PINCH = 0.45  # dedos fechando: é um clique chegando, não um peteleco
+RECOIL, RECOIL_SPEED = 0.45, 0.10  # s, m/s; a mão recolhendo
+# A mão que some por um instante (borda da imagem, movimento rápido) volta sem repetir a palma
+RETURN_WITHIN, RETURN_REACH, RETURN_OPENNESS = 1.5, 0.30, 0.45  # s, m, 0..1
 DOUBLE_CLICK_SECONDS, DOUBLE_CLICK_RADIUS = 0.6, 0.04
 UP_REWIND = 0.02  # telas; soltar o arraste desfaz o tremor da abertura até aqui
 # m/s. Quem mira para antes de pinçar. Nas gravações reais, pinças de verdade: até 0,10;
@@ -106,8 +122,10 @@ class GestureEngine:
     def __init__(self, config: GestureConfig):
         self.config = config
         self.start: tuple[float, float] = (0.5, 0.5)
+        self.can_flick = False  # há elementos conhecidos na tela para onde pular
         self.screen_aspect = 16 / 9
         self._t = self._released_t = -math.inf
+        self._lost: tuple[float, tuple[float, float], float] | None = None
         self._aspect = 0.0
         self._clear()
 
@@ -125,6 +143,8 @@ class GestureEngine:
         if abs(frame.aspect - self._aspect) > 0.02 * frame.aspect:
             self._aspect = frame.aspect
             self._reframe(out)
+        if self._came_back(frame, out):
+            return EngineOutput(self._state(), tuple(out))
         hand = self._pick(frame)
         if hand is not None:
             if self._active:
@@ -142,6 +162,7 @@ class GestureEngine:
     def reset(self) -> EngineOutput:
         out = self._deactivate()
         self._t = self._released_t = -math.inf
+        self._lost = None
         return EngineOutput(EngineState(), tuple(out))
 
     def suspend(self, t: float, since: float | None = None) -> EngineOutput:
@@ -170,6 +191,7 @@ class GestureEngine:
     # --- Ciclo de vida ---
 
     def _clear(self) -> None:
+        self._lost = None
         self._active = False
         self._mode = Mode.IDLE
         self._pointer = Pointer(self.start)
@@ -207,12 +229,20 @@ class GestureEngine:
 
         self._hold_ref: _Vec | None = None  # mão quando o botão desceu / o punho fechou
         self._moved = self._beyond = False
+        self._ring_at: _Vec | None = None  # mão quando o anel abriu
+        self._closest = 0.0  # menor distância polegar-médio neste toque
+        self._ring_path: deque[tuple[float, _Vec]] = deque(maxlen=30)
         self._gate: tuple[_Vec, float] | None = None  # cursor preso: onde, até quando
         self._click: tuple[float, _Vec] | None = None
         self._corner_t: float | None = None
         self._scroller: Scroller | None = None
         self._scroll_ok_t = self._scrolled_t = -math.inf
         self._return: tuple[_Vec, _Vec, float] | None = None  # onde, curso, quando
+        # Peteleco em curso: desde quando, de onde a mão e o cursor saíram
+        self._stroke: tuple[float, _Vec, _Vec] | None = None
+        self._stroke_peak = 0.0
+        self._flick_t = -math.inf
+        self._flicked = False  # o _return em curso veio de um peteleco
 
     def _reframe(self, out: list[Command]) -> None:
         """O celular girou: a altura da imagem, unidade de tudo aqui, mudou de tamanho."""
@@ -242,7 +272,49 @@ class GestureEngine:
         if self._mode is Mode.IDLE or t - self._seen_t <= self.config.lost_seconds:
             return []
         dropped = self._last is not None and self._last[1] > DROP_FROM
-        return (self._undo_drop() if dropped else []) + self._deactivate()
+        lost = None
+        if self._active and self._last is not None and not dropped:
+            lost = (self._seen_t, self._last, self._scale)
+        out = (self._undo_drop() if dropped else []) + self._deactivate()
+        self._lost = lost
+        return out
+
+    def _came_back(self, frame: HandFrame, out: list[Command]) -> bool:
+        """Retoma o controle de quem sumiu por um instante, sem ter baixado a mão."""
+        if self._lost is None or self._active:
+            return False
+        lost_t, (x, y), scale = self._lost
+        if frame.t - lost_t > RETURN_WITHIN:
+            self._lost = None
+            return False
+        if len(frame.hands) != 1:
+            return False
+        hand = frame.hands[0]
+        if self.config.control_side not in ("any", hand.side):
+            return False
+        f = ft.extract(hand, self._aspect)
+        if f is None:
+            return False
+        away = math.hypot(f.anchor[0] * self._aspect - x, f.anchor[1] - y) / scale
+        half = (self.config.pinch_open + self.config.pinch_closed) / 2
+        ready = f.openness > RETURN_OPENNESS and f.upright > HANG and f.pinch_index > half
+        if away > RETURN_REACH or not ready:
+            return False
+        self._clear()
+        self._active = True
+        self._mode = Mode.POINTING
+        self._side = hand.side
+        self._fist_ready = False  # quem volta de punho fechado não agarra nada
+        self._track(hand, f)
+        out.append(MoveTo(*self._xy()))
+        return True
+
+    def jump(self, x: float, y: float) -> None:
+        """Quem integra levou o cursor a outro ponto; o movimento segue de lá."""
+        self.start = (x, y)
+        self._pointer.jump(np.clip(np.array((x, y), dtype=float), 0.0, 1.0))
+        if self._active and self._motion.trail:
+            self._pointer.hold(self._motion.pos, self._t)
 
     def _undo_drop(self) -> list[Command]:
         """Baixar a mão é a embreagem do cursor: a descida em si não deve arrastá-lo."""
@@ -390,6 +462,8 @@ class GestureEngine:
             self._step_grab(f, t, out)
         elif self._mode is Mode.SCROLLING:
             self._step_scroll(f, t, out)
+        elif self._mode is Mode.CHOOSING:
+            self._step_ring(f, t, out)
         else:
             self._step_point(f, t, out)
         if self._mode is Mode.PINCHING:
@@ -464,6 +538,8 @@ class GestureEngine:
 
     def _step_point(self, f: HandFeatures, t: float, out: list[Command]) -> None:
         self._follow(t)
+        if self._flicks(t, out):
+            return
         if self._must_open:
             self._emit_move(out)
             return
@@ -497,9 +573,12 @@ class GestureEngine:
             self._begin_press(f, t, out)
         elif right:
             self._aim_back(self._middle.onset)
-            self._clear_pinches(t, 0.3)
-            self._hold_cursor(t)
-            out += (ButtonDown(*self._xy(), "right"), ButtonUp(*self._xy(), "right"))
+            self._begin_hold()
+            self._mode = Mode.CHOOSING
+            self._press = Press(f.pinch_middle, self._middle.peak)
+            self._press_t = t
+            self._ring_at = None
+            self._closest = f.pinch_middle
         elif self._scrolling.update(
             t, ft.is_scroll(f, held=False), SCROLL_FAST_SECONDS if fast else None
         ):
@@ -585,6 +664,9 @@ class GestureEngine:
         length = _dist(stroke, np.zeros(2))
         if t - since > RETURN_SECONDS or length < 0.01:
             return False
+        # Depois de um peteleco, voltar devagar é corrigir a mira, não recolher a mão
+        if self._flicked and t - since > RECOIL and self._motion.speed < RECOIL_SPEED:
+            return False
         moved = self._motion.pos - where
         way = stroke / length
         along = float(moved @ way)
@@ -592,6 +674,45 @@ class GestureEngine:
         if along > RETURN_AWAY or along < -length - 0.03 or aside > max(0.03, 0.5 * -along):
             return False
         return not (t - since > 0.3 and self._motion.average_speed(RETURN_REST) < 0.04)
+
+    def _flicks(self, t: float, out: list[Command]) -> bool:
+        """Arrancada curta que freou: onde ela aponta importa mais que onde o cursor parou.
+
+        O cursor segue a mão o tempo todo, então um movimento longo não sente diferença.
+        """
+        if not (self.can_flick and self.config.flick):
+            self._stroke = None
+            return False
+        speed = self._motion.average_speed(FLICK_WINDOW)  # a filtrada atrasa demais
+        speed = 0.0 if speed == math.inf else speed
+        if self._stroke is None:
+            since = t - FLICK_LEAD
+            before = float(np.linalg.norm(self._motion.velocity(since)))
+            ready = self._return is None and t - self._flick_t > FLICK_AGAIN
+            if speed >= FLICK_ON and before < FLICK_REST and ready:
+                origin = next(np.array(p[1:]) for p in self._motion.trail if p[0] >= since - 1e-6)
+                self._stroke, self._stroke_peak = (t, origin, self._pointer.at(since)), speed
+            return False
+        since, origin, cursor = self._stroke
+        self._stroke_peak = max(self._stroke_peak, speed)
+        stroke = self._motion.raw - origin
+        length = _dist(stroke, np.zeros(2))
+        if t - since > FLICK_SECONDS or length > FLICK_LONGEST:
+            if speed < FLICK_ON:
+                self._stroke = None  # acabou um movimento longo; o próximo pode ser peteleco
+            return False
+        if speed > FLICK_END * self._stroke_peak:
+            return False
+        self._stroke = None
+        if length < FLICK_SHORTEST or self._index.score > FLICK_PINCH:
+            return False
+        end = self._pointer.xy
+        values = (*cursor, *stroke, *end)
+        out.append(Flick(*(float(v) for v in values)))
+        self._pointer.hold(self._motion.pos, t)
+        self._return, self._flicked = (self._motion.pos, stroke, t), True
+        self._flick_t = t
+        return True
 
     def _hold_cursor(self, t: float) -> None:
         """Abrir os dedos treme a mão, e o segundo toque de um duplo clique vem logo."""
@@ -654,6 +775,53 @@ class GestureEngine:
         early = t - self._press_t < EARLY_SECONDS
         if self._drag(t, DRAG_EARLY if early else DRAG_START):
             self._emit_move(out)
+
+    # --- Botão direito e anel ---
+
+    def _step_ring(self, f: HandFeatures, t: float, out: list[Command]) -> None:
+        """O cursor fica parado o tempo todo: a mão escolhe uma direção, não um lugar."""
+        self._pointer.hold(self._motion.pos, t)
+        opened = self._ring_at is not None
+        if not opened and self._fist.update(t, self._fist_ready and ft.is_fist(f, held=False)):
+            self._to_pointing(t)  # era o começo de um punho, não um clique
+            return
+        released = self._press.released(f.pinch_middle, opened)
+        self._closest = min(self._closest, f.pinch_middle)
+        if not opened:
+            released = released or f.pinch_middle > self._closest + TAP_OPENS
+        if self._release.update(t, released):
+            if opened:
+                out.append(RingEnd(*self._ring_moved(self._release_t)))
+            else:
+                x, y = self._xy()
+                out += (ButtonDown(x, y, "right"), ButtonUp(x, y, "right"))
+            self._to_pointing(t)
+            self._clear_pinches(t, 0.3)
+            self._hold_cursor(t)
+            return
+        if self._release.pending:  # abrindo os dedos, a mão treme
+            self._release_t = self._release.since
+            return
+        self._release_t = t
+        held = t - self._press_t
+        self._progress = min(held / RING_SECONDS, 1.0)
+        if opened:
+            out.append(RingMove(*self._ring_moved(t)))
+        elif held >= RING_SECONDS or _dist(self._motion.pos, self._hold_ref) >= RING_TRAVEL:
+            # Quem já sabe para onde vai não espera: o percurso feito até aqui conta
+            self._ring_at = self._hold_ref
+            if held >= RING_SECONDS:
+                self._ring_at = self._motion.pos
+            out.append(RingStart(*self._xy()))
+            out.append(RingMove(*self._ring_moved(t)))
+
+    def _ring_moved(self, t: float) -> tuple[float, float]:
+        pos = self._motion.pos
+        if t < self._t:  # onde a mão estava quando os dedos começaram a abrir
+            pos = next((p for when, p in reversed(self._ring_path) if when <= t + 1e-6), pos)
+        self._ring_path.append((self._t, self._motion.pos))
+        dx, dy = pos - self._ring_at
+        return float(dx), float(dy)
 
     # --- Agarrar ---
 
@@ -735,7 +903,7 @@ class GestureEngine:
         factor = max(self.config.scroll_speed, 0.0)
         if self._scrolling.update(t, ft.is_scroll(f, held=True)):
             out += self._scroller.finish(self._scroll_ok_t, factor)
-            self._return = (self._motion.pos, self._scroller.stroke, t)
+            self._return, self._flicked = (self._motion.pos, self._scroller.stroke, t), False
             self._scrolled_t = t
             self._to_pointing(t)
             self._clear_pinches(t, AFTER_SCROLL)

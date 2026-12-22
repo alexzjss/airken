@@ -10,6 +10,7 @@ from airken.types import (
     ButtonUp,
     CloseGrabbed,
     Direction,
+    Flick,
     GrabEnd,
     GrabMove,
     GrabStart,
@@ -17,6 +18,7 @@ from airken.types import (
     Mode,
     MoveTo,
     ReleaseAll,
+    RingEnd,
     Scroll,
     ScrollEnd,
     ScrollStart,
@@ -119,6 +121,33 @@ def test_control_side_restricts_arming():
 
 
 # --- Perder a mão ---
+
+
+def test_a_hand_that_vanishes_briefly_comes_back_without_the_palm(sim):
+    sim.arm()
+    sim.go(LOOSE)
+    sim.gone(0.6)
+    assert sim.mode is Mode.IDLE
+    sim.engine.start = (0.3, 0.7)
+    assert not of(sim.hold(0.2), ButtonDown)
+    assert sim.mode is Mode.POINTING
+    assert sim.cursor == pytest.approx((0.3, 0.7), abs=0.03)
+
+
+def test_a_hand_lost_for_long_or_back_elsewhere_needs_the_palm(sim):
+    sim.arm()
+    sim.go(LOOSE)
+    sim.gone(2.0)
+    sim.hold(0.4)
+    assert sim.mode is Mode.IDLE
+    sim.go(OPEN)
+    sim.hold(0.9)
+    assert sim.mode is Mode.POINTING
+    sim.go(LOOSE)
+    sim.gone(0.6)
+    sim.at = np.array((0.5, 0.2))
+    sim.hold(0.2)
+    assert sim.mode is Mode.IDLE
 
 
 @pytest.mark.parametrize("how", ["frames", "tick", "gap"])
@@ -378,9 +407,74 @@ def test_drag_starts_after_a_threshold_without_a_jump(sim):
 def test_middle_pinch_is_a_single_right_click(sim):
     sim.arm()
     sim.hold(0.2)
-    out = sim.go(MIDDLE_PINCH) + sim.hold(0.6) + sim.go(OPEN) + sim.hold(0.2)
+    out = sim.go(MIDDLE_PINCH) + sim.hold(0.1) + sim.go(OPEN) + sim.hold(0.2)
     assert kinds(out) == ["ButtonDown", "ButtonUp"]
     assert {c.button for c in of(out, (ButtonDown, ButtonUp))} == {"right"}
+
+
+def test_holding_the_middle_pinch_opens_the_ring_and_moves_only_the_choice(sim):
+    sim.arm()
+    sim.hold(0.2)
+    before = sim.cursor
+    out = sim.go(MIDDLE_PINCH) + sim.hold(0.6)
+    assert kinds(out, "RingMove") == ["RingStart"] and sim.mode is Mode.CHOOSING
+    out = sim.go(to=(0.03, 0.0), secs=0.2) + sim.hold(0.1)
+    out += sim.go(OPEN) + sim.hold(0.2)
+    assert kinds(out, "RingMove") == ["RingEnd"]
+    end = of(out, RingEnd)[0]
+    assert end.dx == pytest.approx(0.03, abs=0.008) and abs(end.dy) < 0.008
+    assert sim.mode is Mode.POINTING
+    assert np.abs(sim.cursor - before).max() < 0.03
+
+
+def test_whoever_knows_the_way_does_not_wait_for_the_ring(sim):
+    sim.arm()
+    sim.hold(0.2)
+    sim.go(MIDDLE_PINCH)
+    out = sim.go(to=(0.0, -0.035), secs=0.15) + sim.go(OPEN) + sim.hold(0.2)
+    assert kinds(out, "RingMove") == ["RingStart", "RingEnd"]
+    assert of(out, RingEnd)[0].dy < -0.02
+
+
+def test_losing_the_hand_cancels_the_ring(sim):
+    sim.arm()
+    sim.go(MIDDLE_PINCH)
+    sim.hold(0.6)
+    assert kinds(sim.gone(0.5), "RingMove") == ["ReleaseAll"]
+
+
+# --- Petelecos ---
+
+
+@pytest.mark.parametrize("way", [(0.03, 0.0), (0.0, 0.03), (-0.03, 0.0), (0.0, -0.03)])
+def test_a_quick_short_stroke_is_a_flick_and_the_way_back_is_free(sim, way):
+    sim.engine.can_flick = True
+    sim.arm()
+    sim.hold(0.4)
+    before = sim.cursor
+    flicks = of(sim.go(to=way, secs=0.12) + sim.hold(0.15), Flick)
+    assert len(flicks) == 1
+    flick = flicks[0]
+    assert (flick.x, flick.y) == pytest.approx(tuple(before), abs=0.02)
+    assert (flick.dx, flick.dy) == pytest.approx(way, abs=0.012)
+    landed = sim.cursor
+    out = sim.go(to=(0.0, 0.0), secs=0.25) + sim.hold(0.2)
+    assert not of(out, Flick)
+    assert np.abs(sim.cursor - landed).max() < 0.05
+
+
+def test_slow_and_long_movements_are_not_flicks(sim):
+    sim.engine.can_flick = True
+    sim.arm()
+    sim.hold(0.3)
+    assert not of(sim.go(to=(0.04, 0.0), secs=0.8) + sim.hold(0.2), Flick)
+    assert not of(sim.go(to=(-0.2, 0.0), secs=0.5) + sim.hold(0.2), Flick)
+
+
+def test_without_known_targets_nothing_changes(sim):
+    sim.arm()
+    sim.hold(0.3)
+    assert not of(sim.go(to=(0.03, 0.0), secs=0.12) + sim.hold(0.2), Flick)
 
 
 def test_user_right_click():
@@ -414,7 +508,8 @@ def test_closing_while_sweeping_does_not_click(sim, pose):
     # Abrir e pinçar de novo, já parado, funciona
     sim.go(OPEN)
     sim.hold(0.4)
-    assert kinds(sim.go(pose) + sim.hold(0.1))[0] == "ButtonDown"
+    out = sim.go(pose) + sim.hold(0.1) + sim.go(OPEN) + sim.hold(0.2)
+    assert kinds(out)[0] == "ButtonDown"
 
 
 @pytest.mark.parametrize("secs", [0.4, 0.7, 1.5])

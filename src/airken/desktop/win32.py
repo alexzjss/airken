@@ -163,6 +163,7 @@ HOTKEY_ID = 1
 INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
 # Sem a marca de estendida, setas e Page Up/Down seriam as do teclado numérico
 EXTENDED_KEYS = frozenset(
     {
@@ -306,6 +307,10 @@ class CtypesApi:
         for target, event in zip(inputs, events, strict=True):
             if isinstance(event, KeyEvent):
                 flags = 0 if event.down else KEYEVENTF_KEYUP
+                if event.char:
+                    target.type = INPUT_KEYBOARD
+                    target.ki = KEYBDINPUT(0, event.key, flags | KEYEVENTF_UNICODE, 0, 0)
+                    continue
                 if event.key in EXTENDED_KEYS:
                     flags |= KEYEVENTF_EXTENDEDKEY
                 target.type = INPUT_KEYBOARD

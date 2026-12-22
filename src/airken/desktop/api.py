@@ -137,6 +137,7 @@ class MouseEvent(NamedTuple):
 class KeyEvent(NamedTuple):
     key: int
     down: bool
+    char: bool = False  # ``key`` é uma unidade UTF-16 a digitar, não uma tecla
 
 
 class Win32Api(Protocol):

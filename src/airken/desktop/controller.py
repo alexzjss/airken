@@ -32,6 +32,7 @@ from airken.types import (
     Shortcut,
     Zoom,
 )
+from airken.zones import SCREENS, ZONES
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +121,16 @@ def half_of(work: Rect, side: Direction) -> Rect:
     if side is Direction.LEFT:
         return work._replace(right=middle)
     return work._replace(left=middle)
+
+
+def part_of(work: Rect, part: tuple[float, float, float, float]) -> Rect:
+    left, top, right, bottom = part
+    return Rect(
+        work.left + round(left * work.width),
+        work.top + round(top * work.height),
+        work.left + round(right * work.width),
+        work.top + round(bottom * work.height),
+    )
 
 
 def with_borders(frame: Rect, info: WindowInfo, *, measured: bool) -> Rect:
@@ -309,8 +320,8 @@ class DesktopController:
                 self._grab_start(x, y)
             case GrabMove(x, y):
                 self._grab_move(*self._pixel(x, y))
-            case GrabEnd(x, y, throw):
-                self._grab_end(*self._pixel(x, y), throw)
+            case GrabEnd(x, y, throw, zone):
+                self._grab_end(*self._pixel(x, y), throw, zone)
             case CloseGrabbed():
                 self._close_grabbed()
             case ReleaseAll():
@@ -683,7 +694,7 @@ class DesktopController:
         if corner != grab.corner and self._api.move_window(grab.hwnd, *corner):
             grab.corner = corner
 
-    def _grab_end(self, px: int, py: int, throw: Direction | None) -> None:
+    def _grab_end(self, px: int, py: int, throw: Direction | None, zone: str = "") -> None:
         held = self._held()
         if held is None:
             return
@@ -696,15 +707,38 @@ class DesktopController:
             Direction.LEFT: w.WS_THICKFRAME,
             Direction.RIGHT: w.WS_THICKFRAME,
         }[throw]
-        if throw is None or not info.style & needed:
+        if zone and throw is None and self._grab_zone(grab, info, zone):
+            pass
+        elif throw is None or not info.style & needed:
             self._grab_move(px, py, final=True)
         elif throw is Direction.UP:
             self._api.set_placement(grab.hwnd, Show.MAXIMIZE, self._normal_here(grab))
         elif throw is Direction.DOWN:
             self._minimize(grab)
         else:
-            self._snap(grab, info, throw)
+            self._snap(grab, info, half_of(self._monitor().work, throw))
         self._grab = None
+
+    def _grab_zone(self, grab: _Grab, info: WindowInfo, zone: str) -> bool:
+        """Solta a janela no encaixe mostrado; falso se ela não aceita aquele tamanho."""
+        if zone in SCREENS:
+            here = self._monitor()
+            side = SCREENS[zone]
+            others = [m for m in self._monitors if (m.rect.left - here.rect.left) * side > 0]
+            if not others:
+                return False
+            there = min(others, key=lambda m: abs(m.rect.left - here.rect.left))
+            rect = fit_into(grab.normal, here.work, there.work)
+            show = Show.MAXIMIZE if grab.maximized else Show.RESTORE
+            return self._api.set_placement(grab.hwnd, show, rect)
+        if zone not in ZONES:
+            return False
+        if zone == "full" and info.style & w.WS_MAXIMIZEBOX:
+            return self._api.set_placement(grab.hwnd, Show.MAXIMIZE, self._normal_here(grab))
+        if not info.style & w.WS_THICKFRAME:
+            return False
+        self._snap(grab, info, part_of(self._monitor().work, ZONES[zone]))
+        return True
 
     def _normal_here(self, grab: _Grab) -> Rect:
         """Posição de restauração do início do agarre.
@@ -728,11 +762,10 @@ class DesktopController:
         if grab.normal != grab.start_rect:  # volta encaixada, sem perder o tamanho anterior
             self._remember_snap(grab, grab.start_rect, grab.normal)
 
-    def _snap(self, grab: _Grab, info: WindowInfo, side: Direction) -> None:
+    def _snap(self, grab: _Grab, info: WindowInfo, place: Rect) -> None:
         measured = not info.maximized and grab.stale_size is None
         # A mão está sempre no monitor controlado; a janela pode sobrar para o vizinho
-        half = half_of(self._monitor().work, side)
-        rect = with_borders(half, info, measured=measured)
+        rect = with_borders(place, info, measured=measured)
         if self._api.set_placement(grab.hwnd, Show.RESTORE, rect):
             self._remember_snap(grab, rect, self._normal_here(grab))
 

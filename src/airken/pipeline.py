@@ -18,21 +18,28 @@ from airken.big import BigGestures
 from airken.config import BigConfig, GestureConfig
 from airken.context import ContextMapper
 from airken.gestures.engine import GestureEngine
+from airken.gestures.poses import Poses
 from airken.gestures.training import TrainingSession, TrainingStatus
 from airken.session import SessionRecorder
+from airken.stage import Stage
+from airken.stage.reach import Reach
 from airken.types import (
     BodyFrame,
+    Command,
     Context,
     Desktop,
     EngineOutput,
     EngineState,
+    Flick,
     Frame,
     FrameSlot,
     HandFrame,
     Mode,
+    MoveTo,
     PipelineStats,
     ReleaseAll,
     Scene,
+    StageView,
 )
 from airken.vision.stats import RollingStats
 
@@ -44,6 +51,8 @@ ASPECT_CHANGE = 0.05
 BODY_MAX_AGE = 1.0  # s
 # O que a palma parada anuncia; num campo de texto ela dita
 DICTATION_LABELS = {"Tocar/pausar": "Ditado", "Segure para tocar ou pausar": "Segure para ditar"}
+GLANCE = (45.0, 32.0)  # graus de rosto que cobrem a tela, na horizontal e na vertical
+GLANCE_FAR = 0.3
 TYPING_PAUSE = 0.6  # s sem tecla nem mouse antes de aceitar a mão
 
 
@@ -85,6 +94,7 @@ class Snapshot:
     paused: bool = False  # olhando para fora ou braços cruzados
     side: Literal["left", "right"] | None = None  # para onde o rosto virou
     label: str = ""  # nome do último comando grande
+    stage: StageView = StageView()  # menus e encaixes por cima da tela
 
 
 class Pipeline:
@@ -100,6 +110,8 @@ class Pipeline:
         body: BodySource | None = None,
         context: ContextSource | None = None,
         idle_seconds: Callable[[], float] = lambda: math.inf,
+        stage: Stage | None = None,
+        on_pose: Callable[[str], None] = lambda name: None,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
@@ -114,6 +126,11 @@ class Pipeline:
         self._context = context
         self._mapper = ContextMapper()
         self._idle_seconds = idle_seconds
+        self._stage = stage
+        self._reach = Reach()
+        self._poses = Poses()
+        self._on_pose = on_pose
+        self._stage_kind = ""
         self._captured = False
         self._starved = False
         self._hands_t = 0.0
@@ -165,11 +182,15 @@ class Pipeline:
                 self._publish(enabled=True)
             else:
                 self._desktop.release_all()
-                self._publish(enabled=False, **IDLE_VIEW)
+                if self._stage is not None:
+                    self._stage.reset()
+                self._publish(enabled=False, stage=StageView(), **IDLE_VIEW)
 
     def set_screen_aspect(self, aspect: float) -> None:
         with self._control:
             self._engine.screen_aspect = aspect
+            if self._stage is not None:
+                self._stage.aspect = aspect
 
     def set_gestures(self, config: GestureConfig) -> None:
         with self._control:
@@ -289,6 +310,7 @@ class Pipeline:
                 self._engine.reset()
                 self._big.reset()
                 self._mapper.reset()
+                self._poses.reset()
                 self._captured = False
                 self._desktop.release_all()
                 self._publish(**IDLE_VIEW)
@@ -298,7 +320,9 @@ class Pipeline:
                 # O mouse físico pode ter andado: o cursor continua de onde ele está.
                 if self._snapshot.state.mode is Mode.IDLE and (start := self._pointer()):
                     self._engine.start = start
-                output = self._in_context(advance())
+                if self._stage is not None:
+                    self._engine.can_flick = self._stage.can_flick
+                output = self._on_stage(self._in_context(advance()))
                 for command in output.commands:
                     if not self._enabled:
                         break
@@ -327,6 +351,30 @@ class Pipeline:
         mapped = self._mapper.map(tuple(output.commands), self._scene(), time.perf_counter())
         return EngineOutput(output.state, mapped)
 
+    def _on_stage(self, output: EngineOutput) -> EngineOutput:
+        """Com um menu aberto, a mão escolhe nele em vez de mexer no Windows."""
+        stage = self._stage
+        if stage is None:
+            return output
+        commands = tuple(self._shown(c) for c in output.commands)
+        mapped = stage.map(commands, output.state, time.perf_counter(), self._scene())
+        kind = stage.view.kind
+        if kind != self._stage_kind and self._recorder is not None:
+            self._recorder.event("stage", {"kind": kind})  # só o tipo: opções têm nomes
+        self._stage_kind = kind
+        if (place := stage.moved_to) is not None:
+            stage.moved_to = None
+            self._engine.jump(*place)
+        self._publish(stage=stage.view)
+        return EngineOutput(output.state, mapped)
+
+    def _shown(self, command: Command) -> Command:
+        """O peteleco parte do cursor que se vê, que difere do calculado após uma correção."""
+        if not isinstance(command, Flick) or not (seen := getattr(self._desktop, "cursor", None)):
+            return command
+        dx, dy = seen[0] - command.end_x, seen[1] - command.end_y
+        return replace(command, x=command.x + dx, y=command.y + dy, end_x=seen[0], end_y=seen[1])
+
     def _scene(self) -> Context:
         if self._context is None or not self._big_config.context:
             return Context()
@@ -352,10 +400,19 @@ class Pipeline:
         cursor = getattr(self._desktop, "cursor", None) or state.cursor
         big = self._big.update(hands, body, state.mode, cursor)
         self._publish(paused=big.paused, side=big.side, label=self._label(big.label))
+        if self._stage is not None:
+            gesture = self._reach.update(hands) if self._stage.open else self._reach.forget()
+            if gesture:
+                self._stage.gesture(gesture)
+        since, posing = self._big.since, False
         if not (big.capture or big.paused):
+            posing = self._pose(hands, state)
+            since = self._poses.since
+        if not (big.capture or big.paused or posing):
             self._captured = False
             output = self._engine.process(hands)
-            return EngineOutput(output.state, (*big.commands, *output.commands))
+            glance = self._glance(state, output.state)
+            return EngineOutput(output.state, (*big.commands, *output.commands, *glance))
         # O motor fino pode estar segurando algo; solta antes do gesto grande começar.
         first, self._captured = not self._captured, True
         if big.paused:
@@ -363,12 +420,42 @@ class Pipeline:
             self._engine.reset()
             fine = EngineOutput(EngineState(), (ReleaseAll(),) if first else ())
         elif first:
-            fine = self._engine.suspend(hands.t, self._big.since)
+            fine = self._engine.suspend(hands.t, since)
         elif hands.hands:
             fine = self._engine.hold(hands.t)
         else:
             fine = EngineOutput(state)
         return EngineOutput(fine.state, (*fine.commands, *big.commands))
+
+    def _pose(self, hands: HandFrame, state: EngineState) -> bool:
+        """Uma pose escolhida pela pessoa; vale só com o controle já ativo."""
+        ready = state.mode in (Mode.POINTING, Mode.CHOOSING, Mode.PINCHING, Mode.SCROLLING)
+        config = self._stage.config if self._stage is not None else None
+        if config is None or not (ready or self._captured) or self._stage.open:
+            self._poses.reset()
+            return False
+        wanted = frozenset(n for n in ("horns", "three", "pinky") if getattr(config, n))
+        name, mine = self._poses.update(hands, wanted)
+        if name:
+            self._on_pose(getattr(config, name))
+        return mine
+
+    def _glance(self, before: EngineState, after: EngineState) -> tuple[Command, ...]:
+        """Ao ativar, o cursor começa do lado da tela para onde o rosto aponta."""
+        started = before.mode is Mode.ARMING and after.mode is Mode.POINTING
+        if self._stage is None or not self._stage.config.glance or not started:
+            return ()
+        turn = self._big.turn
+        if turn is None or after.cursor is None:
+            return ()
+        place = tuple(
+            min(max(0.5 + angle / full, 0.12), 0.88)
+            for angle, full in zip((turn[0], -turn[1]), GLANCE, strict=True)
+        )
+        if math.dist(place, after.cursor) < GLANCE_FAR:
+            return ()  # já está por ali: mexer só confundiria
+        self._engine.jump(*place)
+        return (MoveTo(*place, exact=True),)
 
     def _watch(self) -> None:
         """Inferência travada não pode deixar um botão pressionado."""

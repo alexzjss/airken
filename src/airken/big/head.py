@@ -24,7 +24,7 @@ FACE_GONE = 1.0
 GAP = 0.5
 DEAD_FEED = 2.0
 PALM_RECENTER = 0.7
-DRAGGING = (Mode.PINCHING, Mode.GRABBING, Mode.CLOSING)
+DRAGGING = (Mode.PINCHING, Mode.GRABBING, Mode.CLOSING, Mode.CHOOSING)
 
 
 class Head:
@@ -47,6 +47,12 @@ class Head:
         self._back: float | None = None
         self._gone: float | None = None
         self._palm: float | None = None
+
+    @property
+    def turn(self) -> tuple[float, float] | None:
+        if self._base is None or self._face is None:
+            return None
+        return self._face.yaw - self._base[0], self._face.pitch - self._base[1]
 
     def recenter(self) -> None:
         """A direção atual do rosto passa a ser "de frente" e o controle volta."""

@@ -546,3 +546,60 @@ def test_probe_sees_through_our_overlay(form, source, monkeypatch):
         look(form, source, lambda found: any(t.kind == "button" for t in found), 0.2)
     finally:
         win._bind(win.user32, "DestroyWindow", win.BOOL, win.HANDLE)(overlay)
+
+
+# --- menus ---
+
+
+def test_shell_lists_acts_on_and_types_into_real_windows(target):
+    from airken.desktop._shell import WindowsSystem
+
+    system = WindowsSystem()
+    try:
+        assert system.monitors() and isinstance(system.pinned(), list)
+        listed = until(lambda: [w for w in system.windows() if w.info.hwnd == target.hwnd])
+        assert listed and listed[0].path.lower().endswith(".exe")
+        screen = target.screen.work
+        place = w.Rect(screen.left + 40, screen.top + 40, screen.left + 440, screen.top + 340)
+        assert system.place(target.hwnd, Show.RESTORE, place)
+        assert until(lambda: target.info().rect == place)
+        system.keys([w.KeyEvent(VK_F24, True), w.KeyEvent(VK_F24, False)])
+        system.close_window(target.hwnd)
+        assert until(lambda: not win.user32.IsWindow(win.HANDLE(target.hwnd)))
+    finally:
+        system.close()
+
+
+def test_installed_apps_are_listed():
+    from airken.desktop._shell import WindowsSystem
+
+    system = WindowsSystem()
+    try:
+        apps = system.installed()
+    finally:
+        system.close()
+    assert apps and all(app.name and app.launch.startswith("shell:AppsFolder") for app in apps)
+
+
+def test_screen_capture_has_the_size_asked():
+    from airken.desktop._screen import capture
+
+    screen = list_monitors()[0].rect
+    image = capture(w.Rect(screen.left, screen.top, screen.left + 200, screen.top + 100))
+    assert image is None or image.shape == (100, 200, 4)
+
+
+def test_everywhere_sees_the_form(form, source):
+    source.look_everywhere()
+
+    def seen():
+        source.look_everywhere()
+        time.sleep(0.05)
+        x0, y0, x1, y1 = expected(form, 0)
+        for item in source.everywhere().targets:
+            if x0 - 0.01 <= (item.x0 + item.x1) / 2 <= x1 + 0.01:
+                if y0 - 0.01 <= (item.y0 + item.y1) / 2 <= y1 + 0.01:
+                    return item
+        return None
+
+    assert until(seen, 15), f"{source.diagnosis()}"

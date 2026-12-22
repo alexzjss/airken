@@ -975,3 +975,33 @@ def test_borders_ignore_a_window_caught_in_motion():
     expected = Rect(-7, 0, 519, 727)
     assert controller.with_borders(half, still, measured=True) == expected
     assert controller.with_borders(half, moving, measured=True) == expected
+
+
+@pytest.mark.parametrize(
+    ("zone", "frame"),
+    [("left", Rect(0, 0, 960, 1040)), ("bottom-right", Rect(960, 520, 1920, 1040))],
+)
+def test_zone_places_the_window_where_the_preview_showed(zone, frame):
+    fake, desktop = make(window())
+    grab(desktop, 700, 400)
+    desktop.execute(GrabMove(*norm(900, 500)))
+    desktop.execute(GrabEnd(*norm(900, 500), zone=zone))
+    assert fake.windows[0].frame == frame
+
+
+def test_full_zone_maximizes_and_fixed_size_windows_are_only_dropped():
+    fake, desktop = make(window())
+    grab(desktop, 700, 400)
+    desktop.execute(GrabEnd(*norm(700, 10), zone="full"))
+    assert fake.placements[-1][0] is Show.MAXIMIZE
+    fake, desktop = make(window(style=NORMAL_STYLE & ~api.WS_THICKFRAME))
+    grab(desktop, 700, 400)
+    desktop.execute(GrabEnd(*norm(750, 420), zone="left"))
+    assert fake.placements == [] and fake.moves
+
+
+def test_zone_of_the_other_screen():
+    fake, desktop = make(window(), monitors=(MAIN, LEFT))
+    grab(desktop, 700, 400)
+    desktop.execute(GrabEnd(*norm(10, 400), zone="screen-left"))
+    assert fake.placements[-1][1].right <= 0

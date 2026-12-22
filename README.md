@@ -42,11 +42,14 @@ e se desliga se o celular cair. Para atualizar, rode `atualizar.bat`.
 | Gesto | Ação |
 |---|---|
 | Palma aberta por 0,5 s | Ativa o cursor |
-| Mão relaxada | Empurra o cursor, como o dedo num touchpad: não há zona nem posição certa |
+| Movimento rápido e curto | Pula para o botão seguinte daquele lado; mais longo, vai longe |
+| Mão relaxada, devagar | Empurra o cursor, como o dedo num touchpad: não há zona nem posição certa |
 | Pinça polegar + indicador | Clica e arrasta; na borda de uma janela, redimensiona |
-| Polegar no médio, com indicador e médio esticados | Botão direito |
+| Toque de polegar no médio, com os dedos esticados | Botão direito |
+| **Segurar polegar e médio** | Abre o [anel](#anel) em volta do cursor |
 | Dois dedos esticados e juntos | Rola, com embalo; separe os dedos para voltar a apontar |
 | Fechar a mão de uma vez | Agarra e move a janela |
+| Levar a janela até uma borda ou canto e soltar | Encaixa onde a prévia mostra; esperar na borda leva ao outro monitor |
 | Lançar para cima / baixo | Maximiza / minimiza |
 | Lançar para os lados | Encaixa em metade da tela |
 | Segurar no canto superior direito por 1 s | Fecha a janela (o app ainda pode pedir para salvar) |
@@ -65,15 +68,58 @@ Alguns mudam conforme o aplicativo em primeiro plano:
 | Apresentação | Peteleco de dois dedos para os lados | Troca de slide |
 | Campo de texto | Palma parada por 1 s | Ditado do Windows (precisa de microfone no PC) |
 
-Para isso o airken olha só qual programa está na frente e se há um campo de texto em foco. Ele não lê
-títulos, textos nem endereços. Gestos de duas mãos e de corpo existem como extras, em **Ajustes**.
+Gestos de duas mãos e de corpo existem como extras, em **Ajustes**. Lá também dá para escolher o que
+fazem três poses livres: indicador e mínimo, três dedos e só o mínimo.
+
+### Anel
+
+Segure polegar e médio, leve a mão uns 3 cm na direção do que quer e solte. Cada coisa fica sempre no
+mesmo lugar, então com o tempo a mão vai sem olhar.
+
+| Direção | O que faz |
+|---|---|
+| Cima, soltando logo | Volta para a janela anterior |
+| Cima, esperando | Mostra as janelas abertas |
+| Baixo | Ações: copiar, colar, desfazer, botões numerados, arranjos de janelas, volume e música |
+| Esquerda | Fala um comando (ou abre o ditado do Windows, se a voz estiver desligada) |
+| Direita e diagonais | Os programas que você mais usa |
+
+Soltar no meio deixa o anel aberto para escolher com calma. Fechar a mão ou puxá-la para si cancela.
+
+### Voz
+
+Opcional, desligada por padrão. Usa o [Flyboard](https://github.com/alexzjss/flyboard) instalado no
+mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
+
+1. Deixe a pasta `flyboard` ao lado da pasta do airken e rode `scripts\install_windows.ps1` dentro dela.
+2. No airken, ligue **Ajustes → Voz → Comandos falados**. Não abra o app do Flyboard ao mesmo tempo.
+3. Segure polegar e médio, vá para a esquerda, fale e solte.
+
+- **Janelas:** "abre o Spotify", "fecha isso", "joga essa janela pra direita", "outra tela". "Isso" é o
+  que está sob o cursor.
+- **Botões:** "clica aqui", "mostra os botões" e depois só o número.
+- **Som:** "volume em trinta", "pausa a música".
+- **Texto:** "escreve bom dia" ou "ditar". Para corrigir: "troca terça por quinta" ou "apaga isso".
+  "Terminei" encerra.
+- **O resto**, como "clica em Próximo" ou "preencha Nome com Ana", vai para o Flyboard. Se ele pedir
+  confirmação para enviar ou apagar algo, segure a pinça por meio segundo para aprovar.
+
+### O que o airken lê do Windows
+
+- Qual programa está na frente e se há um campo de texto em foco.
+- Posição e tipo dos botões. Quando o programa não informa, eles são procurados na imagem da tela,
+  que fica na memória só durante a busca.
+- Nomes de programas e títulos de janelas, para mostrar no anel e reconhecer na fala.
+
+Nada disso sai do PC. No disco ficam apenas os programas mais usados e os arranjos salvos
+(`menus.json`), sem títulos.
 
 ## Gravar uma sessão
 
 Se algo falhar, clique em **Gravar sessão**, use o PC e aperte **F9** quando der errado. O arquivo
 fica em `%LOCALAPPDATA%\airken\sessions` e guarda só os pontos da mão, do rosto e do corpo, os
 comandos e, em cada clique, a posição e o tipo do elemento atingido (botão, link): nenhuma imagem,
-texto ou nome de janela. Para analisar:
+fala, texto ou nome de janela. Para analisar:
 
 ```powershell
 .venv\Scripts\python -m airken.replay caminho\da\sessao.jsonl.gz
@@ -97,7 +143,9 @@ luz faz a câmera reduzir os quadros por segundo) e confira se o processador mos
 - Fechar o punho devagar pode dar um clique antes de agarrar a janela: feche de uma vez.
 - Programas abertos como administrador ignoram os gestos: o Windows bloqueia a entrada vinda de um
   programa comum.
-- O ímã depende de o programa informar onde estão os botões; em jogos e alguns apps ele não atua.
+- O ímã depende de o programa informar onde estão os botões; em jogos e alguns apps ele não atua. Os
+  petelecos e as etiquetas ainda funcionam ali, pela imagem, com menos precisão: dois botões colados
+  podem contar como um.
 - O iPhone pode entregar menos de 60 quadros por segundo pelo navegador.
 - A página precisa ficar aberta no celular, com a tela ligada.
 
@@ -111,12 +159,15 @@ celular (navegador) ──WebRTC──► capture ─► FrameSlot (só o quadro
                                   ├─ gestures  pontos → cursor, clique, rolagem, janela
                                   ├─ big       palma, cabeça, duas mãos, corpo
                                   ├─ context   mesmo gesto, ação conforme o aplicativo
+                                  ├─ stage     anel, petelecos, etiquetas, encaixes, perguntas
                                   └─ output    120 Hz: predição, embalo e ímã
                                        └─ desktop  comandos → Win32
 ```
 
+`voice` abre o Flyboard em um processo separado e `assistant.py` decide quem atende cada pedido.
+
 Os módulos em `src/airken` não importam uns aos outros: conversam pelos tipos de `types.py`, e só
-`pipeline.py` e `app.py` os conectam. Configuração, certificado, modelo e log ficam em
+`pipeline.py`, `assistant.py` e `app.py` os conectam. Configuração, certificado, modelo e log ficam em
 `%LOCALAPPDATA%\airken`.
 
 ## Desenvolvimento

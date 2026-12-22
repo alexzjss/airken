@@ -483,3 +483,93 @@ def test_tray(app):
     tray.set_control_enabled(True)
     assert tray.toggle_action.text() == "Desligar controle"
     assert not make_icon(True).isNull()
+
+
+# --- menus ---
+
+
+def every_view():
+    from airken.stage import cards, menus
+    from airken.types import Option, StageView
+
+    apps = [Option(f"app:{name}", name, path=f"C:/{name}.exe") for name in ("Zen", "Word")]
+    box = Target(0.1, 0.1, 0.12, 0.12)
+    return {
+        "ring": StageView("ring", options=menus.main_menu(apps, True), selected=2, hand=(0.5, 0)),
+        "grid": StageView("grid", options=tuple(apps), selected=1, boxes=cards(2)),
+        "empty": StageView("grid", "Nenhuma janela"),
+        "labels": StageView("labels", boxes=(box, box), selected=0),
+        "zone": StageView("zone", "Metade esquerda", boxes=(box,)),
+        "ask": StageView("ask", "Enviar? " * 30, progress=0.5),
+        "listen": StageView("listen", "Ouvindo…"),
+    }
+
+
+def test_every_menu_paints_and_the_window_hides_when_done(app):
+    from airken.types import StageView
+    from airken.ui.stage import StageWindow
+
+    window = StageWindow(app.primaryScreen())
+    for name, view in every_view().items():
+        window.set_view(view)
+        assert window.isVisible()
+        image = window.grab().toImage()
+        x, y = (0.11, 0.11) if name in ("labels", "zone") else (0.5, 0.5)
+        x, y = {"ask": (0.5, 0.32), "listen": (0.5, 0.84)}.get(name, (x, y))
+        spot = image.pixelColor(int(x * image.width()), int(y * image.height()))
+        assert spot.alpha() > 0, name
+    window.set_view(StageView())
+    assert not window.isVisible()
+
+
+def test_menus_never_take_clicks_or_focus(app):
+    from airken.ui.stage import Lens, StageWindow
+
+    for window in (StageWindow(app.primaryScreen()), Lens()):
+        flags = window.windowFlags()
+        assert flags & Qt.WindowType.WindowTransparentForInput
+        assert flags & Qt.WindowType.WindowDoesNotAcceptFocus
+
+
+@pytest.mark.parametrize("cursor", [(0.5, 0.5), (0.0, 0.0), (1.0, 1.0)])
+def test_lens_stays_on_screen_and_off_what_it_shows(app, cursor):
+    from airken.ui.stage import Lens
+
+    lens, screen = Lens(), app.primaryScreen()
+    x, y = cursor
+    lens.aim(screen, cursor, Target(x, y, x + 0.01, y + 0.01))
+    area = screen.geometry()
+    assert area.contains(lens.geometry())
+    spot = QPoint(int(x * area.width()), int(y * area.height()))
+    assert not lens.geometry().adjusted(-36, -36, 36, 36).contains(spot)
+    lens.close()
+
+
+def test_shortcut_pose_and_voice_settings(panel):
+    changed, voice = record(panel.config_changed), record(panel.voice_changed)
+    assert panel.shortcut_switches["ring"].isChecked()
+    panel.shortcut_switches["ring"].click()
+    combo = panel.pose_combos["horns"]
+    combo.setCurrentIndex(combo.findData("key:mute"))
+    panel.voice_switch.click()
+    wait(400)
+    config = panel.config
+    assert not config.stage.ring and config.stage.horns == "key:mute" and config.voice.enabled
+    assert changed and voice
+    panel.set_voice_status("Pronta.")
+    assert not panel.voice_status.isHidden()
+    panel.defaults_button.click()
+    assert config.stage.ring and config.stage.horns == "key:mute"
+
+
+def test_sounds_are_short_and_quiet(tmp_path):
+    import wave
+
+    from airken.ui.sounds import TONES, write_sounds
+
+    write_sounds(tmp_path)
+    for name in TONES:
+        with wave.open(str(tmp_path / f"{name}.wav")) as file:
+            samples = np.frombuffer(file.readframes(file.getnframes()), "<i2")
+            assert 0 < file.getnframes() / file.getframerate() < 0.15
+            assert 0 < np.abs(samples).max() < 0.2 * 32767

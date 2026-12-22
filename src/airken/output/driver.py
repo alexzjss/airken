@@ -293,6 +293,8 @@ class OutputDriver:
                 pass
             case MoveTo() if self._holding:
                 pass
+            case MoveTo(x, y, exact) if exact and not self._pressed:
+                self._jump((x, y))
             case MoveTo(x, y):
                 self._move(received, now, (x, y))
             case ButtonDown(x, y, button):
@@ -318,10 +320,10 @@ class OutputDriver:
                 self._send(GrabStart(*self._place((x, y))))
             case GrabMove(x, y):
                 self._feed(received, (x, y))
-            case GrabEnd(x, y, throw):
+            case GrabEnd(x, y, throw, zone):
                 self._flush()
                 self._holding = None
-                self._send(GrabEnd(*self._place((x, y)), throw))
+                self._send(GrabEnd(*self._place((x, y)), throw, zone))
                 self._content_changed(now)
             case CloseGrabbed():
                 self._flush()
@@ -375,6 +377,13 @@ class OutputDriver:
         self._engine = point
         self._shown = self._shown_at(point)
         return self._shown
+
+    def _jump(self, point: Point) -> None:
+        self._halt()
+        self._offset = (0.0, 0.0)
+        self._fresh = False
+        self._send_new(MoveTo(*self._place(point)))
+        self._aim.restart()
 
     def _shown_at(self, point: Point) -> Point:
         return _clamp(point[0] + self._offset[0]), _clamp(point[1] + self._offset[1])
@@ -504,7 +513,9 @@ class OutputDriver:
             magnet = "snapped"
         else:
             magnet = "inside" if hit else "none"
+        diagnosis = getattr(self._source, "diagnosis", None)
         return {
+            "read": diagnosis() if diagnosis else None,
             "button": button,
             "magnet": magnet,
             "at": [round(v, 5) for v in spot],

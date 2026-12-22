@@ -1,6 +1,6 @@
 """Descobre os elementos clicáveis em volta do cursor pela acessibilidade do Windows (UIA).
 
-Privacidade: só se leem geometria, tipo e estado dos elementos. Nomes, valores e textos nunca
+Privacidade: aqui só se leem geometria, tipo e estado dos elementos. Nomes, valores e textos nunca
 são pedidos ao Windows, nem para diagnóstico.
 
 Duas estratégias, por janela:
@@ -21,7 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import NamedTuple, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from airken.config import DesktopConfig
 from airken.desktop.api import Monitor, Rect
@@ -303,8 +303,10 @@ class UiaTargetSource:
         config: DesktopConfig,
         reader: Callable[[], Reader],
         monitors: Callable[[], list[Monitor]],
+        wide: Any = None,
     ) -> None:
         self._config = config
+        self._wide = wide  # ``WideSource``, para a tela inteira
         self._make_reader = reader
         self._list_monitors = monitors
         self._cond = threading.Condition()
@@ -331,7 +333,24 @@ class UiaTargetSource:
     def latest(self) -> TargetSet:
         return self._latest
 
+    def look_everywhere(self) -> None:
+        if self._wide is not None:
+            self._wide.look()
+
+    def everywhere(self) -> TargetSet:
+        return self._wide.latest() if self._wide is not None else TargetSet()
+
+    def diagnosis(self) -> dict:
+        """Só contagens e tempos: explica por que o ímã não achou nada."""
+        wide = self._wide
+        found = {"strategy": self.strategy, "ms": round(self.read_ms)}
+        if wide is not None:
+            found |= {"told": wide.told, "seen": wide.pictured, "wide_ms": round(wide.read_ms)}
+        return found
+
     def close(self) -> None:
+        if self._wide is not None:
+            self._wide.close()
         with self._cond:
             self._closed = True
             self._cond.notify()
@@ -414,6 +433,11 @@ def create_target_source(config: DesktopConfig) -> UiaTargetSource | None:
 
         source = UiaTargetSource(config, reader, list_monitors)
         if source.wait_ready(START_WAIT):
+            from airken.desktop._screen import capture, cursor
+            from airken.desktop.wide import WideSource
+
+            # Só agora: na primeira vez o comtypes gera os módulos, e dois ao mesmo tempo brigam
+            source._wide = WideSource(config, reader, capture, list_monitors, cursor)
             return source
     except Exception:
         log.warning("Alvos magnéticos indisponíveis", exc_info=True)

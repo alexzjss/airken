@@ -1,0 +1,669 @@
+"""O palco: menus, saltos e encaixes que ficam entre os gestos e o Windows.
+
+Existe para a mão andar pouco. Tudo se abre em volta do cursor e se escolhe por direção, não por
+pontaria. Um só gesto novo, segurar polegar e médio, leva a tudo; os outros só mudam de sentido
+enquanto algo está aberto: clicar escolhe, fechar a mão ou puxá-la cancela, empurrar confirma.
+
+Sem relógio nem sistema próprios: o tempo vem de quem chama e o Windows fica atrás de ``Shell``.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from typing import Protocol
+
+from airken.config import StageConfig
+from airken.stage import hop, menus
+from airken.types import (
+    ButtonDown,
+    ButtonUp,
+    CloseGrabbed,
+    Command,
+    Context,
+    EngineState,
+    Flick,
+    GrabEnd,
+    GrabMove,
+    GrabStart,
+    Mode,
+    MoveTo,
+    Option,
+    ReleaseAll,
+    ResizeStart,
+    RingEnd,
+    RingMove,
+    RingStart,
+    Scroll,
+    ScrollEnd,
+    ScrollStart,
+    Shortcut,
+    StageView,
+    Target,
+    TargetSet,
+    TargetSource,
+    Zoom,
+)
+from airken.zones import LABELS, NEXT_SCREEN, SCREENS, ZONES, zone_at
+
+__all__ = ["Shell", "Stage"]
+
+DEAD = 0.015  # m; perto do centro ainda não há escolha
+FAR = 0.045  # m; indo tão longe, o próximo menu abre sem esperar
+DWELL = 0.35  # s sobre uma opção que abre outro menu
+SWITCH = math.radians(8)  # folga para trocar de opção na divisa entre duas
+HAND_RADIUS = 0.05  # m de mão que levam o ponto até as opções
+STEP = 0.022  # m por cartão ou botão, segurando
+RING_ROOM = 0.21  # alturas de tela em volta do centro
+PICK_FROM = 0.045  # alturas; num anel solto, mais perto do centro que isto é fechar
+IDLE_CLOSE = 7.0  # s com um menu solto sem ninguém mexer nele
+ASK_SECONDS, ASK_HOLD = 15.0, 0.5
+PAUSE = 1.0  # s sem passos
+SHORT_FLICK = 0.045  # m; até aqui é "o próximo", além é "lá longe"
+FEW = 3  # com menos elementos que isto conhecidos, o cursor comum é melhor
+SWEEP_EVERY, SWEEP_FRESH, SETTLE = 1.0, 3.0, 0.15
+MAX_LABELS = 80
+COLUMNS, MAX_CARDS = 4, 12
+CARD, CARD_GAP = (0.20, 0.22), 0.02  # frações da tela
+
+
+class Shell(Protocol):
+    """O que os menus pedem ao sistema. Nada aqui bloqueia."""
+
+    def apps(self) -> Sequence[Option]: ...
+
+    def windows(self) -> Sequence[Option]:
+        """Abertas, da frente para trás."""
+        ...
+
+    def layouts(self) -> Sequence[str]: ...
+
+    def run(self, option_id: str) -> None: ...
+
+
+class Stage:
+    """``map`` recebe os comandos dos gestos e devolve os que devem chegar ao Windows."""
+
+    def __init__(
+        self, shell: Shell, targets: TargetSource | None = None, config: StageConfig | None = None
+    ) -> None:
+        self._shell = shell
+        self._targets = targets
+        self.config = config or StageConfig()
+        self.aspect = 16 / 9
+        self.neighbours: frozenset[str] = frozenset()  # lados com outro monitor
+        self.can_listen = False
+        # "start"; "stop" = terminou de falar; "discard" = desistiu
+        self.on_listen: Callable[[str], None] = lambda what: None
+        self.on_sound: Callable[[str], None] = lambda name: None
+        self.moved_to: tuple[float, float] | None = None  # o motor precisa seguir daqui
+        self._lock = threading.RLock()  # perguntas chegam de outra thread
+        self._context = Context()
+        self._ask: tuple[str, Callable[[bool], None], float] | None = None
+        self._ask_down: float | None = None
+        self._changed = self._swept = -math.inf
+        self._t = 0.0
+        self._view = StageView()
+        # Cliques pedidos por escolha ou por voz: onde (None = no cursor), botão e quantos
+        self._clicks: list[tuple[tuple[float, float] | None, str, int]] = []
+        self._pointer = (0.5, 0.5)
+        self._clear()
+
+    # --- para a interface e o pipeline ---
+
+    @property
+    def view(self) -> StageView:
+        return self._view
+
+    @property
+    def open(self) -> bool:
+        """Há algo a confirmar ou cancelar."""
+        return self._menu != "" or self._ask is not None
+
+    @property
+    def can_flick(self) -> bool:
+        if self._menu:
+            return self._sticky and self._view.kind == "ring"
+        return self._ask is None and len(self._everywhere()) >= FEW
+
+    def reset(self) -> None:
+        with self._lock:
+            self._stop_listening("discard")
+            self._answer(False)
+            self._clear()
+            self._clicks.clear()
+
+    def ask(self, prompt: str, reply: Callable[[bool], None]) -> None:
+        """Pergunta de sim ou não. ``reply`` é chamado uma única vez."""
+        with self._lock:
+            self._answer(False)
+            self._close()
+            self._ask, self._ask_down = (prompt, reply, self._t), None
+            self._view = StageView("ask", prompt)
+
+    def answer(self, yes: bool) -> bool:
+        """Resposta vinda de fora (voz ou painel). Falso se não havia pergunta."""
+        with self._lock:
+            had = self._ask is not None
+            self._answer(yes)
+            return had
+
+    def gesture(self, name: str) -> None:
+        """``push`` escolhe e ``pull`` cancela o que estiver aberto.
+
+        Uma pergunta só se cancela assim: enviar ou apagar algo exige a pinça segurada, porque a
+        câmera às vezes vê um empurrão onde não houve.
+        """
+        with self._lock:
+            if self._ask is not None:
+                if name == "pull":
+                    self._answer(False)
+            elif self._menu and name == "pull":
+                self._cancel()
+            elif self._menu and self._sticky and self._view.selected >= 0:
+                self._choose(self._view.selected)
+
+    def show(self, menu: str) -> None:
+        """Abre ``labels``, ``windows`` ou ``listen`` sem passar pelo anel."""
+        with self._lock:
+            if self._ask is None:
+                self._close()
+                self._open(menu, self._pointer, sticky=True)
+
+    @property
+    def showing(self) -> str:
+        return self._view.kind
+
+    def choose_label(self, number: int) -> bool:
+        with self._lock:
+            boxes = self._view.boxes if self._view.kind == "labels" else ()
+            if not 0 < number <= len(boxes):
+                return False
+            self._choose(number - 1)
+            return True
+
+    def press(self, button: str = "left", count: int = 1) -> None:
+        """Clica onde o cursor está, no próximo passo."""
+        with self._lock:
+            self._clicks.append((None, button, count))
+
+    def listening(self, title: str) -> None:
+        with self._lock:
+            if self._menu == "listen":
+                self._view = replace(self._view, title=title)
+
+    def heard(self) -> None:
+        """A fala terminou por conta própria: o aviso some sem pedir nada ao microfone."""
+        with self._lock:
+            if self._menu == "listen":
+                held, self._menu = not self._sticky, ""
+                self._close()
+                self._muted = RingEnd if held else None
+
+    def close(self) -> None:
+        with self._lock:
+            self._close()
+
+    # --- passo ---
+
+    def map(
+        self,
+        commands: Sequence[Command],
+        state: EngineState,
+        t: float,
+        context: Context | None = None,
+    ) -> tuple[Command, ...]:
+        with self._lock:
+            if (gap := t - self._t) > PAUSE:
+                # Com o controle desligado este relógio parou; o que abriu nesse meio começa agora
+                self._chosen_t += gap
+                self._acted_t += gap
+                if self._ask is not None:
+                    self._ask = (*self._ask[:2], self._ask[2] + gap)
+            self._t = t
+            self._context = context or Context()
+            self._pointer = state.cursor or self._pointer
+            out: list[Command] = []
+            for command in commands:
+                self._take(command, out)
+            self._pass_time(state, t)
+            clicks, self._clicks = self._clicks, []
+            for place, button, count in clicks:
+                if place is not None:
+                    self._go(place, out)
+                spot = place or self._pointer
+                out += (ButtonDown(*spot, button), ButtonUp(*spot, button)) * count
+                self._changed = t
+            return tuple(out)
+
+    def _take(self, command: Command, out: list[Command]) -> None:
+        if isinstance(command, ReleaseAll):
+            self._zone = ""
+            self._muted = None
+            if self._menu and not self._sticky:
+                self._cancel()
+            if self._view.kind == "zone":
+                self._view = StageView()
+            out.append(command)
+            return
+        if self._muted is not None:  # o resto de um gesto que já serviu para escolher
+            if isinstance(command, self._muted):
+                self._muted = None
+                return
+            if not isinstance(command, MoveTo):
+                return
+        if self._ask is not None:
+            self._take_asked(command, out)
+        elif self._menu and not self._sticky:
+            self._take_held(command)
+        elif self._menu:
+            self._take_sticky(command, out)
+        else:
+            self._take_free(command, out)
+
+    def _take_free(self, command: Command, out: list[Command]) -> None:
+        match command:
+            case RingStart(x, y):
+                if self.config.ring:
+                    self._open("main", (x, y))
+                else:
+                    out += (ButtonDown(x, y, "right"), ButtonUp(x, y, "right"))
+            case RingMove() | RingEnd():
+                pass
+            case Flick():
+                self._jump(command, out)
+            case GrabStart(x, y):
+                self._zone, self._zone_t = "", self._t
+                out.append(command)
+            case GrabMove(x, y):
+                self._aim_zone(x, y)
+                out.append(command)
+            case GrabEnd(throw=throw):
+                zone = "" if throw else self._zone
+                self._zone = ""
+                if self._view.kind == "zone":
+                    self._view = StageView()
+                if zone:
+                    self.on_sound("snap")
+                out.append(replace(command, zone=zone))
+                self._changed = self._t
+            case CloseGrabbed():
+                self._zone, self._view = "", StageView()
+                self._changed = self._t
+                out.append(command)
+            case ButtonUp() | Scroll() | ScrollEnd() | Shortcut() | Zoom():
+                self._changed = self._t  # a tela pode ter mudado
+                out.append(command)
+            case _:
+                out.append(command)
+
+    # --- petelecos ---
+
+    def _everywhere(self) -> tuple[Target, ...]:
+        if self._targets is None:
+            return ()
+        found: TargetSet = self._targets.everywhere()
+        if self._t - found.t > SWEEP_FRESH or found.t < self._changed + SETTLE:
+            return ()
+        return found.targets
+
+    def _jump(self, flick: Flick, out: list[Command]) -> None:
+        items = self._everywhere()
+        here, end = (flick.x, flick.y), (flick.end_x, flick.end_y)
+        if math.hypot(flick.dx, flick.dy) < SHORT_FLICK:
+            found = hop.neighbour(items, *here, flick.dx, flick.dy, self.aspect)
+        else:
+            found = hop.thrown(items, here, end, self.aspect)
+        if found >= 0:  # sem nada por perto, o cursor já está onde a mão o deixou
+            self.on_sound("hop")
+            self._go(hop.centre(items[found]), out)
+
+    def _go(self, place: tuple[float, float], out: list[Command]) -> None:
+        self.moved_to = self._cursor = place
+        out.append(MoveTo(*place, exact=True))
+
+    # --- encaixes ---
+
+    def _aim_zone(self, x: float, y: float) -> None:
+        if not self.config.zones:
+            return
+        zone = zone_at(x, y)
+        side = f"screen-{zone}"
+        if zone and zone == self._zone_base:
+            if zone in self.neighbours and self._t - self._zone_t >= NEXT_SCREEN:
+                zone = side
+        else:
+            self._zone_base, self._zone_t = zone, self._t
+        if zone == self._zone:
+            return
+        self._zone = zone
+        if not zone:
+            self._view = StageView()
+            return
+        base = "left" if zone == "screen-left" else "right" if zone in SCREENS else zone
+        box = Target(*ZONES[base], kind=zone)
+        self._view = StageView("zone", LABELS[zone], boxes=(box,))
+
+    # --- menus ---
+
+    def _clear(self) -> None:
+        self._menu = ""
+        self._sticky = False
+        self._origin = (0.0, 0.0)  # mão, em metros, quando este menu abriu
+        self._hand = (0.0, 0.0)
+        self._cell = 0
+        self._chosen_t = self._acted_t = self._t
+        self._repeated = False
+        self._zone = self._zone_base = ""
+        self._zone_t = 0.0
+        self._muted: type[Command] | None = None
+        self._cursor: tuple[float, float] = self._view.center
+        self._view = StageView()
+
+    def _close(self, listening: str = "stop") -> None:
+        self._stop_listening(listening)
+        muted = self._muted
+        if self._view.kind:
+            self._changed = self._t  # o que foi visto com o menu por cima não vale
+        self._clear()
+        self._muted = muted
+
+    def _cancel(self) -> None:
+        self._close("discard")
+        self.on_sound("cancel")
+
+    def _open(self, menu: str, center: tuple[float, float], sticky: bool = False) -> None:
+        options: tuple[Option, ...] = ()
+        boxes: tuple[Target, ...] = ()
+        kind, title, selected = "ring", "", -1
+        self._cursor = center
+        if menu == "main":
+            options = menus.main_menu(self._shell.apps(), self.can_listen)
+        elif menu == "actions":
+            options, title = menus.action_menu(self._context), "Ações"
+        elif menu == "quick":
+            options, title = menus.QUICK_MENU, "Central"
+        elif menu == "layouts":
+            options, title = menus.layout_menu(self._shell.layouts()), "Arranjos"
+        elif menu == "windows":
+            kind, title = "grid", "Janelas"
+            options = tuple(self._shell.windows())[:MAX_CARDS]
+            boxes = cards(len(options))
+            selected = min(1, len(options) - 1)  # a anterior: soltar já troca para ela
+        elif menu == "labels":
+            kind, title = "labels", "Botões"
+            boxes = self._everywhere()[:MAX_LABELS]
+            selected = hop.nearest(boxes, *center, self.aspect)
+        elif menu == "listen":
+            kind, title = "listen", "Ouvindo…"
+        if kind == "ring":
+            center = self._fit(center)
+        self._menu, self._sticky = menu, sticky
+        self._origin, self._cell = self._hand, selected
+        self._chosen_t = self._acted_t = self._t
+        self._repeated = False
+        self._view = StageView(kind, title, center, options, selected, sticky=sticky, boxes=boxes)
+        self.on_sound("open")
+        if menu == "listen":
+            self.on_listen("start")
+        elif kind in ("grid", "labels") and not boxes:
+            self._view = replace(
+                self._view, title="Nenhuma janela" if kind == "grid" else "Procurando botões…"
+            )
+
+    def _fit(self, center: tuple[float, float]) -> tuple[float, float]:
+        """O anel inteiro cabe na tela, mesmo aberto na barra de tarefas."""
+        x, y = center
+        side = min(RING_ROOM / self.aspect, 0.5)
+        return min(max(x, side), 1 - side), min(max(y, RING_ROOM), 1 - RING_ROOM)
+
+    def _stop_listening(self, what: str) -> None:
+        if self._menu == "listen":
+            self.on_listen(what)
+
+    # segurando: a mão escolhe pela direção em que foi
+
+    def _take_held(self, command: Command) -> None:
+        match command:
+            case RingMove(dx, dy):
+                self._steer(dx, dy)
+            case RingEnd(dx, dy):
+                self._steer(dx, dy)
+                self._release()
+
+    def _steer(self, dx: float, dy: float) -> None:
+        self._hand = (dx, dy)
+        x, y = dx - self._origin[0], dy - self._origin[1]
+        view = self._view
+        if view.kind == "ring":
+            selected = self._sector(x, y, view)
+            hand = (x / HAND_RADIUS, y / HAND_RADIUS)
+            self._select(selected, hand)
+        elif view.kind == "grid" and view.boxes:
+            columns = min(COLUMNS, len(view.boxes))
+            row, column = divmod(self._cell, columns)
+            column = min(max(column + round(x / STEP), 0), columns - 1)
+            row = min(max(row + round(y / STEP), 0), (len(view.boxes) - 1) // columns)
+            self._select(min(row * columns + column, len(view.boxes) - 1), (0.0, 0.0))
+        elif view.kind == "labels" and view.boxes:
+            if math.hypot(x, y) >= STEP:
+                here = hop.centre(view.boxes[view.selected])
+                found = hop.neighbour(view.boxes, *here, x, y, self.aspect)
+                self._origin = (dx, dy)
+                if found >= 0:
+                    self._select(found, (0.0, 0.0))
+
+    def _sector(self, x: float, y: float, view: StageView) -> int:
+        if math.hypot(x, y) < DEAD:
+            return -1
+        count = len(view.options)
+        angle, width = math.atan2(x, -y) % math.tau, math.tau / count
+        if view.selected >= 0:
+            off = (angle - view.selected * width + math.pi) % math.tau - math.pi
+            if abs(off) < width / 2 + SWITCH:
+                return view.selected
+        found = round(angle / width) % count
+        return found if view.options[found].id else -1
+
+    def _select(self, selected: int, hand: tuple[float, float]) -> None:
+        if selected != self._view.selected:
+            self._chosen_t = self._acted_t = self._t
+            self._repeated = False
+            if selected >= 0:
+                self.on_sound("tick")
+        if selected != self._view.selected or hand != self._view.hand:
+            self._view = replace(self._view, selected=selected, hand=hand)
+
+    def _release(self) -> None:
+        """Soltou os dedos: age, ou deixa o menu aberto para quem ainda está lendo."""
+        view = self._view
+        if self._menu == "listen":
+            self._close()
+        elif view.kind == "labels" and not view.boxes:
+            self._sticky = True
+            self._view = replace(view, sticky=True)
+        elif view.kind != "ring":
+            if view.selected >= 0 and view.boxes:
+                self._choose(view.selected)
+            else:
+                self._cancel()
+        elif view.selected < 0:
+            self._chosen_t = self._t
+            self._sticky = True
+            self._view = replace(view, sticky=True, hand=(0.0, 0.0))
+            self.moved_to = view.center
+        else:
+            self._choose(view.selected)
+
+    def _choose(self, index: int) -> None:
+        view = self._view
+        if view.kind == "labels":
+            place = hop.centre(view.boxes[index])
+            self._close()
+            self._clicks.append((place, "left", 1))
+            return
+        option = view.options[index]
+        held = not self._sticky
+        if option.menu == "windows" and held:
+            # Direto para cima e solta: volta para a janela de antes, sem olhar o menu
+            windows = self._shell.windows()
+            self._close()
+            if len(windows) > 1:
+                self._run(windows[1].id)
+            return
+        if option.menu:
+            self._open(option.menu, view.center, sticky=True)
+            if self._view.kind == "ring":
+                self.moved_to = self._view.center
+            return
+        repeated = self._repeated
+        if option.repeat and self._sticky:
+            self._chosen_t = self._t  # volume: o menu fica para o próximo clique
+        else:
+            self._close()
+        if option.id and not repeated:
+            self._run(option.id)
+
+    def _run(self, option_id: str) -> None:
+        self.on_sound("choose")
+        self._changed = self._t
+        self._shell.run(option_id)
+
+    # solto: o cursor anda pelo menu e clica
+
+    def _take_sticky(self, command: Command, out: list[Command]) -> None:
+        match command:
+            case MoveTo(x, y):
+                self._cursor = (x, y)
+                self._select(self._under(x, y), (0.0, 0.0))
+                out.append(command)
+            case Flick(dx=dx, dy=dy) if self._view.kind == "ring":
+                self._view = replace(self._view, selected=-1)
+                found = self._sector(dx, dy, self._view)
+                if found >= 0:
+                    self._choose(found)
+            case ButtonDown(button="left") if self._menu == "listen":
+                self._muted = ButtonUp
+                self._close()  # um toque diz "terminei"
+            case ButtonDown(x, y, "left"):
+                self._muted = ButtonUp
+                found = self._under(x, y)
+                if found >= 0:
+                    self._choose(found)
+                else:
+                    self._cancel()
+            case ButtonDown():
+                self._muted = ButtonUp
+                self._cancel()
+            case GrabStart():
+                self._muted = GrabEnd
+                self._cancel()
+            case RingStart():
+                self._muted = RingEnd
+                self._cancel()
+            case ScrollStart():
+                self._muted = ScrollEnd
+            case Shortcut() | ResizeStart():
+                self._close()
+                out.append(command)
+
+    def _under(self, x: float, y: float) -> int:
+        view = self._view
+        if view.kind == "labels":
+            return hop.nearest(view.boxes, x, y, self.aspect)
+        if view.kind == "grid":
+            for index, box in enumerate(view.boxes):
+                if box.x0 <= x <= box.x1 and box.y0 <= y <= box.y1:
+                    return index
+            return -1
+        if view.kind == "ring":
+            dx, dy = (x - view.center[0]) * self.aspect, y - view.center[1]
+            away = math.hypot(dx, dy)
+            if PICK_FROM <= away <= RING_ROOM * 1.25:
+                return self._sector(dx, dy, view) if away >= DEAD else -1
+        return -1
+
+    # --- perguntas ---
+
+    def _take_asked(self, command: Command, out: list[Command]) -> None:
+        match command:
+            case MoveTo():
+                out.append(command)
+            case ButtonDown(button="left"):
+                self._ask_down = self._t
+            case ButtonUp(button="left"):
+                self._ask_down = None  # um toque comum não aprova nada
+            case GrabStart():
+                self._muted = GrabEnd
+                self._answer(False)
+
+    def _answer(self, yes: bool) -> None:
+        if self._ask is None:
+            return
+        _, reply, _ = self._ask
+        if self._ask_down is not None:
+            self._muted = ButtonUp
+        self._ask, self._ask_down, self._view = None, None, StageView()
+        self.on_sound("choose" if yes else "cancel")
+        reply(yes)
+
+    # --- tempo ---
+
+    def _pass_time(self, state: EngineState, t: float) -> None:
+        if self._ask is not None:
+            if t - self._ask[2] > ASK_SECONDS:
+                self._answer(False)
+            elif self._ask_down is not None and t - self._ask_down >= ASK_HOLD:
+                self._answer(True)
+            else:
+                done = 0.0 if self._ask_down is None else (t - self._ask_down) / ASK_HOLD
+                self._view = replace(self._view, progress=round(done, 2))
+        elif self._menu:
+            self._pass_menu_time(t)
+        covered = self._view.kind and not (self._menu == "labels" and not self._view.boxes)
+        if state.mode is not Mode.IDLE and self._targets is not None and not covered:
+            stale = self._targets.everywhere().t < self._changed + SETTLE
+            wait = SETTLE if stale else SWEEP_EVERY
+            if t - self._swept >= max(wait, 0.3) and t - self._changed >= SETTLE:
+                self._swept = t
+                self._targets.look_everywhere()
+
+    def _pass_menu_time(self, t: float) -> None:
+        view = self._view
+        if self._menu == "labels" and not view.boxes and (found := self._everywhere()):
+            boxes = found[:MAX_LABELS]
+            near = hop.nearest(boxes, *self._cursor, self.aspect)
+            self._view = view = replace(view, title="Botões", boxes=boxes, selected=near)
+        if self._sticky:
+            if self._menu != "listen" and t - self._chosen_t > IDLE_CLOSE:
+                self._cancel()
+            return
+        if view.kind != "ring" or view.selected < 0:
+            return
+        option = view.options[view.selected]
+        x, y = self._hand[0] - self._origin[0], self._hand[1] - self._origin[1]
+        if option.menu and (t - self._chosen_t >= DWELL or math.hypot(x, y) >= FAR):
+            self._open(option.menu, view.center)
+        elif option.repeat and t - self._chosen_t >= DWELL:
+            if t - self._acted_t >= option.repeat:
+                self._acted_t, self._repeated = t, True
+                self._shell.run(option.id)
+
+
+def cards(count: int) -> tuple[Target, ...]:
+    """Cartões das janelas, em linhas de quatro no meio da tela."""
+    if count <= 0:
+        return ()
+    width, height = CARD
+    columns = min(COLUMNS, count)
+    rows = (count + columns - 1) // columns
+    left = 0.5 - (columns * width + (columns - 1) * CARD_GAP) / 2
+    top = 0.5 - (rows * height + (rows - 1) * CARD_GAP) / 2
+    found = []
+    for index in range(count):
+        row, column = divmod(index, columns)
+        x, y = left + column * (width + CARD_GAP), top + row * (height + CARD_GAP)
+        found.append(Target(x, y, x + width, y + height, "card"))
+    return tuple(found)

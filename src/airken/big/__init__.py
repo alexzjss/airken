@@ -66,6 +66,11 @@ class BigGestures:
         """Início da varredura em curso; até ali o cursor ainda era de quem aponta."""
         return self._palm.since
 
+    @property
+    def turn(self) -> tuple[float, float] | None:
+        """Graus que o rosto está virado para a direita e para cima, se já se sabe o centro."""
+        return self._head.turn
+
     def recenter(self) -> None:
         """Chame ao trocar de monitor: para onde a pessoa olha agora vira o neutro."""
         self._head.recenter()

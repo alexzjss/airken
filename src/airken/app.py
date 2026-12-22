@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import signal
 import sys
 import time
@@ -12,6 +13,7 @@ from logging.handlers import RotatingFileHandler
 from airken.config import Config, data_dir
 from airken.desktop import create_desktop, cursor_position, set_dpi_awareness
 from airken.desktop.activity import seconds_since_input
+from airken.desktop.shell import create_shell
 from airken.desktop.targets import create_target_source
 
 # Precisa vir antes do Qt criar qualquer janela.
@@ -21,6 +23,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal  # noqa: E402
 from PySide6.QtGui import QDesktopServices  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from airken.assistant import Assistant  # noqa: E402
 from airken.capture import CaptureServer  # noqa: E402
 from airken.context.watcher import create_context_watcher  # noqa: E402
 from airken.desktop.hotkey import EmergencyHotkey  # noqa: E402
@@ -28,17 +31,21 @@ from airken.gestures.training import TrainingStatus  # noqa: E402
 from airken.output import OutputDriver  # noqa: E402
 from airken.pipeline import Pipeline, Snapshot  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
+from airken.stage import Stage  # noqa: E402
 from airken.startup import set_start_with_windows  # noqa: E402
 from airken.types import CaptureStatus, EngineState, FrameSlot, Mode, Target  # noqa: E402
 from airken.ui.flash import FlashWindow  # noqa: E402
 from airken.ui.overlay import Overlay  # noqa: E402
 from airken.ui.panel import ControlPanel  # noqa: E402
 from airken.ui.screens import controlled_screen, ordered_screens  # noqa: E402
+from airken.ui.sounds import Sounds  # noqa: E402
+from airken.ui.stage import Lens, StageWindow  # noqa: E402
 from airken.ui.tray import Tray, make_icon  # noqa: E402
 from airken.vision.body import BodyTracker  # noqa: E402
 from airken.vision.latency import FlashLatencyMeter  # noqa: E402
 from airken.vision.model import ensure_model  # noqa: E402
 from airken.vision.tracker import HandTracker  # noqa: E402
+from airken.voice import Voice  # noqa: E402
 
 VK_F9 = 0x78
 
@@ -47,6 +54,9 @@ log = logging.getLogger("airken")
 POLL_MS = 8
 PREVIEW_SECONDS = 1 / 24
 STATS_SECONDS = 0.5
+LENS_WAIT, LENS_SECONDS = 0.25, 0.1  # s parado para abrir a lupa; s entre imagens dela
+LENS_STILL = 0.004  # alturas de tela
+LENS_TINY = 22  # px lógicos
 LATENCY_FLASHES = 24
 LATENCY_MAX_SECONDS = 45
 
@@ -56,6 +66,8 @@ class App(QObject):
     capture_status = Signal(object)
     emergency = Signal()
     marked = Signal()
+    said = Signal(str)
+    voice_status = Signal(str)
 
     def __init__(self, config: Config) -> None:
         super().__init__()
@@ -70,8 +82,17 @@ class App(QObject):
             create_desktop(config.desktop),
             config.assist,
             self.targets,
-            on_click=lambda data: self.recorder.event("click", data),
+            on_click=self._on_click,
         )
+        self.shell = create_shell(config.desktop, data_dir() / "menus.json")
+        self.shell.on_message = self.said.emit
+        self.stage = Stage(self.shell, self.targets, config.stage)
+        self.sounds = Sounds(data_dir() / "sounds")
+        self.sounds.enabled = config.stage.sounds
+        self.stage.on_sound = self.sounds.play
+        self.voice = Voice(lambda event: self.assistant.on_event(event))
+        self.assistant = Assistant(self.stage, self.shell, self.voice, self.said.emit)
+        self.assistant.on_status = self.voice_status.emit
         self.pipeline = Pipeline(
             self.slot,
             self._make_tracker,
@@ -83,6 +104,8 @@ class App(QObject):
             self.body,
             self.context,
             seconds_since_input,
+            self.stage,
+            self._on_pose,
         )
         self.capture = CaptureServer(config.capture, self.slot, self.capture_status.emit)
         self.hotkey = EmergencyHotkey(self._on_hotkey)
@@ -97,6 +120,10 @@ class App(QObject):
         self.panel = ControlPanel(config)
         self.panel.setWindowIcon(make_icon(False))
         self.overlay = Overlay(controlled_screen(config.desktop.monitor))
+        self.stage_window = StageWindow(controlled_screen(config.desktop.monitor))
+        self.lens = Lens()
+        self._lens_spot = (0.0, 0.0)
+        self._lens_since = self._lens_at = 0.0
         self.tray = Tray(self.panel)
         self._record_at = 0.0
         self._overlay_state = EngineState()
@@ -122,6 +149,9 @@ class App(QObject):
         self.panel.latency_test_requested.connect(self._start_latency)
         self.panel.config_changed.connect(self._on_config)
         self.panel.startup_changed.connect(self._on_startup)
+        self.panel.voice_changed.connect(self._on_voice)
+        self.said.connect(self.overlay.flash, Qt.ConnectionType.QueuedConnection)
+        self.voice_status.connect(self.panel.set_voice_status, Qt.ConnectionType.QueuedConnection)
         self.panel.forget_requested.connect(self._forget_phones)
         self.panel.closing.connect(QApplication.quit)
         self.tray.show_requested.connect(self._show_panel)
@@ -135,6 +165,9 @@ class App(QObject):
     def start(self, hidden: bool = False) -> None:
         self._apply_screen()
         self.desktop.start()
+        self.shell.start()
+        if self.config.voice.enabled:
+            self._on_voice()
         self.hotkey.start()
         self.panel.set_emergency_available(self.hotkey.registered, "F8")
         if not hidden:
@@ -154,6 +187,8 @@ class App(QObject):
         self.body.close()
         self.capture.stop()
         self.hotkey.stop()
+        self.voice.close()
+        self.shell.close()
         self.desktop.close()
         if self.targets:
             self.targets.close()
@@ -161,6 +196,8 @@ class App(QObject):
             self.context.close()
         self.tray.hide()
         self.overlay.close()
+        self.stage_window.close()
+        self.lens.close()
         self.config.save()
 
     def _make_tracker(self, busy) -> HandTracker:
@@ -192,6 +229,7 @@ class App(QObject):
         # Direto da thread do atalho: a parada não depende da interface responder.
         self._emergency_pending = True
         self.pipeline.set_enabled(False)
+        self.assistant.cancel()
         self.emergency.emit()
 
     def _on_emergency(self) -> None:
@@ -222,9 +260,36 @@ class App(QObject):
     def _on_config(self) -> None:
         self.config.save()
         self.pipeline.set_gestures(self.config.gestures)
+        self.sounds.enabled = self.config.stage.sounds
         big = self.config.big
         self.body.set_enabled(big.head or big.body, big.body)
         self._apply_screen()
+
+    def _on_voice(self) -> None:
+        self.config.save()
+        voice = self.config.voice
+        self.stage.can_listen = False
+        self.voice.close()
+        if not voice.enabled:
+            self.panel.set_voice_status("")
+        elif self.voice.start(voice.flyboard):
+            self.panel.set_voice_status("Abrindo o Flyboard… pode levar um minuto.")
+        else:
+            self.panel.set_voice_status(self.voice.error)
+
+    def _on_click(self, data: dict) -> None:
+        self.recorder.event("click", data)
+        self.assistant.on_used()
+
+    def _on_pose(self, option_id: str) -> None:
+        kind, _, value = option_id.partition(":")
+        if kind == "do":
+            if value != "listen" or self.stage.can_listen:
+                self.stage.show(value)
+            else:
+                self.said.emit("Ligue os comandos falados em Ajustes")
+        else:
+            self.shell.run(option_id)
 
     def _on_startup(self) -> None:
         self.config.save()
@@ -243,6 +308,12 @@ class App(QObject):
         size = screen.geometry()
         aspect = size.width() / max(size.height(), 1)
         self.overlay.set_screen(screen)
+        self.stage_window.set_screen(screen)
+        x = size.center().x()
+        centers = [other.geometry().center().x() for other in ordered_screens()]
+        self.stage.neighbours = frozenset(
+            "left" if center < x else "right" for center in centers if center != x
+        )
         self.pipeline.set_screen_aspect(aspect)
         self.desktop.screen_aspect = aspect
 
@@ -372,6 +443,31 @@ class App(QObject):
         if target != self._overlay_target:
             self._overlay_target = target
             self.overlay.update_target(target)
+        self.stage_window.set_view(self.pipeline.snapshot().stage)
+        self._poll_lens(state, target)
+
+    def _poll_lens(self, state: EngineState, target: Target | None) -> None:
+        now, cursor = time.perf_counter(), state.cursor
+        size = self.stage_window.size()
+        tiny = (
+            self.config.stage.lens
+            and cursor is not None
+            and target is not None
+            and not self.pipeline.snapshot().stage.kind
+            and min(target.width * size.width(), target.height * size.height()) < LENS_TINY
+            and max(target.width * size.width(), target.height * size.height()) < 3 * LENS_TINY
+        )
+        if not tiny:
+            self._lens_since = now
+            self.lens.hide()
+            return
+        if math.dist(cursor, self._lens_spot) > LENS_STILL:
+            self._lens_spot = cursor
+            if not self.lens.isVisible():
+                self._lens_since = now
+        if now - self._lens_since >= LENS_WAIT and now - self._lens_at >= LENS_SECONDS:
+            self._lens_at = now
+            self.lens.aim(controlled_screen(self.config.desktop.monitor), cursor, target)
 
     def _on_training(self, status: TrainingStatus) -> None:
         self.panel.set_training(status.step, status.progress, status.message)

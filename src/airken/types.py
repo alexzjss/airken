@@ -72,6 +72,7 @@ class Mode(Enum):
     SCROLLING = "scrolling"
     GRABBING = "grabbing"  # punho segurando uma janela
     CLOSING = "closing"  # janela no canto superior direito, enchendo o progresso
+    CHOOSING = "choosing"  # polegar no médio: toque é botão direito, segurar abre o anel
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +81,7 @@ class EngineState:
 
     mode: Mode = Mode.IDLE
     cursor: tuple[float, float] | None = None  # tela normalizada
-    progress: float = 0.0  # 0..1, em ARMING e CLOSING
+    progress: float = 0.0  # 0..1, em ARMING, CLOSING e CHOOSING
     pinch: float = 0.0  # 0 aberto .. 1 pinçado; antecipa o clique visualmente
 
 
@@ -98,6 +99,7 @@ class Direction(Enum):
 class MoveTo:
     x: float
     y: float
+    exact: bool = False  # salto: o cursor vai exatamente ali, sem curva nem correção de mira
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,11 +154,48 @@ class GrabEnd:
     x: float
     y: float
     throw: Direction | None = None
+    zone: str = ""  # encaixe pedido; veja ``airken.zones``
 
 
 @dataclass(frozen=True, slots=True)
 class CloseGrabbed:
     """Fecha a janela agarrada e encerra o agarre; nenhum GrabEnd vem depois."""
+
+
+@dataclass(frozen=True, slots=True)
+class Flick:
+    """Peteleco: a mão correu alguns centímetros e parou. Leva o cursor a um elemento."""
+
+    x: float  # onde o cursor estava, e ficou, durante o movimento
+    y: float
+    dx: float  # percurso da mão, em metros
+    dy: float
+    end_x: float  # onde o mesmo movimento deixaria um cursor comum
+    end_y: float
+
+
+@dataclass(frozen=True, slots=True)
+class RingStart:
+    """O polegar segurou o médio: abre o anel em volta deste ponto."""
+
+    x: float
+    y: float
+
+
+@dataclass(frozen=True, slots=True)
+class RingMove:
+    """Quanto a mão andou desde o RingStart, em metros; o cursor fica parado."""
+
+    dx: float
+    dy: float
+
+
+@dataclass(frozen=True, slots=True)
+class RingEnd:
+    """Soltou: vale a opção para onde a mão foi. ReleaseAll no lugar dele cancela."""
+
+    dx: float
+    dy: float
 
 
 class Action(Enum):
@@ -229,6 +268,10 @@ Command = (
     | GrabMove
     | GrabEnd
     | CloseGrabbed
+    | Flick
+    | RingStart
+    | RingMove
+    | RingEnd
     | Shortcut
     | Zoom
     | ResizeStart
@@ -294,6 +337,34 @@ class TargetSet:
     targets: tuple[Target, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class Option:
+    """Uma escolha dos menus. ``id`` diz o que fazer; veja ``airken.stage.menus``."""
+
+    id: str
+    label: str
+    glyph: str = ""  # caractere da fonte de ícones do Windows
+    path: str = ""  # programa cujo ícone a representa
+    window: int = 0  # janela cuja miniatura a representa
+    menu: str = ""  # em vez de agir, abre outro menu
+    repeat: float = 0.0  # s entre repetições enquanto a mão fica nela
+
+
+@dataclass(frozen=True, slots=True)
+class StageView:
+    """O que a interface desenha por cima da tela. ``kind`` vazio = nada."""
+
+    kind: Literal["", "ring", "grid", "labels", "zone", "lens", "ask", "listen"] = ""
+    title: str = ""
+    center: tuple[float, float] = (0.5, 0.5)  # tela normalizada
+    options: tuple[Option, ...] = ()
+    selected: int = -1
+    hand: tuple[float, float] = (0.0, 0.0)  # para onde a mão foi, em raios do anel
+    sticky: bool = False  # aberto sem ninguém segurar: escolhe-se clicando
+    boxes: tuple[Target, ...] = ()  # cartões, etiquetas, encaixe ou recorte da lupa
+    progress: float = 0.0
+
+
 class TargetSource(Protocol):
     """Lê elementos clicáveis em segundo plano; nunca bloqueia quem chama."""
 
@@ -302,6 +373,12 @@ class TargetSource(Protocol):
         ...
 
     def latest(self) -> TargetSet: ...
+
+    def look_everywhere(self) -> None:
+        """Pede os alvos da tela inteira; bem mais lento, para usar de vez em quando."""
+        ...
+
+    def everywhere(self) -> TargetSet: ...
 
     def close(self) -> None: ...
 

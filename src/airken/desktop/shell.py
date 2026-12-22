@@ -1,0 +1,562 @@
+"""O que os menus e a voz pedem ao Windows: programas, janelas, atalhos e arranjos.
+
+Nomes de programas e títulos de janelas são lidos aqui para serem mostrados na sua tela e
+reconhecidos pela sua fala. Ficam na memória; só o hábito de uso (qual programa, quantas vezes) e
+os arranjos vão para o disco, em ``%LOCALAPPDATA%\\airken\\menus.json``. Nada disso entra nas
+gravações.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import queue
+import re
+import sys
+import threading
+import time
+import unicodedata
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Protocol
+
+from airken.config import DesktopConfig
+from airken.desktop.api import KeyEvent, Monitor, Rect, Show, WindowInfo
+from airken.types import Action, Option
+
+log = logging.getLogger(__name__)
+
+REFRESH = 1.0  # s entre leituras das janelas abertas
+MAX_APPS = 5
+MAX_WINDOWS = 24
+HALF_LIFE = 7 * 24 * 3600.0  # s; o hábito da semana passada vale metade
+SAVE_EVERY = 30.0
+CLOSE_ENOUGH = 0.72  # semelhança mínima entre o nome falado e o do programa
+
+KEYS = {
+    "ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "tab": 0x09, "enter": 0x0D,
+    "esc": 0x1B, "space": 0x20, "back": 0x08, "delete": 0x2E, "home": 0x24, "end": 0x23,
+    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "pageup": 0x21, "pagedown": 0x22,
+    "mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF, "media_next": 0xB0, "media_prev": 0xB1,
+    "play_pause": 0xB3, "printscreen": 0x2C, "plus": 0xBB, "minus": 0xBD,
+}  # fmt: skip
+KEYS |= {f"f{n}": 0x6F + n for n in range(1, 13)}
+KEYS |= {chr(code).lower(): code for code in (*range(0x30, 0x3A), *range(0x41, 0x5B))}
+
+
+@dataclass(frozen=True, slots=True)
+class AppWindow:
+    info: WindowInfo
+    title: str
+    path: str  # do programa
+
+
+@dataclass(frozen=True, slots=True)
+class App:
+    """Um programa instalado ou fixado. ``launch`` é o que se entrega ao Windows para abri-lo."""
+
+    name: str
+    launch: str
+    path: str = ""
+
+
+class System(Protocol):
+    """Chamadas cruas do Windows. Usado só pela thread do ``Shell``."""
+
+    def windows(self) -> list[AppWindow]:
+        """As que aparecem no Alt+Tab, da frente para o fundo."""
+        ...
+
+    def monitors(self) -> list[Monitor]: ...
+
+    def foreground(self) -> int: ...
+
+    def pinned(self) -> list[App]: ...
+
+    def installed(self) -> list[App]:
+        """Todo o menu Iniciar; pode levar segundos."""
+        ...
+
+    def launch(self, target: str) -> None: ...
+
+    def activate(self, hwnd: int, minimized: bool) -> None: ...
+
+    def place(self, hwnd: int, show: Show, rect: Rect) -> bool: ...
+
+    def close_window(self, hwnd: int) -> None: ...
+
+    def keys(self, events: Sequence[KeyEvent]) -> None: ...
+
+    def under_cursor(self) -> int: ...
+
+    def set_volume(self, percent: int) -> bool: ...
+
+    def close(self) -> None: ...
+
+
+def fold(text: str) -> str:
+    """Sem acento, caixa nem pontuação, para comparar fala com nome."""
+    plain = unicodedata.normalize("NFD", text.lower())
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", " ", plain).strip()
+
+
+def best_match(spoken: str, names: Sequence[str]) -> int:
+    """Índice do nome que a pessoa quis dizer; -1 se nenhum convence."""
+    said = fold(spoken)
+    if not said:
+        return -1
+    best, score = -1, CLOSE_ENOUGH
+    for index, name in enumerate(names):
+        known = fold(name)
+        if not known:
+            continue
+        ratio = SequenceMatcher(None, said, known).ratio()
+        words = known.split()
+        if said == known:
+            ratio = 2.0
+        elif known.startswith(said) or all(word in words for word in said.split()):
+            ratio = 1.2 - 0.004 * len(known)  # "word" é o Word, não o "WordPad antigo"
+        elif said.replace(" ", "") in known.replace(" ", "") and len(said) >= 4:
+            ratio = max(ratio, 1.0 - 0.004 * len(known))
+        if ratio > score:
+            best, score = index, ratio
+    return best
+
+
+def chord(text: str) -> list[KeyEvent]:
+    """``ctrl+shift+t`` em eventos, soltos na ordem inversa. Vazia se há tecla desconhecida."""
+    codes = [KEYS.get(part) for part in text.split("+")]
+    if not codes or None in codes:
+        return []
+    return [KeyEvent(k, True) for k in codes] + [KeyEvent(k, False) for k in reversed(codes)]
+
+
+def typed(text: str) -> list[KeyEvent]:
+    """Texto como digitação, com qualquer acento ou símbolo, sem depender do teclado."""
+    events = []
+    for char in text:
+        if char == "\n":
+            events += [KeyEvent(KEYS["enter"], True), KeyEvent(KEYS["enter"], False)]
+            continue
+        data = char.encode("utf-16-le")
+        for i in range(0, len(data), 2):
+            unit = int.from_bytes(data[i : i + 2], "little")
+            events += [KeyEvent(unit, True, True), KeyEvent(unit, False, True)]
+    return events
+
+
+@dataclass
+class Memory:
+    """O que persiste: hábito e arranjos."""
+
+    path: Path | None = None
+    used: dict[str, tuple[float, float]] = field(default_factory=dict)  # programa: pontos, quando
+    layouts: dict[str, list[dict]] = field(default_factory=dict)
+    dirty: bool = False
+
+    def load(self) -> None:
+        if self.path is None or not self.path.exists():
+            return
+        try:
+            data = json.loads(self.path.read_text("utf-8"))
+            self.used = {
+                str(k): (float(v[0]), float(v[1])) for k, v in data.get("used", {}).items()
+            }
+            self.layouts = {str(k): list(v) for k, v in data.get("layouts", {}).items()}
+        except (OSError, ValueError, TypeError, AttributeError, IndexError):
+            log.warning("Menus salvos ilegíveis; começando do zero")
+
+    def save(self) -> None:
+        if self.path is None or not self.dirty:
+            return
+        data = {"used": self.used, "layouts": self.layouts}
+        try:
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+            temporary.replace(self.path)
+            self.dirty = False
+        except OSError:
+            log.warning("Não foi possível salvar os menus", exc_info=True)
+
+    def touch(self, path: str, now: float) -> None:
+        self.used[path] = (self.score(path, now) + 1.0, now)
+        self.dirty = True
+
+    def score(self, path: str, now: float) -> float:
+        points, when = self.used.get(path, (0.0, now))
+        return points * 0.5 ** (max(now - when, 0.0) / HALF_LIFE)
+
+
+class DesktopShell:
+    """Implementa ``Shell``. Quem chama só lê o que já foi preparado ou deixa um pedido."""
+
+    def __init__(
+        self,
+        system: Callable[[], System],
+        config: DesktopConfig,
+        memory: Path | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._make_system = system
+        self._config = config
+        self._clock = clock
+        self._memory = Memory(memory)
+        self._memory.load()
+        self._jobs: queue.Queue[Callable[[System], None] | None] = queue.Queue()
+        self._windows: tuple[AppWindow, ...] = ()
+        self._apps: tuple[Option, ...] = ()
+        self._pinned: tuple[App, ...] = ()
+        self._installed: tuple[App, ...] = ()
+        self._front = ""
+        self._saved_at = 0.0
+        self.on_message: Callable[[str], None] = lambda text: None
+        self._thread = threading.Thread(target=self._run, name="airken-shell", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def close(self) -> None:
+        if self._thread.is_alive():
+            self._jobs.put(None)
+            self._thread.join(timeout=2)
+        self._memory.save()
+
+    # --- Shell, de qualquer thread ---
+
+    def apps(self) -> Sequence[Option]:
+        return self._apps
+
+    def windows(self) -> Sequence[Option]:
+        return [
+            Option(f"win:{w.info.hwnd}", w.title, path=w.path, window=w.info.hwnd)
+            for w in self._windows
+        ]
+
+    def layouts(self) -> Sequence[str]:
+        return list(self._memory.layouts)
+
+    def run(self, option_id: str) -> None:
+        self._jobs.put(lambda system: self._do(system, option_id))
+
+    def open(self, spoken: str) -> str:
+        """Nome do programa ou janela que será aberto; vazio se nada corresponde."""
+        windows = self._windows
+        found = best_match(spoken, [_app_name(w.path) for w in windows])
+        if found >= 0:
+            self.run(f"win:{windows[found].info.hwnd}")
+            return _app_name(windows[found].path)
+        apps = (*self._pinned, *self._installed)
+        found = best_match(spoken, [app.name for app in apps])
+        if found >= 0:
+            self.run(f"app:{apps[found].launch}")
+            return apps[found].name
+        found = best_match(spoken, [w.title for w in windows])
+        if found >= 0:
+            self.run(f"win:{windows[found].info.hwnd}")
+            return windows[found].title
+        return ""
+
+    # --- thread ---
+
+    def _run(self) -> None:
+        try:
+            system = self._make_system()
+        except Exception:
+            log.warning("Menus sem acesso ao Windows", exc_info=True)
+            return
+        self._guard(lambda: self._list_apps(system))
+        try:
+            while True:
+                self._guard(lambda: self._refresh(system))
+                try:
+                    job = self._jobs.get(timeout=REFRESH)
+                except queue.Empty:
+                    continue
+                if job is None:
+                    return
+                self._guard(lambda job=job: job(system))
+        finally:
+            system.close()
+
+    def _guard(self, call: Callable[[], None]) -> None:
+        try:
+            call()
+        except Exception:
+            log.exception("Falha num pedido dos menus")
+
+    def _list_apps(self, system: System) -> None:
+        self._pinned = tuple(system.pinned())
+        self._refresh(system)
+
+        def list_all() -> None:
+            self._guard(lambda: setattr(self, "_installed", tuple(system.installed())))
+
+        # Leva segundos, e só a voz precisa: não pode segurar o primeiro anel
+        threading.Thread(target=list_all, name="airken-apps", daemon=True).start()
+
+    def _refresh(self, system: System) -> None:
+        self._windows = tuple(system.windows()[:MAX_WINDOWS])
+        now, front = self._clock(), system.foreground()
+        path = next((w.path for w in self._windows if w.info.hwnd == front), "")
+        if path and path != self._front:  # trocou de programa: é isso que o hábito conta
+            self._memory.touch(path, now)
+        self._front = path or self._front
+        self._apps = self._choose_apps(now)
+        if self._memory.dirty and time.monotonic() - self._saved_at > SAVE_EVERY:
+            self._saved_at = time.monotonic()
+            self._memory.save()
+
+    def _choose_apps(self, now: float) -> tuple[Option, ...]:
+        """Os mais usados. Cada um guarda o lugar enquanto continua entre os escolhidos."""
+        open_paths = [w.path for w in self._windows if w.path]
+        known = {app.path: app for app in self._pinned if app.path}
+        candidates = dict.fromkeys([*open_paths, *known, *self._memory.used])
+        order = list(candidates)
+        ranked = sorted(
+            order,
+            key=lambda p: (-self._memory.score(p, now) - 0.5 * (p in open_paths), order.index(p)),
+        )
+        chosen = [p for p in ranked if p in open_paths or p in known or Path(p).exists()]
+        chosen = chosen[:MAX_APPS]
+        kept = [o.path for o in self._apps]
+        slots: list[str] = [p if p in chosen else "" for p in kept]
+        fresh = [p for p in chosen if p not in slots]
+        slots = [p or (fresh.pop(0) if fresh else "") for p in slots] + fresh
+        return tuple(
+            Option(f"app:{path}", known[path].name if path in known else _app_name(path), path=path)
+            for path in slots
+            if path
+        )
+
+    def _do(self, system: System, option_id: str) -> None:
+        kind, _, value = option_id.partition(":")
+        match kind:
+            case "app":
+                self._open_app(system, value)
+            case "win":
+                self._activate(system, int(value))
+            case "key":
+                if events := chord(value):
+                    system.keys(events)
+            case "act":
+                if value in ACTION_CHORDS:
+                    system.keys(chord(ACTION_CHORDS[value]))
+            case "volume":
+                if not system.set_volume(int(value)):
+                    self.on_message("Não consegui mudar o volume")
+            case "layout":
+                self._apply_layout(system, value)
+            case "do" if value == "save-layout":
+                self._save_layout(system)
+            case "front":
+                self._window(system, system.foreground(), value)
+            case "here":
+                self._window(system, system.under_cursor(), value)
+            case "text":
+                system.keys(typed(value))
+            case "retype":  # quantos caracteres apagar, e o que fica no lugar
+                count, _, text = value.partition(":")
+                erase = [KeyEvent(KEYS["back"], down) for down in (True, False)] * int(count)
+                system.keys(erase + typed(text))
+
+    def _open_app(self, system: System, target: str) -> None:
+        app = next((a for a in self._pinned if target in (a.path, a.launch)), None)
+        path = (app.path if app else target).lower()
+        mine = [w for w in self._windows if w.path.lower() == path]
+        if not mine:
+            system.launch(app.launch if app else target)
+            return
+        front = system.foreground()
+        # De novo no mesmo programa: a próxima janela dele
+        other = next((w for w in reversed(mine) if w.info.hwnd != front), mine[0])
+        self._activate(system, other.info.hwnd if mine[0].info.hwnd == front else mine[0].info.hwnd)
+
+    def _activate(self, system: System, hwnd: int) -> None:
+        window = next((w for w in system.windows() if w.info.hwnd == hwnd), None)
+        if window is not None:
+            system.activate(hwnd, window.info.minimized)
+
+    def _window(self, system: System, front: int, what: str) -> None:
+        """Age numa janela; ``what`` é um verbo ou um encaixe de ``airken.zones``."""
+        from airken.desktop.controller import part_of, with_borders
+        from airken.zones import SCREENS, ZONES
+
+        info = next((w.info for w in system.windows() if w.info.hwnd == front), None)
+        if info is None:
+            return
+        normal = info.normal or info.rect
+        monitors = system.monitors()
+        here = _home(info, monitors)
+        if what == "close":
+            system.close_window(front)
+        elif what == "minimize":
+            system.place(front, Show.MINIMIZE, normal)
+        elif what == "maximize" or what == "full":
+            system.place(front, Show.MAXIMIZE, normal)
+        elif what == "restore":
+            system.place(front, Show.RESTORE, normal)
+        elif what in ZONES and here:
+            place = part_of(here.work, ZONES[what])
+            rect = with_borders(place, info, measured=not info.maximized)
+            system.place(front, Show.RESTORE, rect)
+        elif here and (what in SCREENS or what == "screen-other"):
+            self._to_screen(system, info, here, monitors, SCREENS.get(what, 0))
+
+    def _to_screen(
+        self, system: System, info: WindowInfo, here: Monitor, monitors: list[Monitor], side: int
+    ) -> None:
+        from airken.desktop.controller import fit_into
+
+        others = [m for m in monitors if m.rect != here.rect]
+        if side:
+            others = [m for m in others if (m.rect.left - here.rect.left) * side > 0]
+        if not others:
+            self.on_message("Não há outro monitor desse lado" if side else "Não há outro monitor")
+            return
+        there = min(others, key=lambda m: abs(m.rect.left - here.rect.left))
+        rect = fit_into(info.normal or info.rect, here.work, there.work)
+        system.place(info.hwnd, Show.RESTORE, rect)
+        if info.maximized:
+            system.place(info.hwnd, Show.MAXIMIZE, rect)
+
+    # --- arranjos ---
+
+    def _save_layout(self, system: System) -> None:
+        monitors = system.monitors()
+        saved = []
+        for window in system.windows():
+            home = _home(window.info, monitors)
+            if window.info.minimized or not window.path or home is None:
+                continue
+            work, frame = home.work, window.info.frame
+            part = (
+                (frame.left - work.left) / work.width,
+                (frame.top - work.top) / work.height,
+                (frame.right - work.left) / work.width,
+                (frame.bottom - work.top) / work.height,
+            )
+            saved.append(
+                {
+                    "path": window.path,
+                    "monitor": monitors.index(home),
+                    "part": [round(v, 4) for v in part],
+                    "maximized": window.info.maximized,
+                }
+            )
+        if not saved:
+            self.on_message("Nenhuma janela para guardar")
+            return
+        layouts = self._memory.layouts
+        free = (f"Arranjo {n}" for n in range(1, 7))
+        name = next((n for n in free if n not in layouts), "Arranjo 6")
+        layouts[name] = saved[:12]
+        self._memory.dirty = True
+        self._memory.save()
+        self.on_message(f"{name} guardado")
+
+    def _apply_layout(self, system: System, name: str) -> None:
+        from airken.desktop.controller import part_of, with_borders
+
+        spots = self._memory.layouts.get(name)
+        monitors = system.monitors()
+        if not spots or not monitors:
+            return
+        left = [w for w in system.windows()]
+        missing = 0
+        for spot in reversed(spots):  # de trás para a frente, para a ordem ficar igual
+            found = next((w for w in left if w.path.lower() == spot["path"].lower()), None)
+            if found is None:
+                missing += 1
+                system.launch(spot["path"])
+                continue
+            left.remove(found)
+            index = spot["monitor"]
+            work = monitors[index if 0 <= index < len(monitors) else 0].work
+            measured = not (found.info.maximized or found.info.minimized)
+            rect = with_borders(part_of(work, tuple(spot["part"])), found.info, measured=measured)
+            system.place(found.info.hwnd, Show.RESTORE, rect)
+            if spot["maximized"]:
+                system.place(found.info.hwnd, Show.MAXIMIZE, rect)
+            system.activate(found.info.hwnd, False)
+        text = f"{name}: abrindo {missing}. Repita quando abrirem" if missing else name
+        self.on_message(text)
+
+
+ACTION_CHORDS = {
+    Action.NEXT_WINDOW.value: "alt+esc",
+    Action.TASK_VIEW.value: "win+tab",
+    Action.SHOW_DESKTOP.value: "win+d",
+    Action.PLAY_PAUSE.value: "play_pause",
+    Action.VOLUME_UP.value: "volume_up",
+    Action.VOLUME_DOWN.value: "volume_down",
+    Action.BACK.value: "alt+left",
+    Action.FORWARD.value: "alt+right",
+    Action.DICTATE.value: "win+h",
+}
+
+
+def _home(info: WindowInfo, monitors: list[Monitor]) -> Monitor | None:
+    from airken.desktop.controller import _overlap
+
+    if not monitors:
+        return None
+    return max(monitors, key=lambda monitor: _overlap(monitor.rect, info.frame))
+
+
+def _app_name(path: str) -> str:
+    name = path.replace("/", "\\").rsplit("\\", 1)[-1]
+    name = re.sub(r"\.exe$", "", name, flags=re.IGNORECASE)
+    return NAMES.get(name.lower(), name[:1].upper() + name[1:])
+
+
+NAMES = {
+    "msedge": "Edge",
+    "chrome": "Chrome",
+    "code": "VS Code",
+    "winword": "Word",
+    "powerpnt": "PowerPoint",
+    "explorer": "Arquivos",
+    "windowsterminal": "Terminal",
+    "ms-teams": "Teams",
+    "vlc": "VLC",
+}
+
+
+class NullShell:
+    """Fora do Windows: os menus abrem, com o que não depende do sistema."""
+
+    on_message: Callable[[str], None] = staticmethod(lambda text: None)
+
+    def start(self) -> None: ...
+
+    def close(self) -> None: ...
+
+    def apps(self) -> Sequence[Option]:
+        return ()
+
+    def windows(self) -> Sequence[Option]:
+        return ()
+
+    def layouts(self) -> Sequence[str]:
+        return ()
+
+    def run(self, option_id: str) -> None:
+        log.info("%s", option_id.partition(":")[0])
+
+    def open(self, spoken: str) -> str:
+        return ""
+
+
+def create_shell(config: DesktopConfig, memory: Path | None) -> DesktopShell | NullShell:
+    if sys.platform != "win32":
+        return NullShell()
+
+    def system() -> System:
+        from airken.desktop._shell import WindowsSystem
+
+        return WindowsSystem()
+
+    return DesktopShell(system, config, memory)

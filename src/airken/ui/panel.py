@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from airken.config import AssistConfig, BigConfig, Config, GestureConfig
+from airken.config import AssistConfig, BigConfig, Config, GestureConfig, StageConfig
 from airken.types import CaptureStatus, EngineState, HandFrame, Mode, PipelineStats
 
 from . import theme
@@ -41,6 +42,7 @@ MODE_NAMES = {
     Mode.SCROLLING: "Rolando",
     Mode.GRABBING: "Janela agarrada",
     Mode.CLOSING: "Fechando…",
+    Mode.CHOOSING: "Escolhendo",
 }
 
 TIP = (
@@ -58,12 +60,26 @@ GUIDE = (
                 "Pinça polegar + indicador",
                 "Clica, arrasta e redimensiona pela borda. Após o treino, não precisa ser perfeita",
             ),
-            ("Polegar no médio, com os dedos esticados", "Botão direito"),
+            ("Movimento rápido e curto", "Pula para o botão seguinte daquele lado"),
+            ("Toque de polegar no médio, dedos esticados", "Botão direito"),
             (
                 "Dois dedos juntos",
                 "Rola com embalo, como no celular. Separe os dedos para voltar a apontar",
             ),
             ("Baixar a mão para fora da imagem", "Desativa; o cursor fica onde estava"),
+        ),
+    ),
+    (
+        "Anel: segure polegar e médio",
+        (
+            ("Vá na direção e solte", "Abre o app ou faz a ação daquele lado"),
+            ("Para cima e solte logo", "Volta para a janela anterior"),
+            ("Para cima e espere", "Mostra as janelas abertas"),
+            ("Para baixo", "Ações: copiar, colar, botões numerados, arranjos, volume"),
+            ("Para a esquerda", "Falar um comando, com a voz ligada em Ajustes"),
+            ("Solte no meio", "O anel fica aberto para escolher com calma"),
+            ("Fechar a mão ou puxá-la para si", "Cancela"),
+            ("Pinça segurada numa pergunta", "Aprova enviar, apagar ou comprar"),
         ),
     ),
     (
@@ -80,6 +96,7 @@ GUIDE = (
         "Janelas",
         (
             ("Fechar a mão de uma vez", "Agarra a janela"),
+            ("Levar até a borda ou o canto e soltar", "Encaixa onde a prévia mostra"),
             ("Lançar para cima / baixo", "Maximiza / minimiza"),
             ("Lançar para os lados", "Encaixa à esquerda ou direita"),
             ("Segurar no canto superior direito", "Fecha a janela (cerca de 1 s)"),
@@ -109,6 +126,38 @@ BIG = (
     ("head", "Cabeça", "Olhar para fora da tela pausa o controle"),
     ("two_hands", "Duas mãos", "Redimensionar e dar zoom"),
     ("body", "Braços e corpo", "Braços cruzados, braço erguido, inclinar-se"),
+)
+
+# (campo, seção, título, explicação)
+SHORTCUTS = (
+    ("ring", "stage", "Anel de atalhos", "Segurar polegar e médio abre apps e ações"),
+    ("flick", "gestures", "Petelecos", "Um movimento rápido pula de botão em botão"),
+    ("zones", "stage", "Encaixes", "Mostra onde a janela vai ficar ao arrastá-la"),
+    ("lens", "stage", "Lupa", "Amplia botões minúsculos quando a mão para neles"),
+    ("sounds", "stage", "Sons", "Um toque curto ao escolher ou cancelar"),
+    ("glance", "stage", "Começar onde olho", "Teste: o cursor nasce do lado do rosto"),
+)
+
+# (campo de config.stage, pose)
+POSES = (
+    ("horns", "Indicador e mínimo esticados"),
+    ("three", "Três dedos, sem o mínimo"),
+    ("pinky", "Só o mínimo esticado"),
+)
+POSE_ACTIONS = (
+    ("Nada", ""),
+    ("Falar", "do:listen"),
+    ("Mostrar janelas", "do:windows"),
+    ("Numerar botões", "do:labels"),
+    ("Tocar ou pausar", "act:play_pause"),
+    ("Sem som", "key:mute"),
+    ("Capturar a tela", "key:win+shift+s"),
+    ("Copiar", "key:ctrl+c"),
+    ("Colar", "key:ctrl+v"),
+    ("Desfazer", "key:ctrl+z"),
+    ("Tela cheia", "key:f11"),
+    ("Enter", "key:enter"),
+    ("Esc", "key:esc"),
 )
 
 # (campo de config.startup, título, explicação)
@@ -237,6 +286,7 @@ class ControlPanel(QMainWindow):
     open_recordings_requested = Signal()
     latency_test_requested = Signal()
     startup_changed = Signal()
+    voice_changed = Signal()
     forget_requested = Signal()
     config_changed = Signal()
     closing = Signal()
@@ -496,6 +546,42 @@ class ControlPanel(QMainWindow):
             self.big_switches[name] = switch
         column.addSpacing(12)
 
+        header = _label("ATALHOS", "section")
+        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
+        column.addWidget(header)
+        self.shortcut_switches: dict[str, OptionSwitch] = {}
+        for name, section, title, help_text in SHORTCUTS:
+            switch = OptionSwitch(title, help_text)
+            switch.clicked.connect(
+                lambda checked, n=name, s=section: self._on_shortcut(s, n, checked)
+            )
+            column.addWidget(switch)
+            self.shortcut_switches[name] = switch
+        column.addSpacing(12)
+
+        header = _label("SEUS GESTOS", "section")
+        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
+        column.addWidget(header)
+        self.pose_combos: dict[str, QComboBox] = {}
+        for name, title in POSES:
+            self.pose_combos[name] = combo(title, POSE_ACTIONS)
+        column.addSpacing(2)
+
+        header = _label("VOZ", "section")
+        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
+        column.addWidget(header)
+        self.voice_switch = OptionSwitch("Comandos falados", "Usa o Flyboard e o microfone do PC")
+        self.voice_switch.clicked.connect(self._on_voice)
+        column.addWidget(self.voice_switch)
+        self.voice_status = _label("", "muted", wrap=True)
+        self.voice_status.setStyleSheet("font-size: 11px;")
+        self.voice_status.hide()
+        column.addWidget(self.voice_status)
+        self.voice_folder = QPushButton("Escolher a pasta do Flyboard")
+        self.voice_folder.clicked.connect(self._choose_flyboard)
+        column.addWidget(self.voice_folder)
+        column.addSpacing(12)
+
         header = _label("NO DIA A DIA", "section")
         header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
         column.addWidget(header)
@@ -530,6 +616,8 @@ class ControlPanel(QMainWindow):
         app = QGuiApplication.instance()
         app.screenAdded.connect(self._refresh_monitors)
         app.screenRemoved.connect(self._refresh_monitors)
+        for name, box in self.pose_combos.items():
+            box.currentIndexChanged.connect(lambda _, n=name: self._on_pose(n))
         self.hand_combo.currentIndexChanged.connect(self._on_hand)
         self.monitor_combo.currentIndexChanged.connect(self._on_monitor)
         return page
@@ -594,6 +682,10 @@ class ControlPanel(QMainWindow):
         values = (
             (self.hand_combo, max(self.hand_combo.findData(gestures.control_side), 0)),
             (self.monitor_combo, max(self.monitor_combo.findData(self.config.desktop.monitor), 0)),
+            *(
+                (box, max(box.findData(getattr(self.config.stage, name)), 0))
+                for name, box in self.pose_combos.items()
+            ),
         )
         for box, index in values:
             box.blockSignals(True)
@@ -607,6 +699,10 @@ class ControlPanel(QMainWindow):
             self.slider_values[name].setText(text(control.value() / scale))
         for name, switch in self.big_switches.items():
             switch.setChecked(getattr(self.config.big, name))
+        for name, section, *_ in SHORTCUTS:
+            value = getattr(getattr(self.config, section), name)
+            self.shortcut_switches[name].setChecked(value)
+        self.voice_switch.setChecked(self.config.voice.enabled)
         for name, switch in self.daily_switches.items():
             switch.setChecked(getattr(self.config.startup, name))
         # O treino é o que mais muda a experiência: fica em destaque até ser feito.
@@ -637,6 +733,30 @@ class ControlPanel(QMainWindow):
         setattr(self.config.big, name, checked)
         self._changed()
 
+    def _on_shortcut(self, section: str, name: str, checked: bool) -> None:
+        setattr(getattr(self.config, section), name, checked)
+        self._changed()
+
+    def _on_pose(self, name: str) -> None:
+        setattr(self.config.stage, name, self.pose_combos[name].currentData())
+        self._changed()
+
+    def _on_voice(self, checked: bool) -> None:
+        self.config.voice.enabled = checked
+        self.voice_changed.emit()
+
+    def _choose_flyboard(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Pasta do Flyboard")
+        if folder:
+            self.config.voice.flyboard = folder
+            self.config.voice.enabled = True
+            self.voice_switch.setChecked(True)
+            self.voice_changed.emit()
+
+    def set_voice_status(self, text: str) -> None:
+        self.voice_status.setText(text)
+        self.voice_status.setVisible(bool(text))
+
     def _on_daily(self, name: str, checked: bool) -> None:
         setattr(self.config.startup, name, checked)
         self.startup_changed.emit()
@@ -647,6 +767,9 @@ class ControlPanel(QMainWindow):
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         for name, _, _ in BIG:
             setattr(self.config.big, name, getattr(BigConfig(), name))
+        defaults["stage"] = StageConfig()
+        for name, section, *_ in SHORTCUTS:
+            setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         self.reload_config()
         self._changed()
 
