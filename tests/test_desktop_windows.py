@@ -606,6 +606,14 @@ def test_shortcut_target_is_read(tmp_path, monkeypatch):
     assert found[0].path.lower().endswith("notepad.exe")
 
 
+def test_window_picture_shows_even_a_covered_window(target):
+    from airken.desktop import _screen
+
+    assert until(lambda: _screen.capture_window(target.hwnd, 200) is not None)
+    pixels = _screen.capture_window(target.hwnd, 200)
+    assert pixels is not None and pixels.shape[2] == 4 and pixels.shape[1] <= 200
+
+
 def test_screen_capture_has_the_size_asked():
     from airken.desktop._screen import capture
 

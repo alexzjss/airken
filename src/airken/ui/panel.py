@@ -32,7 +32,7 @@ from airken.types import CaptureStatus, EngineState, HandFrame, Mode, PipelineSt
 from . import theme
 from .live import LivePage
 from .screens import ordered_screens
-from .widgets import OptionSwitch, QrView, Switch
+from .widgets import Emblem, OptionSwitch, QrView, Switch
 
 MODE_NAMES = {
     Mode.IDLE: "Em espera",
@@ -133,9 +133,15 @@ SHORTCUTS = (
     ("ring", "stage", "Anel de atalhos", "Segurar polegar e médio abre apps e ações"),
     ("flick", "gestures", "Petelecos", "Um movimento rápido pula de botão em botão"),
     ("zones", "stage", "Encaixes", "Mostra onde a janela vai ficar ao arrastá-la"),
+    ("glance", "stage", "Começar onde olho", "Teste: o cursor nasce do lado do rosto"),
+)
+
+SCREEN = (
+    ("beacon", "stage", "Sinal no alto", "Um ponto: vendo a mão, pausado ou ouvindo"),
+    ("trail", "stage", "Rastro", "Uma linha curta segue os movimentos rápidos"),
+    ("hints", "stage", "Dicas", "Lembra um gesto até você já o usar"),
     ("lens", "stage", "Lupa", "Amplia botões minúsculos quando a mão para neles"),
     ("sounds", "stage", "Sons", "Um toque curto ao escolher ou cancelar"),
-    ("glance", "stage", "Começar onde olho", "Teste: o cursor nasce do lado do rosto"),
 )
 
 # (campo de config.stage, pose)
@@ -343,6 +349,7 @@ class ControlPanel(QMainWindow):
     def _build_header(self) -> QHBoxLayout:
         header = QHBoxLayout()
         header.setSpacing(12)
+        header.addWidget(Emblem())
         header.addWidget(_label("airken", "brand"))
         self.status_chip = _label("", "chip")
         self.status_chip.setAccessibleName("Estado da conexão")
@@ -546,18 +553,19 @@ class ControlPanel(QMainWindow):
             self.big_switches[name] = switch
         column.addSpacing(12)
 
-        header = _label("ATALHOS", "section")
-        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
-        column.addWidget(header)
         self.shortcut_switches: dict[str, OptionSwitch] = {}
-        for name, section, title, help_text in SHORTCUTS:
-            switch = OptionSwitch(title, help_text)
-            switch.clicked.connect(
-                lambda checked, n=name, s=section: self._on_shortcut(s, n, checked)
-            )
-            column.addWidget(switch)
-            self.shortcut_switches[name] = switch
-        column.addSpacing(12)
+        for heading, group in (("ATALHOS", SHORTCUTS), ("NA TELA", SCREEN)):
+            header = _label(heading, "section")
+            header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
+            column.addWidget(header)
+            for name, section, title, help_text in group:
+                switch = OptionSwitch(title, help_text)
+                switch.clicked.connect(
+                    lambda checked, n=name, s=section: self._on_shortcut(s, n, checked)
+                )
+                column.addWidget(switch)
+                self.shortcut_switches[name] = switch
+            column.addSpacing(12)
 
         header = _label("SEUS GESTOS", "section")
         header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
@@ -699,7 +707,7 @@ class ControlPanel(QMainWindow):
             self.slider_values[name].setText(text(control.value() / scale))
         for name, switch in self.big_switches.items():
             switch.setChecked(getattr(self.config.big, name))
-        for name, section, *_ in SHORTCUTS:
+        for name, section, *_ in (*SHORTCUTS, *SCREEN):
             value = getattr(getattr(self.config, section), name)
             self.shortcut_switches[name].setChecked(value)
         self.voice_switch.setChecked(self.config.voice.enabled)
@@ -768,7 +776,7 @@ class ControlPanel(QMainWindow):
         for name, _, _ in BIG:
             setattr(self.config.big, name, getattr(BigConfig(), name))
         defaults["stage"] = StageConfig()
-        for name, section, *_ in SHORTCUTS:
+        for name, section, *_ in (*SHORTCUTS, *SCREEN):
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         self.reload_config()
         self._changed()

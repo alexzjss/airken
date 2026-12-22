@@ -343,7 +343,7 @@ class Option:
 
     id: str
     label: str
-    glyph: str = ""  # caractere da fonte de ícones do Windows
+    glyph: str = ""  # nome em ``airken.ui.icons``
     path: str = ""  # programa cujo ícone a representa
     window: int = 0  # janela cuja miniatura a representa
     menu: str = ""  # em vez de agir, abre outro menu

@@ -1,0 +1,186 @@
+"""Gera os ícones e as imagens do README com os mesmos desenhos do aplicativo.
+
+    python tools/art.py
+
+Rode de novo depois de mudar ``ui/holo.py``. As mãos são sintéticas: nenhuma foto entra aqui.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np  # noqa: E402
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt  # noqa: E402
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter  # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+
+import gesture_hands as sim  # noqa: E402
+from airken.stage import cards, menus  # noqa: E402
+from airken.types import Option, StageView  # noqa: E402
+from airken.ui import holo, theme  # noqa: E402
+from airken.ui.stage import StageWindow  # noqa: E402
+from airken.ui.tray import tile  # noqa: E402
+from airken.ui.widgets import CONNECTIONS  # noqa: E402
+
+DOCS, WEB = ROOT / "docs", ROOT / "src/airken/capture/web"
+RING = sim.Pose((0.05, 0.52, 0.10, 0.05), (-0.004, 0.004, -0.012), 12)
+GESTURES = (
+    (sim.OPEN, "Palma aberta", "liga o controle"),
+    (sim.PINCH, "Pinça", "clica e arrasta"),
+    (sim.TWO, "Dois dedos", "rola a página"),
+    (RING, "Polegar no médio", "abre o anel"),
+    (sim.FIST, "Mão fechada", "pega a janela"),
+)
+
+
+def canvas(width: int, height: int) -> tuple[QImage, QPainter]:
+    image = QImage(width * 2, height * 2, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(2, 2)
+    return image, painter
+
+
+def back(painter: QPainter, width: int, height: int) -> None:
+    shade = QLinearGradient(0, 0, width, height)
+    shade.setColorAt(0, QColor("#0d2130"))
+    shade.setColorAt(1, theme.color(theme.BG))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(shade)
+    painter.drawRoundedRect(QRectF(0, 0, width, height), 18, 18)
+
+
+def hand(painter: QPainter, pose, center: QPointF, size: float, *lit: int) -> None:
+    points = sim.joints(pose)[:, :2]
+    low, high = points.min(axis=0), points.max(axis=0)
+    middle = (low + high) / 2
+    spots = [
+        center + QPointF(*(float(v) for v in (point - middle) / 0.19 * size)) for point in points
+    ]
+    for a, b in CONNECTIONS:
+        holo.stroke(
+            painter, lambda a=a, b=b: painter.drawLine(spots[a], spots[b]), theme.ACCENT, 2.2, 190
+        )
+    painter.setPen(Qt.PenStyle.NoPen)
+    for index, spot in enumerate(spots):
+        painter.setBrush(theme.color(theme.TEXT if index in (4, 8, 12, 16, 20) else theme.ACCENT))
+        side = 3.6 if index in (4, 8, 12, 16, 20) else 2.4
+        painter.drawEllipse(spot, side, side)
+    if lit:
+        spot = sum((spots[i] for i in lit), QPointF()) / len(lit)
+        holo.glow(painter, spot, size * 0.22, theme.ACCENT, 200)
+
+
+def banner() -> None:
+    image, painter = canvas(1200, 380)
+    back(painter, 1200, 380)
+    spot = QPointF(960, 190)
+    holo.ticks(painter, spot, 172, 8, 120, theme.ACCENT, 70)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(holo.pen(theme.ACCENT, 1, 70))
+    painter.drawEllipse(spot, 150, 150)
+    for middle in (45, 225):
+        holo.arc(painter, 128, middle - 58, 116, theme.ACCENT, 9, center=spot)
+    hand(painter, sim.PINCH, spot + QPointF(0, 6), 190, 4, 8)
+    holo.symbol(painter, QPointF(118, 142), 48)
+    holo.write(painter, QRectF(186, 92, 500, 100), "airken", 78, left=True, spacing=1)
+    holo.write(painter, QRectF(74, 214, 640, 40), "Controle o Windows com as mãos.", 27, left=True)
+    holo.write(painter, QRectF(74, 256, 640, 34), "O celular é o olho. O resto acontece no seu PC.",
+               19, theme.MUTED, bold=False, left=True)  # fmt: skip
+    painter.end()
+    image.save(str(DOCS / "banner.png"))
+
+
+def gestures() -> None:
+    width, height, gap = 224, 236, 20
+    whole = len(GESTURES) * (width + gap) - gap
+    image, painter = canvas(whole, height)
+    touching = {sim.PINCH: (4, 8), RING: (4, 12)}
+    for index, (pose, name, effect) in enumerate(GESTURES):
+        painter.save()
+        painter.translate(index * (width + gap), 0)
+        back(painter, width, height)
+        hand(painter, pose, QPointF(width / 2, 92), 132, *touching.get(pose, ()))
+        holo.write(painter, QRectF(8, 172, width - 16, 26), name, 17)
+        holo.write(painter, QRectF(8, 197, width - 16, 22), effect, 14, theme.MUTED, bold=False)
+        painter.restore()
+    painter.end()
+    image.save(str(DOCS / "gestos.png"))
+
+
+def screens() -> None:
+    """O anel e a troca de janelas, sobre uma área de trabalho inventada."""
+    window = StageWindow(QApplication.primaryScreen())
+    apps = [Option(f"app:{n}", n) for n in ("Navegador", "Música", "Editor", "Notas", "Arquivos")]
+    names = ("Navegador", "Relatório", "Música", "Editor", "Arquivos")
+    windows = tuple(Option(f"win:{i}", n, window=i + 1) for i, n in enumerate(names))
+    views = {
+        "anel": StageView("ring", "", (0.5, 0.5), menus.main_menu(apps, True), 1, (0.55, -0.55)),
+        "janelas": StageView("grid", "Janelas", (0.5, 0.5), windows, 1, boxes=cards(5)),
+    }
+    width, height = 1440, 810
+    for name, view in views.items():
+        image = QImage(width, height, QImage.Format.Format_RGB32)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        shade = QLinearGradient(0, 0, width, height)
+        shade.setColorAt(0, QColor("#24465c"))
+        shade.setColorAt(1, QColor("#101c2b"))
+        painter.fillRect(0, 0, width, height, shade)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for x, y, w, h, tone in ((90, 75, 840, 600, "#eef2f5"), (645, 180, 705, 540, "#1d2733")):
+            painter.setBrush(QColor(tone))
+            painter.drawRoundedRect(QRectF(x, y, w, h), 8, 8)
+            painter.setBrush(QColor("#8fa3b0"))
+            for line in range(6):
+                painter.setOpacity(0.35)
+                painter.drawRoundedRect(QRectF(x + 26, y + 50 + line * 34, w * 0.6, 9), 4, 4)
+                painter.setOpacity(1)
+        window.set_view(view)
+        window.resize(width, height)
+        for index in range(len(names)):
+            window.set_thumb(index + 1, mini(index))
+        window.render(painter, QPoint(0, 0), window.rect(), QWidget.RenderFlag.DrawChildren)
+        painter.end()
+        image.save(str(DOCS / f"{name}.png"))
+    window.close()
+
+
+def mini(index: int) -> QImage:
+    image = QImage(480, 300, QImage.Format.Format_RGB32)
+    light = index % 2 == 0
+    image.fill(QColor("#eef2f5" if light else "#1b2530"))
+    painter = QPainter(image)
+    painter.fillRect(0, 0, 480, 34, QColor("#d3dce3" if light else "#111a23"))
+    for line in range(6):
+        long = 180 + (line * 97 + index * 61) % 220
+        painter.fillRect(32, 66 + line * 34, long, 12, QColor("#a9b8c3" if light else "#3b5060"))
+    painter.end()
+    return image
+
+
+def main() -> None:
+    app = QApplication(sys.argv)
+    np.random.seed(0)
+    DOCS.mkdir(exist_ok=True)
+    tile(512).save(str(DOCS / "icon.png"))
+    # O celular recorta os próprios cantos: aqui o azulejo vai até a borda
+    for size, name in ((180, "icon.png"), (512, "icon-512.png")):
+        tile(size, round_corners=False).convertToFormat(QImage.Format.Format_RGB888).save(
+            str(WEB / name)
+        )
+    banner()
+    gestures()
+    screens()
+    del app
+
+
+if __name__ == "__main__":
+    main()

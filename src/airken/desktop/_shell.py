@@ -12,6 +12,8 @@ from collections.abc import Sequence
 from ctypes import POINTER, byref, c_float, c_int, create_unicode_buffer
 from pathlib import Path
 
+import numpy as np
+
 from airken.desktop import win32 as win
 from airken.desktop._uia import MTA, _import_comtypes
 from airken.desktop.api import (
@@ -135,6 +137,13 @@ class WindowsSystem:
 
     def place(self, hwnd: int, show: Show, rect: Rect) -> bool:
         return not win.IsHungAppWindow(hwnd) and self._api.set_placement(hwnd, show, rect)
+
+    def picture(self, hwnd: int, width: int) -> np.ndarray | None:
+        from airken.desktop._screen import capture_window
+
+        if win.IsIconic(hwnd) or win.IsHungAppWindow(hwnd):
+            return None
+        return capture_window(hwnd, width)
 
     def close_window(self, hwnd: int) -> None:
         self._api.post_close(hwnd)

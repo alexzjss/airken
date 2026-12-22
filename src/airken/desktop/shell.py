@@ -22,6 +22,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Protocol
 
+import numpy as np
+
 from airken.config import DesktopConfig
 from airken.desktop.api import KeyEvent, Monitor, Rect, Show, WindowInfo
 from airken.types import Action, Option
@@ -31,6 +33,7 @@ log = logging.getLogger(__name__)
 REFRESH = 1.0  # s entre leituras das janelas abertas
 MAX_APPS = 5
 MAX_WINDOWS = 24
+PICTURE_WIDTH = 480  # px
 HALF_LIFE = 7 * 24 * 3600.0  # s; o hábito da semana passada vale metade
 SAVE_EVERY = 30.0
 CLOSE_ENOUGH = 0.72  # semelhança mínima entre o nome falado e o do programa
@@ -92,6 +95,10 @@ class System(Protocol):
     def under_cursor(self) -> int: ...
 
     def set_volume(self, percent: int) -> bool: ...
+
+    def picture(self, hwnd: int, width: int) -> np.ndarray | None:
+        """A janela em BGRA, reduzida. De qualquer thread."""
+        ...
 
     def close(self) -> None: ...
 
@@ -211,6 +218,7 @@ class DesktopShell:
         self._pinned: tuple[App, ...] = ()
         self._installed: tuple[App, ...] = ()
         self._front = ""
+        self._system: System | None = None
         self._saved_at = 0.0
         self.on_message: Callable[[str], None] = lambda text: None
         self._thread = threading.Thread(target=self._run, name="airken-shell", daemon=True)
@@ -241,6 +249,21 @@ class DesktopShell:
     def run(self, option_id: str) -> None:
         self._jobs.put(lambda system: self._do(system, option_id))
 
+    def picture(self, windows: Sequence[int], done: Callable[[int, np.ndarray], None]) -> None:
+        """Copia cada janela para uma miniatura. Só para mostrar: nada é guardado."""
+
+        def copy() -> None:
+            for hwnd in windows:
+                self._guard(lambda hwnd=hwnd: self._picture(hwnd, done))
+
+        threading.Thread(target=copy, name="airken-pictures", daemon=True).start()
+
+    def _picture(self, hwnd: int, done: Callable[[int, np.ndarray], None]) -> None:
+        system = self._system
+        pixels = system.picture(hwnd, PICTURE_WIDTH) if system is not None else None
+        if pixels is not None:
+            done(hwnd, pixels)
+
     def open(self, spoken: str) -> str:
         """Nome do programa ou janela que será aberto; vazio se nada corresponde."""
         windows = self._windows
@@ -267,6 +290,7 @@ class DesktopShell:
         except Exception:
             log.warning("Menus sem acesso ao Windows", exc_info=True)
             return
+        self._system = system
         self._guard(lambda: self._list_apps(system))
         try:
             while True:
@@ -542,6 +566,8 @@ class NullShell:
 
     def layouts(self) -> Sequence[str]:
         return ()
+
+    def picture(self, windows: Sequence[int], done: Callable) -> None: ...
 
     def run(self, option_id: str) -> None:
         log.info("%s", option_id.partition(":")[0])

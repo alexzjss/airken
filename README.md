@@ -1,7 +1,18 @@
-# airken
+<p align="center">
+  <img src="docs/banner.png" alt="airken: controle o Windows com as mãos. O celular é o olho." width="100%">
+</p>
+
+<p align="center">
+  <img alt="Windows 10 e 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-5ad4ff?style=flat-square&labelColor=0c151d">
+  <img alt="Python 3.11 a 3.14" src="https://img.shields.io/badge/Python-3.11%20a%203.14-5ad4ff?style=flat-square&labelColor=0c151d">
+  <a href="https://github.com/alexzjss/airken/actions/workflows/ci.yml"><img alt="Testes" src="https://img.shields.io/github/actions/workflow/status/alexzjss/airken/ci.yml?branch=main&style=flat-square&label=testes&labelColor=0c151d&color=5ad4ff"></a>
+  <img alt="Sem nuvem" src="https://img.shields.io/badge/nuvem-nenhuma-5ad4ff?style=flat-square&labelColor=0c151d">
+</p>
 
 Controle o Windows com gestos da mão, usando o celular como câmera. O celular só filma: a imagem
 vai pela rede local até o PC, que faz todo o reconhecimento. Nada vai para a nuvem.
+
+![Palma aberta liga o controle; pinça clica e arrasta; dois dedos rolam; polegar no médio abre o anel; mão fechada pega a janela](docs/gestos.png)
 
 Feito para dois momentos em que esticar a mão até o mouse atrapalha:
 
@@ -73,6 +84,8 @@ fazem três poses livres: indicador e mínimo, três dedos e só o mínimo.
 
 ### Anel
 
+![O anel aberto em volta do cursor, com o programa Música escolhido](docs/anel.png)
+
 Segure polegar e médio, leve a mão uns 3 cm na direção do que quer e solte. Cada coisa fica sempre no
 mesmo lugar, então com o tempo a mão vai sem olhar.
 
@@ -83,6 +96,8 @@ mesmo lugar, então com o tempo a mão vai sem olhar.
 | Baixo | Ações: copiar, colar, desfazer, botões numerados, arranjos de janelas, volume e música |
 | Esquerda | Fala um comando (ou abre o ditado do Windows, se a voz estiver desligada) |
 | Direita e diagonais | Os programas que você mais usa |
+
+![As janelas abertas em cartões, com a imagem de cada uma](docs/janelas.png)
 
 Soltar no meio deixa o anel aberto para escolher com calma. Fechar a mão ou puxá-la para si cancela.
 
@@ -110,6 +125,7 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - Posição e tipo dos botões. Quando o programa não informa, eles são procurados na imagem da tela,
   que fica na memória só durante a busca.
 - Nomes de programas e títulos de janelas, para mostrar no anel e reconhecer na fala.
+- A imagem das janelas abertas, só enquanto a troca de janelas está na tela.
 
 Nada disso sai do PC. No disco ficam apenas os programas mais usados e os arranjos salvos
 (`menus.json`), sem títulos.

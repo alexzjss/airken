@@ -3,37 +3,38 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QAction, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QIcon, QImage, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-from . import theme
+from . import holo, theme
 
 
 def make_icon(active: bool) -> QIcon:
-    """Retículo desenhado em código; ligado muda de cor e ganha o ponto central."""
+    """O símbolo, desenhado em código; ligado acende e ganha o ponto central."""
     icon = QIcon()
     for size in (16, 20, 24, 32, 48, 64, 256):
-        pixmap = QPixmap(size, size)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.scale(size / 32, size / 32)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(theme.color(theme.BG))
-        painter.drawRoundedRect(QRectF(0, 0, 32, 32), 8, 8)
-        pen = QPen(theme.color(theme.ACCENT if active else theme.MUTED), 3)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        ring = QRectF(7, 7, 18, 18)
-        for start in (15, 105, 195, 285):
-            painter.drawArc(ring, start * 16, 60 * 16)
-        if active:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(theme.color(theme.ACCENT))
-            painter.drawEllipse(QPointF(16, 16), 3.5, 3.5)
-        painter.end()
-        icon.addPixmap(pixmap)
+        icon.addPixmap(QPixmap.fromImage(tile(size, active)))
     return icon
+
+
+def tile(size: int, on: bool = True, round_corners: bool = True) -> QImage:
+    """O ícone em um azulejo escuro. Pequeno, perde as marcas para continuar legível."""
+    image = QImage(size, size, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    back = QLinearGradient(0, 0, 0, size)
+    back.setColorAt(0, theme.color("#12283a"))
+    back.setColorAt(1, theme.color(theme.BG))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(back)
+    corner = size * 0.23 if round_corners else 0
+    painter.drawRoundedRect(QRectF(0, 0, size, size), corner, corner)
+    small = size < 64
+    center = QPointF(size / 2, size / 2)
+    holo.symbol(painter, center, size * (0.44 if small else 0.37), on=on, plain=small)
+    painter.end()
+    return image
 
 
 class Tray(QObject):

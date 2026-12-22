@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
 from airken.types import HandFrame
 
-from . import theme
+from . import holo, theme
 
 # Ossos da mão na numeração de 21 pontos do MediaPipe.
 CONNECTIONS = (
@@ -20,6 +20,20 @@ CONNECTIONS = (
     *((9, 13), (13, 14), (14, 15), (15, 16)),
     *((13, 17), (0, 17), (17, 18), (18, 19), (19, 20)),
 )
+
+
+class Emblem(QWidget):
+    """O símbolo ao lado do nome."""
+
+    def __init__(self, size: int = 34) -> None:
+        super().__init__()
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        center = QPointF(self.width() / 2, self.height() / 2)
+        holo.symbol(painter, center, self.width() / 2 - 1)
 
 
 class QrView(QWidget):

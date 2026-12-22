@@ -20,6 +20,7 @@ from airken.context import ContextMapper
 from airken.gestures.engine import GestureEngine
 from airken.gestures.poses import Poses
 from airken.gestures.training import TrainingSession, TrainingStatus
+from airken.hints import Hints
 from airken.session import SessionRecorder
 from airken.stage import Stage
 from airken.stage.reach import Reach
@@ -57,7 +58,7 @@ TYPING_PAUSE = 0.6  # s sem tecla nem mouse antes de aceitar a mão
 
 
 # O que a interface mostra sem controle ativo
-IDLE_VIEW = {"state": EngineState(), "paused": False, "side": None, "label": ""}
+IDLE_VIEW = {"state": EngineState(), "paused": False, "side": None, "label": "", "hint": ""}
 
 
 class Tracker(Protocol):
@@ -95,6 +96,9 @@ class Snapshot:
     side: Literal["left", "right"] | None = None  # para onde o rosto virou
     label: str = ""  # nome do último comando grande
     stage: StageView = StageView()  # menus e encaixes por cima da tela
+    hint: str = ""  # dica de gesto que cabe agora
+    seen: bool = False  # há mão na imagem
+    scene: Scene = Scene.GENERAL
 
 
 class Pipeline:
@@ -112,6 +116,7 @@ class Pipeline:
         idle_seconds: Callable[[], float] = lambda: math.inf,
         stage: Stage | None = None,
         on_pose: Callable[[str], None] = lambda name: None,
+        hints: Hints | None = None,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
@@ -130,6 +135,7 @@ class Pipeline:
         self._reach = Reach()
         self._poses = Poses()
         self._on_pose = on_pose
+        self._hints = hints
         self._stage_kind = ""
         self._captured = False
         self._starved = False
@@ -294,7 +300,8 @@ class Pipeline:
             self._recorder.record(hands, output.state, output.commands, self._enabled, body)
         now = time.perf_counter()
         self._latency.add(now, (now - frame.t_recv) * 1000)
-        changes: dict[str, object] = {"frame": frame, "hands": hands}
+        changes: dict[str, object] = {"frame": frame, "hands": hands, "seen": bool(hands.hands)}
+        changes["scene"] = self._scene().scene
         changes["stats"] = PipelineStats(
             fps=self._latency.fps(now),
             inference_ms=self._inference.median(now) or 0.0,
@@ -365,7 +372,10 @@ class Pipeline:
         if (place := stage.moved_to) is not None:
             stage.moved_to = None
             self._engine.jump(*place)
-        self._publish(stage=stage.view)
+        hint = ""
+        if self._hints is not None:
+            hint = self._hints.update(commands, output.state, stage.view, time.perf_counter())
+        self._publish(stage=stage.view, hint=hint)
         return EngineOutput(output.state, mapped)
 
     def _shown(self, command: Command) -> Command:

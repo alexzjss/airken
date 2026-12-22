@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import sys
 import time
+from collections import deque
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QRegion, QScreen
@@ -16,7 +17,11 @@ from PySide6.QtWidgets import QWidget
 
 from airken.types import EngineState, Mode, Target
 
-from . import theme
+from . import holo, theme
+from .holo import arc as _arc
+from .holo import pen as _pen
+from .holo import ring as _ring
+from .holo import stroke as _stroke
 
 GWL_EXSTYLE = -20
 WS_EX_TRANSPARENT = 0x00000020
@@ -35,7 +40,20 @@ HIGHLIGHT_FILL = 40_000  # px²: só alvos pequenos ganham preenchimento, que cu
 HIGHLIGHT_PAD = 4  # o contorno fica fora do elemento, para não cobrir o texto
 HIGHLIGHT_REACH = 240  # px: além disso o contorno não desliza, aparece no alvo novo
 PINCH_SMOOTHING = 0.035  # s: constante de tempo do fechamento do retículo
-RECORD_CENTER_Y = 12
+BEACON_Y = 13  # px: centro do sinal de estado, no alto da tela
+BEACON_SIZE = 8
+RECORD_X = 22  # px à direita do sinal
+CHARGE = 0.38  # s: o mesmo tempo que o motor leva para abrir o anel
+TRAIL = 0.16  # s de rastro
+TRAIL_SPEED = 0.9  # alturas de tela por segundo; devagar, o rastro só sujaria a mira
+HINT_Y = 0.9
+# O que o sinal diz: cor e se o ponto do meio está aceso
+BEACONS = {
+    "ready": (theme.MUTED, False),  # ligado, sem ver a mão
+    "hand": (theme.ACCENT, True),
+    "paused": (theme.WARN, False),
+    "listening": (theme.RECORD, True),
+}
 
 
 def apply_win32_styles(hwnd: int, user32=None) -> None:
@@ -81,6 +99,10 @@ class Overlay(QWidget):
         self._ripple: tuple[float, QPointF] | None = None
         self._flash: tuple[float, str] | None = None
         self._recording = False
+        self._beacon = ""
+        self._hint = ""
+        self.show_trail = True
+        self._trail: deque[tuple[float, QPointF, bool]] = deque()  # quando, onde, depressa
         self._paused = False
         self._target: Target | None = None
         # (início, retângulo de, retângulo para, opacidade de, opacidade para)
@@ -126,6 +148,8 @@ class Overlay(QWidget):
                 self._ripple = (now, self._to_widget(state.cursor))
             if state.mode is not Mode.IDLE or self._ripple:
                 self._timer.start()
+        if state.cursor is not None and state.cursor != previous.cursor:
+            self._leave_trail(now, state)
         self._state = state
         self._follow_pinch(now)
         self._invalidate()
@@ -155,6 +179,18 @@ class Overlay(QWidget):
     def set_recording(self, active: bool) -> None:
         if active != self._recording:
             self._recording = active
+            self._invalidate()
+
+    def set_beacon(self, state: str) -> None:
+        """O sinal no alto da tela: uma chave de ``BEACONS``; vazio esconde."""
+        if state != self._beacon:
+            self._beacon = state
+            self._invalidate()
+
+    def set_hint(self, text: str) -> None:
+        """Dica de gesto, embaixo; vazia some."""
+        if text != self._hint:
+            self._hint = text
             self._invalidate()
 
     def set_paused(self, paused: bool) -> None:
@@ -222,6 +258,31 @@ class Overlay(QWidget):
         if not self._pinch_settled():
             self._timer.start()
 
+    def _leave_trail(self, now: float, state: EngineState) -> None:
+        if not self.show_trail or state.mode is not Mode.POINTING:
+            self._trail.clear()
+            return
+        here = self._to_widget(state.cursor)
+        fast = False
+        if self._trail:
+            when, last, _ = self._trail[-1]
+            away = _length(here, last)
+            fast = away > TRAIL_SPEED * self.height() * max(now - when, 0.004)
+        self._trail.append((now, here, fast))
+        if fast:
+            self._timer.start()
+
+    def _trail_lines(self, now: float) -> list[tuple[QPointF, QPointF, float]]:
+        """Trechos ainda visíveis e o quanto de cada um resta (1 = recém-passado)."""
+        while self._trail and now - self._trail[0][0] > TRAIL:
+            self._trail.popleft()
+        points = list(self._trail)
+        return [
+            (a[1], b[1], 1 - (now - b[0]) / TRAIL)
+            for a, b in zip(points, points[1:], strict=False)
+            if b[2]
+        ]
+
     def _pinch_settled(self) -> bool:
         return self._state.mode is not Mode.POINTING or abs(self._state.pinch - self._pinch) < 0.02
 
@@ -269,6 +330,16 @@ class Overlay(QWidget):
             return None
         return self._pill_rect("Pausado", QPointF(self.width() / 2, 52))
 
+    def _signals(self) -> list[float]:
+        """Onde há sinais no alto da tela: o de estado e o de gravação."""
+        x = self.width() / 2
+        return [x] * bool(self._beacon) + [x + RECORD_X] * self._recording
+
+    def _hint_rect(self) -> QRectF | None:
+        if not self._hint:
+            return None
+        return self._pill_rect(self._hint, QPointF(self.width() / 2, self.height() * HINT_Y))
+
     def _flash_rect(self) -> QRectF | None:
         if self._flash is None:
             return None
@@ -294,12 +365,18 @@ class Overlay(QWidget):
             if inner.width() > 0 and inner.height() > 0 and not _filled(rect):
                 ring -= QRegion(inner.toRect())
             region += ring
-        if self._recording:
-            x = self.width() / 2
-            region += QRectF(x - 10, RECORD_CENTER_Y - 10, 20, 20).toAlignedRect()
+        for x in self._signals():
+            region += QRectF(x - 12, BEACON_Y - 12, 24, 24).toAlignedRect()
         if self._ripple:
             region += around(self._ripple[1])
-        for rect in (self._label_rect(), self._paused_rect(), self._flash_rect()):
+        for a, b, _ in self._trail_lines(time.perf_counter()):
+            # Em pedaços: a caixa de uma diagonal longa repintaria meia tela
+            pieces = max(int(_length(a, b) // 60), 1)
+            for n in range(pieces):
+                piece = QRectF(a + (b - a) * (n / pieces), a + (b - a) * ((n + 1) / pieces))
+                region += piece.normalized().adjusted(-7, -7, 7, 7).toAlignedRect()
+        rects = (self._label_rect(), self._paused_rect(), self._flash_rect(), self._hint_rect())
+        for rect in rects:
             if rect is not None:
                 region += rect.toAlignedRect().adjusted(-4, -4, 4, 4)
         return region
@@ -320,6 +397,8 @@ class Overlay(QWidget):
             or self._ripple is not None
             or self._highlight_moving(now)
             or not self._pinch_settled()
+            or (self._state.mode is Mode.CHOOSING and now - self._mode_since < CHARGE + 0.05)
+            or bool(self._trail_lines(now))
         )
 
     def _tick(self) -> None:
@@ -352,8 +431,13 @@ class Overlay(QWidget):
         highlight = self._highlight_now(now)
         if highlight is not None:
             _highlight(painter, *highlight)
+        for a, b, left in self._trail_lines(now):
+            _stroke(painter, lambda a=a, b=b: painter.drawLine(a, b), theme.ACCENT,
+                    0.6 + 3.4 * left, round(200 * left))  # fmt: skip
+        if self._beacon:
+            self._paint_beacon(painter)
         if self._recording:
-            _record_dot(painter, QPointF(self.width() / 2, RECORD_CENTER_Y))
+            _record_dot(painter, QPointF(self.width() / 2 + RECORD_X, BEACON_Y))
         paused = self._paused_rect()
         if paused is not None:
             _pill(painter, paused, "Pausado", theme.WARN)
@@ -377,79 +461,83 @@ class Overlay(QWidget):
         if label is not None:
             tone = theme.WARN if mode is Mode.CLOSING else theme.ACCENT
             _pill(painter, label, self._label(), tone)
+        hint = self._hint_rect()
+        if hint is not None:
+            _pill(painter, hint, self._hint, theme.ACCENT)
         flash = self._flash_rect()
         if flash is not None:
             age = now - self._flash[0]
             painter.setOpacity(max(0.0, min(1.0, 1 - (age - FLASH_HOLD) / FLASH_FADE)))
             _pill(painter, flash, self._flash[1], theme.ACCENT)
 
+    def _paint_beacon(self, painter: QPainter) -> None:
+        tone, lit = BEACONS[self._beacon]
+        center = QPointF(self.width() / 2, BEACON_Y)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.color(holo.HALO, 150))
+        painter.drawEllipse(center, BEACON_SIZE + 3, BEACON_SIZE + 3)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for middle in (45, 225):
+            _arc(painter, BEACON_SIZE, middle - 58, 116, tone, 1.8, center=center)
+        if lit:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.color(tone))
+            painter.drawEllipse(center, 3, 3)
+
     def _paint_mode(self, painter: QPainter) -> None:
         # O centro fica sempre vazio: o ponteiro real do Windows está ali.
         state = self._state
         origin = QPointF(0, 0)
+        progress = min(max(state.progress, 0.0), 1.0)
         match state.mode:
             case Mode.POINTING:
+                # O símbolo do airken: polegar e indicador, que fecham com a pinça medida
                 pinch = min(max(self._pinch, 0.0), 1.0)
-                radius = 30 - 8 * pinch
-                span = 46 + 44 * pinch  # aos 90 graus os quatro arcos fecham o anel
-                for middle in (0, 90, 180, 270):
-                    _arc(painter, radius, middle - span / 2, span, theme.ACCENT, 1.6 + pinch)
+                radius, half = 30 - 8 * pinch, 34 + 56 * pinch
+                for middle in (45, 225):
+                    _arc(painter, radius, middle - half, 2 * half, theme.ACCENT, 1.8 + pinch)
+                if pinch < 0.9:
+                    alpha = round(150 * (1 - pinch))
+                    for middle in (0, 90, 180, 270):
+                        _arc(painter, 37, middle - 4, 8, theme.ACCENT, 1.2, alpha)
             case Mode.PINCHING:
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                _ring(painter, origin, 27, theme.ACCENT, 7, alpha=60)
-                _ring(painter, origin, 22, theme.ACCENT, 3)
+                holo.glow(painter, origin, 44, theme.ACCENT, 70)
+                _ring(painter, origin, 22, theme.ACCENT, 3.2)
+                _ring(painter, origin, 28, theme.ACCENT, 1.2, alpha=150)
+            case Mode.CHOOSING:
+                filled = min((time.perf_counter() - self._mode_since) / CHARGE, 1.0)
+                _ring(painter, origin, 30, theme.ACCENT, 1.2, alpha=110)
+                _arc(painter, 30, 90, -360 * filled, theme.ACCENT, 3)
             case Mode.SCROLLING:
-                _ring(painter, origin, 25, theme.ACCENT, 1.6)
+                for middle in (0, 180):
+                    _arc(painter, 25, middle - 48, 96, theme.ACCENT, 1.8)
                 for direction in (-1, 1):
-                    for offset in (33, 40):
+                    for offset in (28, 35):
                         _chevron(painter, 0, direction * offset, 0, direction, theme.ACCENT)
             case Mode.GRABBING:
                 _brackets(painter, 28, theme.ACCENT)
                 for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
                     _chevron(painter, dx * 38, dy * 38, dx, dy, theme.ACCENT)
             case Mode.ARMING:
-                _ring(painter, origin, 32, theme.TEXT, 3, alpha=70)
-                _arc(painter, 32, 90, -360 * min(max(state.progress, 0), 1), theme.ACCENT, 3.5)
+                holo.ticks(painter, origin, 40, 5, 36, theme.TEXT, 120, lit=progress)
+                _ring(painter, origin, 31, theme.TEXT, 1.2, alpha=80)
+                _arc(painter, 31, 90, -360 * progress, theme.ACCENT, 3.2)
                 if state.cursor is None:
                     _palm(painter, theme.ACCENT)
             case Mode.CLOSING:
-                _ring(painter, origin, 34, theme.WARN, 4, alpha=60)
-                _arc(painter, 34, 90, -360 * min(max(state.progress, 0), 1), theme.WARN, 4.5)
+                _ring(painter, origin, 34, theme.WARN, 1.4, alpha=90)
+                _arc(painter, 34, 90, -360 * progress, theme.WARN, 4.2)
                 for sx in (-1, 1):  # X discreto acima do anel, longe do ponteiro
                     painter.setPen(_pen(theme.WARN, 2))
                     painter.drawLine(QPointF(-4 * sx, -48), QPointF(4 * sx, -40))
 
 
-def _pen(hex_code: str, width: float, alpha: int = 255) -> QPen:
-    pen = QPen(theme.color(hex_code, alpha), width)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    return pen
-
-
-def _stroke(painter: QPainter, draw, hex_code: str, width: float, alpha: int = 255) -> None:
-    """Halo escuro por baixo: o traço precisa aparecer também sobre janelas claras."""
-    for pen in (_pen("#05070a", width + 2.4, alpha * 120 // 255), _pen(hex_code, width, alpha)):
-        painter.setPen(pen)
-        draw()
-
-
-def _ring(painter, center: QPointF, radius: float, hex_code, width, alpha: int = 255) -> None:
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    _stroke(painter, lambda: painter.drawEllipse(center, radius, radius), hex_code, width, alpha)
-
-
-def _arc(painter, radius: float, start: float, span: float, hex_code, width) -> None:
-    if span == 0:
-        return
-    rect = QRectF(-radius, -radius, 2 * radius, 2 * radius)
-    _stroke(
-        painter, lambda: painter.drawArc(rect, int(start * 16), int(span * 16)), hex_code, width
-    )
+def _length(a: QPointF, b: QPointF) -> float:
+    return math.hypot(a.x() - b.x(), a.y() - b.y())
 
 
 def _distance(a: QRectF, b: QRectF) -> float:
-    return math.hypot(a.center().x() - b.center().x(), a.center().y() - b.center().y())
+    return _length(a.center(), b.center())
 
 
 def _filled(rect: QRectF) -> bool:
@@ -460,17 +548,19 @@ def _highlight(painter: QPainter, rect: QRectF, alpha: float) -> None:
     radius = min(9.0, rect.height() / 2)
     if _filled(rect):
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(theme.color(theme.ACCENT, int(48 * alpha)))
+        painter.setBrush(theme.color(theme.ACCENT, int(44 * alpha)))
         painter.drawRoundedRect(rect, radius, radius)
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    halo = _pen("#05070a", 5.5, int(130 * alpha))
-    for pen in (halo, _pen(theme.ACCENT, 3, int(255 * alpha))):
-        painter.setPen(pen)
+    for each in (_pen(holo.HALO, 5, int(130 * alpha)), _pen(theme.ACCENT, 1.4, int(200 * alpha))):
+        painter.setPen(each)
         painter.drawRoundedRect(rect, radius, radius)
+    painter.setOpacity(alpha)
+    holo.corners(painter, rect, radius, theme.ACCENT, 3.2)
+    painter.setOpacity(1)
 
 
 def _record_dot(painter: QPainter, center: QPointF) -> None:
-    painter.setPen(QPen(theme.color("#05070a", 150), 2))
+    painter.setPen(QPen(theme.color("#04080c", 150), 2))
     painter.setBrush(theme.color(theme.RECORD))
     painter.drawEllipse(center, 5.5, 5.5)
 
@@ -502,9 +592,8 @@ def _palm(painter, hex_code: str) -> None:
 
 
 def _pill(painter: QPainter, rect: QRectF, text: str, hex_code: str) -> None:
-    painter.setPen(QPen(theme.color(hex_code, 170), 1))
-    painter.setBrush(theme.color(theme.BG, 232))
-    painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-    painter.setPen(theme.color(hex_code if hex_code == theme.WARN else theme.TEXT))
+    holo.glass(painter, rect, hex_code, radius=rect.height() / 2, alpha=234)
+    tone = hex_code if hex_code == theme.WARN else theme.TEXT
     painter.setFont(theme.font(14, QFont.Weight.DemiBold))
+    painter.setPen(theme.color(tone))
     painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)

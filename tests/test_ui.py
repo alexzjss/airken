@@ -2,6 +2,7 @@
 
 import os
 import sys
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -354,11 +355,12 @@ def test_overlay_target_highlight(overlay):
 
 def test_overlay_recording_and_paused(overlay):
     overlay.set_recording(True)
-    assert overlay.last_dirty.contains(QPoint(overlay.width() // 2, 12))
+    spot = QPoint(overlay.width() // 2 + overlay_module.RECORD_X, overlay_module.BEACON_Y)
+    assert overlay.last_dirty.contains(spot)
     overlay.set_paused(True)
     overlay.flash("Janela maximizada")
     assert not overlay._paused_rect().intersects(overlay._flash_rect())
-    assert overlay.grab().toImage().pixelColor(overlay.width() // 2, 12).red() > 200
+    assert overlay.grab().toImage().pixelColor(spot).red() > 200
     overlay.set_recording(False)
     overlay.set_paused(False)
     assert overlay._paused_rect() is None
@@ -378,6 +380,35 @@ def test_overlay_flags(overlay):
     assert overlay.height() == area.height() - 1 and overlay.width() == area.width()
 
 
+def test_trail_follows_fast_moves_and_fades(overlay):
+    overlay.update_state(EngineState(Mode.POINTING, (0.2, 0.2)))
+    overlay.update_state(EngineState(Mode.POINTING, (0.7, 0.7)))
+    now = time.perf_counter()
+    assert len(overlay._trail_lines(now)) == 1
+    dirty = overlay.last_dirty
+    area = sum(r.width() * r.height() for r in dirty)
+    assert area < overlay.width() * overlay.height() / 4  # não a caixa inteira da diagonal
+    wait(300)
+    assert not overlay._trail_lines(time.perf_counter())
+    overlay.update_state(EngineState(Mode.POINTING, (0.7002, 0.7)))
+    assert not overlay._trail_lines(time.perf_counter())  # devagar não deixa rastro
+    overlay.update_state(EngineState())
+
+
+def test_beacon_and_hint(overlay):
+    spot = QPoint(overlay.width() // 2, overlay_module.BEACON_Y)
+    for state in overlay_module.BEACONS:
+        overlay.set_beacon(state)
+        assert overlay.last_dirty.contains(spot)
+        overlay.grab()
+    overlay.set_hint("Feche a mão para cancelar")
+    assert overlay._hint_rect() is not None
+    overlay.grab()
+    overlay.set_hint("")
+    overlay.set_beacon("")
+    assert overlay._hint_rect() is None and overlay._region().isEmpty()
+
+
 @pytest.mark.parametrize("mode", list(Mode))
 @pytest.mark.parametrize("cursor", [None, (0.0, 0.0), (0.5, 0.5), (1.0, 1.0)])
 def test_overlay_modes_paint_inside_dirty_region(overlay, mode, cursor):
@@ -392,6 +423,7 @@ def test_overlay_modes_paint_inside_dirty_region(overlay, mode, cursor):
 
 
 def test_overlay_dirty_covers_old_and_new_position(overlay):
+    overlay.show_trail = False
     overlay.update_state(EngineState(Mode.POINTING, (0.2, 0.2)))
     overlay.update_state(EngineState(Mode.POINTING, (0.8, 0.8)))
     width, height = overlay.width(), overlay.screen().geometry().height()
@@ -573,3 +605,38 @@ def test_sounds_are_short_and_quiet(tmp_path):
             samples = np.frombuffer(file.readframes(file.getnframes()), "<i2")
             assert 0 < file.getnframes() / file.getframerate() < 0.15
             assert 0 < np.abs(samples).max() < 0.2 * 32767
+
+
+def test_window_cards_show_their_picture_and_forget_it(app):
+    from airken.stage import cards
+    from airken.types import Option, StageView
+    from airken.ui.stage import StageWindow
+
+    window = StageWindow(app.primaryScreen())
+    image = QImage(48, 30, QImage.Format.Format_RGB32)
+    image.fill(0xFFFF0000)
+    options = (Option("win:7", "Editor", window=7), Option("win:8", "Notas", window=8))
+    window.set_view(StageView("grid", "Janelas", options=options, selected=0, boxes=cards(2)))
+    window.set_thumb(7, image)
+    box = window._box(cards(2)[0])
+    assert window.grab().toImage().pixelColor(box.center().toPoint()).red() > 200
+    window.set_view(StageView())
+    assert not window._thumbs
+    window.close()
+
+
+def test_every_menu_icon_exists():
+    from airken.stage import menus
+    from airken.types import Option
+    from airken.ui import icons
+
+    options = [value for value in vars(menus).values() if isinstance(value, Option)]
+    options += [
+        *menus.QUICK_MENU,
+        *menus.ELSEWHERE,
+        *(o for row in menus.BY_SCENE.values() for o in row),
+    ]
+    missing = {option.glyph for option in options if option.glyph} - set(icons.SHAPES)
+    assert not missing
+    for name in icons.SHAPES:
+        assert icons._drawing(name, "#ffffff").isValid(), name

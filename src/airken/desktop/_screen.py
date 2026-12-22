@@ -61,6 +61,8 @@ BitBlt = win._bind(
     c_uint32,
 )
 SRCCOPY = 0x00CC0020
+PrintWindow = win._bind(win.user32, "PrintWindow", c_int, c_void_p, c_void_p, c_uint32)
+PW_RENDERFULLCONTENT = 2  # sem isto, navegadores e apps com aceleração saem pretos
 
 
 def cursor() -> tuple[int, int] | None:
@@ -70,7 +72,31 @@ def cursor() -> tuple[int, int] | None:
 
 def capture(area: Rect) -> np.ndarray | None:
     """BGRA; ``None`` se o Windows negar (tela de bloqueio, UAC)."""
-    width, height = area.size
+
+    def draw(memory, screen) -> int:
+        return BitBlt(memory, 0, 0, *area.size, screen, area.left, area.top, SRCCOPY)
+
+    return _drawn(*area.size, draw)
+
+
+def capture_window(hwnd: int, width: int) -> np.ndarray | None:
+    """A janela inteira, mesmo coberta por outras, reduzida a ``width`` pixels de largura."""
+    import cv2
+
+    rect = win.RECT()
+    if not win.GetWindowRect(hwnd, byref(rect)):
+        return None
+    size = (rect.right - rect.left, rect.bottom - rect.top)
+    full = _drawn(*size, lambda memory, _: PrintWindow(hwnd, memory, PW_RENDERFULLCONTENT))
+    if full is None or not full[..., :3].any():
+        return None  # janelas protegidas saem pretas: melhor mostrar o ícone
+    scale = min(width / size[0], 1.0)
+    small = (max(round(size[0] * scale), 1), max(round(size[1] * scale), 1))
+    return cv2.resize(full, small, interpolation=cv2.INTER_AREA)
+
+
+def _drawn(width: int, height: int, draw) -> np.ndarray | None:
+    """Prepara um mapa de bits, deixa ``draw`` pintar nele e devolve os pixels."""
     if width <= 0 or height <= 0:
         return None
     screen = GetDC(None)
@@ -90,7 +116,7 @@ def capture(area: Rect) -> np.ndarray | None:
         if not memory or not bitmap or not pixels.value:
             return None
         previous = SelectObject(memory, bitmap)
-        copied = BitBlt(memory, 0, 0, width, height, screen, area.left, area.top, SRCCOPY)
+        copied = draw(memory, screen)
         SelectObject(memory, previous)
         if not copied:
             return None

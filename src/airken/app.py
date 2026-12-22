@@ -10,6 +10,8 @@ import time
 from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 
+import numpy as np
+
 from airken.config import Config, data_dir
 from airken.desktop import create_desktop, cursor_position, set_dpi_awareness
 from airken.desktop.activity import seconds_since_input
@@ -20,7 +22,7 @@ from airken.desktop.targets import create_target_source
 set_dpi_awareness()
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal  # noqa: E402
-from PySide6.QtGui import QDesktopServices  # noqa: E402
+from PySide6.QtGui import QDesktopServices, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from airken.assistant import Assistant  # noqa: E402
@@ -28,12 +30,21 @@ from airken.capture import CaptureServer  # noqa: E402
 from airken.context.watcher import create_context_watcher  # noqa: E402
 from airken.desktop.hotkey import EmergencyHotkey  # noqa: E402
 from airken.gestures.training import TrainingStatus  # noqa: E402
+from airken.hints import Hints  # noqa: E402
 from airken.output import OutputDriver  # noqa: E402
 from airken.pipeline import Pipeline, Snapshot  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
 from airken.stage import Stage  # noqa: E402
 from airken.startup import set_start_with_windows  # noqa: E402
-from airken.types import CaptureStatus, EngineState, FrameSlot, Mode, Target  # noqa: E402
+from airken.types import (  # noqa: E402
+    CaptureStatus,
+    EngineState,
+    FrameSlot,
+    Mode,
+    Scene,
+    StageView,
+    Target,
+)
 from airken.ui.flash import FlashWindow  # noqa: E402
 from airken.ui.overlay import Overlay  # noqa: E402
 from airken.ui.panel import ControlPanel  # noqa: E402
@@ -68,6 +79,7 @@ class App(QObject):
     marked = Signal()
     said = Signal(str)
     voice_status = Signal(str)
+    thumbed = Signal(int, object)
 
     def __init__(self, config: Config) -> None:
         super().__init__()
@@ -93,6 +105,8 @@ class App(QObject):
         self.voice = Voice(lambda event: self.assistant.on_event(event))
         self.assistant = Assistant(self.stage, self.shell, self.voice, self.said.emit)
         self.assistant.on_status = self.voice_status.emit
+        self.hints = Hints(data_dir() / "hints.json")
+        self.hints.enabled = config.stage.hints
         self.pipeline = Pipeline(
             self.slot,
             self._make_tracker,
@@ -106,6 +120,7 @@ class App(QObject):
             seconds_since_input,
             self.stage,
             self._on_pose,
+            self.hints,
         )
         self.capture = CaptureServer(config.capture, self.slot, self.capture_status.emit)
         self.hotkey = EmergencyHotkey(self._on_hotkey)
@@ -121,6 +136,9 @@ class App(QObject):
         self.panel.setWindowIcon(make_icon(False))
         self.overlay = Overlay(controlled_screen(config.desktop.monitor))
         self.stage_window = StageWindow(controlled_screen(config.desktop.monitor))
+        self.overlay.show_trail = config.stage.trail
+        self.thumbed.connect(self.stage_window.set_thumb, Qt.ConnectionType.QueuedConnection)
+        self._thumbs_for: tuple = ()
         self.lens = Lens()
         self._lens_spot = (0.0, 0.0)
         self._lens_since = self._lens_at = 0.0
@@ -198,6 +216,7 @@ class App(QObject):
         self.overlay.close()
         self.stage_window.close()
         self.lens.close()
+        self.hints.save()
         self.config.save()
 
     def _make_tracker(self, busy) -> HandTracker:
@@ -260,7 +279,10 @@ class App(QObject):
     def _on_config(self) -> None:
         self.config.save()
         self.pipeline.set_gestures(self.config.gestures)
-        self.sounds.enabled = self.config.stage.sounds
+        stage = self.config.stage
+        self.sounds.enabled = stage.sounds
+        self.hints.enabled = stage.hints
+        self.overlay.show_trail = stage.trail
         big = self.config.big
         self.body.set_enabled(big.head or big.body, big.body)
         self._apply_screen()
@@ -443,8 +465,34 @@ class App(QObject):
         if target != self._overlay_target:
             self._overlay_target = target
             self.overlay.update_target(target)
-        self.stage_window.set_view(self.pipeline.snapshot().stage)
+        snap = self.pipeline.snapshot()
+        self.stage_window.set_view(snap.stage)
+        self._ask_thumbs(snap.stage)
+        self.overlay.set_beacon(self._beacon(snap))
+        self.overlay.set_hint(snap.hint)
         self._poll_lens(state, target)
+
+    def _ask_thumbs(self, view: StageView) -> None:
+        wanted = tuple(o.window for o in view.options if o.window) if view.kind == "grid" else ()
+        if wanted != self._thumbs_for:
+            self._thumbs_for = wanted
+            if wanted:
+                self.shell.picture(wanted, self._on_thumb)
+
+    def _on_thumb(self, window: int, pixels: np.ndarray) -> None:
+        # Da thread que copia as janelas; ``copy`` porque a imagem não pode depender do array
+        height, width = pixels.shape[:2]
+        image = QImage(pixels.data, width, height, 4 * width, QImage.Format.Format_RGB32)
+        self.thumbed.emit(window, image.copy())
+
+    def _beacon(self, snap: Snapshot) -> str:
+        if not self.config.stage.beacon or not snap.enabled:
+            return ""
+        if snap.stage.kind == "listen":
+            return "listening"
+        if snap.scene is Scene.VIDEO:
+            return ""  # vídeo em tela cheia: nada por cima
+        return "paused" if snap.paused else "hand" if snap.seen else "ready"
 
     def _poll_lens(self, state: EngineState, target: Target | None) -> None:
         now, cursor = time.perf_counter(), state.cursor

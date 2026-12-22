@@ -7,17 +7,19 @@ import sys
 from PySide6.QtGui import QColor, QFont
 
 # Um matiz de destaque e um de alerta: o resto é neutro para o estado saltar aos olhos.
-ACCENT = "#4cc9f0"
+ACCENT = "#5ad4ff"
 WARN = "#ffb454"
 RECORD = "#ff5d6c"  # só para gravação: não se confunde com aviso
-BG = "#0e1116"
-SURFACE = "#151a21"
-RAISED = "#1c232c"
-BORDER = "#2b3441"
+BG = "#070d13"
+SURFACE = "#0c151d"
+RAISED = "#12202b"
+BORDER = "#1f3646"
+LINE = "#2c5268"  # traço apagado do mostrador
 TEXT = "#e8edf2"
-MUTED = "#95a2b3"
-FAINT = "#5c6878"
+MUTED = "#93a9b8"
+FAINT = "#56707f"
 
+HUD_FAMILIES = ["Bahnschrift", "Segoe UI Variable Display", "Segoe UI", "Inter", "DejaVu Sans"]
 FAMILIES = ["Segoe UI Variable Text", "Segoe UI", "Inter", "DejaVu Sans"]
 
 
@@ -32,6 +34,13 @@ def font(px: int = 13, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
     result.setFamilies(FAMILIES)
     result.setPixelSize(px)
     result.setWeight(weight)
+    return result
+
+
+def hud(px: int) -> QFont:
+    """Para números e leituras: algarismos retos, no estilo de painel."""
+    result = font(px, QFont.Weight.DemiBold)
+    result.setFamilies(HUD_FAMILIES)
     return result
 
 
@@ -61,7 +70,7 @@ QLabel[role="muted"] {{ color: {MUTED}; }}
 QLabel[role="title"] {{ font-size: 19px; font-weight: 600; }}
 QLabel[role="brand"] {{ font-size: 20px; font-weight: 700; letter-spacing: 1px; }}
 QLabel[role="section"] {{ color: {MUTED}; font-size: 11px; font-weight: 600; letter-spacing: 1px; }}
-QLabel[role="value"] {{ font-size: 18px; font-weight: 600; }}
+QLabel[role="value"] {{ font-size: 20px; font-weight: 600; font-family: "Bahnschrift"; }}
 QLabel[role="chip"] {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 13px;
     padding: 4px 12px; color: {MUTED}; }}
 QLabel[role="chip"][tone="ok"] {{ color: {ACCENT}; border-color: {ACCENT}; }}
@@ -76,7 +85,7 @@ QFrame[role="recording"] {{ background: #2a171d; border: 1px solid {RECORD};
     border-radius: 8px; }}
 QFrame[role="training"] {{ background: {SURFACE}; border: 1px solid {ACCENT};
     border-radius: 10px; }}
-QFrame[role="tip"] {{ background: #12222c; border: none; border-radius: 8px; }}
+QFrame[role="tip"] {{ background: #0e2430; border: none; border-radius: 8px; }}
 QPushButton {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 8px;
     padding: 8px 14px; font-weight: 600; }}
 QPushButton:hover {{ border-color: {ACCENT}; }}
@@ -85,7 +94,7 @@ QPushButton:focus {{ border: 2px solid {ACCENT}; padding: 7px 13px; }}
 QPushButton[tone="primary"] {{ background: {ACCENT}; border-color: {ACCENT}; color: #06232d; }}
 QPushButton[tone="primary"]:hover {{ border-color: {TEXT}; }}
 QPushButton[tone="primary"]:focus {{ border-color: {TEXT}; }}
-QPushButton[tone="primary"]:disabled {{ background: #1d3f4b; border-color: #1d3f4b;
+QPushButton[tone="primary"]:disabled {{ background: #17394a; border-color: #17394a;
     color: {MUTED}; }}
 QPushButton:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {SURFACE}; }}
 QLabel[role="hint"] {{ color: {WARN}; font-size: 12px; }}

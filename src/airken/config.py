@@ -89,6 +89,9 @@ class StageConfig:
     zones: bool = True  # encaixes ao arrastar uma janela
     lens: bool = True  # lupa sobre botões minúsculos
     sounds: bool = True
+    beacon: bool = True  # sinal no alto da tela: vendo a mão, pausado, ouvindo
+    trail: bool = True  # rastro nos movimentos rápidos
+    hints: bool = True  # dicas até a pessoa aprender
     glance: bool = False  # experimento: o cursor começa do lado para onde o rosto aponta
     # Poses livres e o que cada uma faz (``Option.id`` de ``airken.stage.menus``); vazio = nada
     horns: str = ""  # indicador e mínimo

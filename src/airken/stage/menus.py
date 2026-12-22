@@ -16,40 +16,40 @@ UP, UP_RIGHT, RIGHT, DOWN_RIGHT, DOWN, DOWN_LEFT, LEFT, UP_LEFT = range(8)
 APP_SLOTS = (RIGHT, UP_RIGHT, DOWN_RIGHT, UP_LEFT, DOWN_LEFT)
 EMPTY = Option("", "")
 
-WINDOWS = Option("do:windows", "Janelas", "\ue7c4", menu="windows")
-ACTIONS = Option("do:actions", "Ações", "\ue945", menu="actions")
-SPEAK = Option("do:listen", "Falar", "\ue720", menu="listen")
-DICTATE = Option("act:dictate", "Ditar", "\ue720")
-BUTTONS = Option("do:labels", "Botões", "\ue8b0", menu="labels")
-QUICK = Option("do:quick", "Central", "\ue9e9", menu="quick")
-LAYOUTS = Option("do:layouts", "Arranjos", "\ue8a9", menu="layouts")
-COPY = Option("key:ctrl+c", "Copiar", "\ue8c8")
-PASTE = Option("key:ctrl+v", "Colar", "\ue77f")
-UNDO = Option("key:ctrl+z", "Desfazer", "\ue7a7")
+WINDOWS = Option("do:windows", "Janelas", "windows", menu="windows")
+ACTIONS = Option("do:actions", "Ações", "actions", menu="actions")
+SPEAK = Option("do:listen", "Falar", "mic", menu="listen")
+DICTATE = Option("act:dictate", "Ditar", "mic")
+BUTTONS = Option("do:labels", "Botões", "labels", menu="labels")
+QUICK = Option("do:quick", "Central", "sliders", menu="quick")
+LAYOUTS = Option("do:layouts", "Arranjos", "layout", menu="layouts")
+COPY = Option("key:ctrl+c", "Copiar", "copy")
+PASTE = Option("key:ctrl+v", "Colar", "paste")
+UNDO = Option("key:ctrl+z", "Desfazer", "undo")
 
 QUICK_MENU = (
-    Option("act:volume_up", "Mais volume", "\ue995", repeat=0.12),
-    Option("key:media_next", "Próxima", "\ue893"),
-    Option("act:play_pause", "Tocar ou pausar", "\ue768"),
-    Option("key:win+a", "Wi-Fi e brilho", "\ue701"),
-    Option("act:volume_down", "Menos volume", "\ue993", repeat=0.12),
-    Option("key:win+n", "Notificações", "\ue91c"),
-    Option("key:media_prev", "Anterior", "\ue892"),
-    Option("key:mute", "Sem som", "\ue74f"),
+    Option("act:volume_up", "Mais volume", "volume_up", repeat=0.12),
+    Option("key:media_next", "Próxima", "next"),
+    Option("act:play_pause", "Tocar ou pausar", "play"),
+    Option("key:win+a", "Wi-Fi e brilho", "wifi"),
+    Option("act:volume_down", "Menos volume", "volume_down", repeat=0.12),
+    Option("key:win+n", "Notificações", "bell"),
+    Option("key:media_prev", "Anterior", "prev"),
+    Option("key:mute", "Sem som", "mute"),
 )
 BY_SCENE = {
     Scene.BROWSER: (
-        Option("key:ctrl+t", "Nova aba", "\ue710"),
-        Option("key:ctrl+w", "Fechar aba", "\ue711"),
+        Option("key:ctrl+t", "Nova aba", "plus"),
+        Option("key:ctrl+w", "Fechar aba", "close"),
     ),
     Scene.VIDEO: (
-        Option("key:f", "Tela cheia", "\ue740"),
-        Option("key:esc", "Sair", "\ue711"),
+        Option("key:f", "Tela cheia", "expand"),
+        Option("key:esc", "Sair", "close"),
     ),
 }
 ELSEWHERE = (
-    Option("key:ctrl+s", "Salvar", "\ue74e"),
-    Option("key:win+v", "Bandeja", "\uf0e3"),  # tudo o que foi copiado
+    Option("key:ctrl+s", "Salvar", "save"),
+    Option("key:win+v", "Bandeja", "tray"),  # tudo o que foi copiado
 )
 
 
@@ -69,8 +69,8 @@ def action_menu(context: Context) -> tuple[Option, ...]:
 def layout_menu(names: Sequence[str]) -> tuple[Option, ...]:
     ring = [EMPTY] * 8
     for slot, name in zip((UP, RIGHT, DOWN, UP_RIGHT, DOWN_RIGHT, UP_LEFT), names, strict=False):
-        ring[slot] = Option(f"layout:{name}", name, "\ue8a9")
-    ring[LEFT] = Option("do:save-layout", "Guardar este", "\ue74e")
+        ring[slot] = Option(f"layout:{name}", name, "layout")
+    ring[LEFT] = Option("do:save-layout", "Guardar este", "save")
     return tuple(ring)
 
 

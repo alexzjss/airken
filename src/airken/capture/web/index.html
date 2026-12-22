@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0b0d10">
+  <meta name="theme-color" content="#070d13">
   <!-- Sem "web-app-capable": o ícone abre no navegador, onde a exceção do certificado
        e a permissão da câmera já valem; no modo app do iOS as duas costumam falhar. -->
   <meta name="apple-mobile-web-app-title" content="airken">
@@ -17,7 +17,14 @@
 <body>
   <main>
     <header>
-      <span class="brand">airken</span>
+      <span class="brand">
+        <svg viewBox="0 0 100 100" fill="none" stroke="#5ad4ff" stroke-linecap="round" aria-hidden="true">
+          <circle cx="50" cy="50" r="46" stroke-width="2.5" opacity="0.55"/>
+          <path d="M39.3 21.7A30.3 30.3 0 0 1 78.3 60.7M60.7 78.3A30.3 30.3 0 0 1 21.7 39.3" stroke-width="9"/>
+          <circle cx="50" cy="50" r="8" fill="#e8edf2" stroke="none"/>
+        </svg>
+        airken
+      </span>
       <div id="state" class="state idle" role="status" aria-live="polite">
         <span class="dot" aria-hidden="true"></span><span id="state-text">Pronto</span>
       </div>
