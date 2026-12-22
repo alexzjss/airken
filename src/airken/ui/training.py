@@ -28,7 +28,13 @@ STEPS = (
     ("middle", "Médio", "Junte o polegar e o dedo médio"),
     ("scroll", "Rolagem", "Estenda dois dedos juntos"),
 )
-ACTIVE = {step for step, _, _ in STEPS}
+COMFORT = (
+    ("still", "Parada", "Aponte e segure a mão parada"),
+    ("wide", "De lado a lado", "Leve a mão de um lado ao outro"),
+    ("light", "Toque leve", "Toque o polegar no indicador de leve"),
+)
+COURSES = {"train": ("TREINO DOS SEUS GESTOS", STEPS), "comfort": ("TESTE DE CONFORTO", COMFORT)}
+ACTIVE = {step for _, steps in COURSES.values() for step, _, _ in steps}
 CLOSE_AFTER_MS = 4000
 
 # Poses em uma caixa de 100 x 100, palma para a câmera. Cada dedo é uma linha da base à
@@ -61,6 +67,7 @@ POSES = {
         "touch": None,
     },
 }
+POSES |= {"still": POSES["relax"], "wide": POSES["relax"], "light": POSES["pinch"]}
 FINGER_WIDTH = 10.5
 
 
@@ -111,6 +118,11 @@ def draw_hand(
         for y, d in ((12, 1), (46, -1)):
             tip = QPointF(x, y)
             painter.drawPolyline([QPointF(x - 6, y + 7 * d), tip, QPointF(x + 6, y + 7 * d)])
+    if pose == "wide":  # vai e volta
+        painter.drawLine(QPointF(8, 104), QPointF(92, 104))
+        for x, d in ((8, 1), (92, -1)):
+            tip = QPointF(x, 104)
+            painter.drawPolyline([QPointF(x + 7 * d, 98), tip, QPointF(x + 7 * d, 110)])
     painter.restore()
 
 
@@ -201,21 +213,20 @@ class TrainingView(QFrame):
         column.setContentsMargins(18, 14, 18, 16)
         column.setSpacing(10)
         head = QHBoxLayout()
-        title = QLabel("TREINO DOS SEUS GESTOS")
-        title.setProperty("role", "section")
-        head.addWidget(title)
+        self.title = QLabel()
+        self.title.setProperty("role", "section")
+        head.addWidget(self.title)
         head.addStretch(1)
         self.counter = QLabel()
         self.counter.setProperty("role", "section")
         head.addWidget(self.counter)
         column.addLayout(head)
 
-        tiles = QHBoxLayout()
-        tiles.setSpacing(8)
-        self.tiles = [StepTile(step, name, i) for i, (step, name, _) in enumerate(STEPS, 1)]
-        for tile in self.tiles:
-            tiles.addWidget(tile)
-        column.addLayout(tiles)
+        self._row = QHBoxLayout()
+        self._row.setSpacing(8)
+        self.tiles: list[StepTile] = []
+        self.set_course("train")
+        column.addLayout(self._row)
 
         self.pose = PoseView()
         column.addWidget(self.pose, 1)
@@ -247,13 +258,26 @@ class TrainingView(QFrame):
         buttons.addStretch(1)
         column.addLayout(buttons)
 
+    def set_course(self, course: str) -> None:
+        """ "train" ensina a pinça; "comfort" escolhe os ajustes de conforto."""
+        self.course = course
+        title, self.steps = COURSES[course]
+        self.title.setText(title)
+        for tile in self.tiles:
+            self._row.removeWidget(tile)
+            tile.hide()
+            tile.deleteLater()
+        self.tiles = [StepTile(step, name, i) for i, (step, name, _) in enumerate(self.steps, 1)]
+        for tile in self.tiles:
+            self._row.addWidget(tile)
+
     @property
     def active(self) -> bool:
         return self.step in ACTIVE
 
     def set_training(self, step: str, progress: float, message: str) -> None:
         changed, self.step = step != self.step, step
-        order = [name for name, _, _ in STEPS]
+        order = [name for name, _, _ in self.steps]
         index = order.index(step) if step in order else len(order) if step == "done" else -1
         for i, tile in enumerate(self.tiles):
             tile.set_state("done" if i < index else "current" if i == index else "next")
@@ -261,7 +285,7 @@ class TrainingView(QFrame):
         fallback = {
             "done": "Pronto! O airken aprendeu a sua mão.",
             "failed": "Não deu para aprender desta vez.",
-            **{name: text for name, _, text in STEPS},
+            **{name: text for name, _, text in self.steps},
         }
         self.message.setText(message or fallback.get(step, ""))
         self.pose.step = step

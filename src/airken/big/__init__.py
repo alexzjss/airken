@@ -14,12 +14,14 @@ from typing import Literal
 from airken.big.body import Body, wrists
 from airken.big.hands import look
 from airken.big.head import DRAGGING, Head
+from airken.big.nod import HeadPointer
 from airken.big.palm import PalmGestures
+from airken.big.people import People
 from airken.big.two_hands import TwoHands
 from airken.config import BigConfig
 from airken.types import Action, BodyFrame, Command, Hand, HandFrame, Mode, Shortcut
 
-__all__ = ["BigGestures", "BigOutput"]
+__all__ = ["BigGestures", "BigOutput", "HeadPointer", "People"]
 
 STALE = 0.5
 ASPECT_CHANGE = 0.02

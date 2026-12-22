@@ -52,6 +52,7 @@
         <button id="send-file" class="secondary" type="button">Arquivo</button>
         <button id="send-scan" class="secondary" type="button">Papel</button>
       </div>
+      <button id="open-pad" class="secondary" type="button">Usar como mouse e teclado</button>
       <input id="file" type="file" multiple hidden>
       <input id="photo" type="file" accept="image/*" capture="environment" hidden>
       <p id="sent" class="hint" role="status" hidden></p>
@@ -68,6 +69,49 @@
     <span id="dim-info"></span>
     <span>Toque para voltar</span>
   </button>
+  <section id="pad" class="pad" aria-label="Controle do PC" hidden>
+    <div id="surface" class="surface">
+      <p id="pad-state" role="status"></p>
+    </div>
+    <div class="pad-side">
+      <div class="row">
+        <button class="secondary" type="button" data-click="left">Esquerdo</button>
+        <button class="secondary" type="button" data-click="right">Direito</button>
+      </div>
+      <div id="keys-text" class="keys-text" hidden>
+        <input id="typing" type="text" placeholder="Digite aqui e sai no PC" aria-label="Texto para o PC"
+          autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
+      </div>
+      <div id="keys-media" class="keys six">
+          <button type="button" data-key="media_prev" aria-label="Faixa anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6v12l-8-6zM7 6v12"/></svg></button>
+          <button type="button" data-key="play_pause" aria-label="Tocar ou pausar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6v12l8-6zM17 6v12M20 6v12"/></svg></button>
+          <button type="button" data-key="media_next" aria-label="Próxima faixa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6v12l8-6zM17 6v12"/></svg></button>
+          <button type="button" data-key="mute" aria-label="Mudo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l5 4V6L7 10zM16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+          <button type="button" data-key="volume_down" aria-label="Abaixar o volume" data-repeat><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l5 4V6L7 10zM16 12h5"/></svg></button>
+          <button type="button" data-key="volume_up" aria-label="Aumentar o volume" data-repeat><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l5 4V6L7 10zM16 12h5M18.5 9.5v5"/></svg></button>
+      </div>
+      <div id="keys-more" class="keys" hidden>
+          <button type="button" data-key="esc" aria-label="Esc">Esc</button>
+          <button type="button" data-key="up" aria-label="Seta para cima" data-repeat><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+          <button type="button" data-key="tab" aria-label="Tab">Tab</button>
+          <button type="button" data-key="alt+tab" aria-label="Trocar de janela">Janela</button>
+          <button type="button" data-key="left" aria-label="Seta para a esquerda" data-repeat><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+          <button type="button" data-key="down" aria-label="Seta para baixo" data-repeat><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+          <button type="button" data-key="right" aria-label="Seta para a direita" data-repeat><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+          <button type="button" data-key="win" aria-label="Menu Iniciar">Iniciar</button>
+          <button type="button" data-key="back" aria-label="Apagar" data-repeat>Apagar</button>
+          <button type="button" data-key="space" aria-label="Espaço">Espaço</button>
+          <button type="button" data-key="enter" aria-label="Enter">Enter</button>
+          <button type="button" data-key="alt+left" aria-label="Voltar uma página">Voltar</button>
+      </div>
+      <div class="tabs">
+        <button type="button" data-tab="media" aria-pressed="true">Mídia</button>
+        <button type="button" data-tab="more" aria-pressed="false">Teclas</button>
+        <button type="button" data-tab="text" aria-pressed="false">Texto</button>
+        <button id="close-pad" type="button">Fechar</button>
+      </div>
+    </div>
+  </section>
   <dialog id="writer">
     <label for="text">Texto ou link para o PC</label>
     <textarea id="text" rows="5"></textarea>
@@ -78,5 +122,6 @@
   </dialog>
   <script src="app.js"></script>
   <script src="items.js"></script>
+  <script src="pad.js"></script>
 </body>
 </html>

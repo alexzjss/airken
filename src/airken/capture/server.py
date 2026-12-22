@@ -30,6 +30,7 @@ PAGES = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
     "/items.js": ("items.js", "text/javascript"),
+    "/pad.js": ("pad.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/icon.png": ("icon.png", "image/png"),
@@ -63,6 +64,11 @@ MAX_TEXT = 1024 * 1024
 MAX_PHOTO = 40 * 1024 * 1024
 MAX_OUTBOX = 8
 
+MAX_PADS = 2  # celulares controlando ao mesmo tempo
+PAD_BYTES = 4096
+PAD_RATE = 400  # mensagens por segundo; um dedo rápido manda umas 120
+PAD_LOGIN = 5.0  # s para dizer o token
+
 WAITING = "Aguardando o celular. Leia o QR code."
 
 
@@ -76,10 +82,16 @@ class CaptureServer:
         on_status: Callable[[CaptureStatus], None],
         on_item: Callable[[str, str, bytes | Path], None] = lambda kind, name, data: None,
         downloads: Path | None = None,
+        on_pad: Callable[[object], bool] = lambda message: False,
+        on_pad_gone: Callable[[], None] = lambda: None,
     ) -> None:
         # ``on_item`` recebe ("text", "", bytes), ("scan", nome, bytes) ou ("file", nome, caminho)
         self._on_item = on_item
         self._downloads = downloads
+        # O celular como controle: cada mensagem da página, e o aviso de que ela se foi
+        self._on_pad, self._on_pad_gone = on_pad, on_pad_gone
+        self._pads: set[web.WebSocketResponse] = set()
+        self._pad = False
         self._outbox: tuple[Item, ...] = ()  # só o que a pessoa mandou para o celular
         self._outbox_revision = 0
         self._config = config
@@ -135,6 +147,25 @@ class CaptureServer:
         self._outbox = (item, *rest)[:MAX_OUTBOX]
         return True
 
+    def allow_pad(self, allowed: bool) -> None:
+        """Liga ou desliga o controle pelo celular; desligar derruba quem está usando."""
+        self._pad = allowed
+        if not allowed:
+            self.drop_pads()
+
+    def drop_pads(self) -> None:
+        loop = self._loop
+        if loop is None:
+            return
+        try:
+            loop.call_soon_threadsafe(lambda: loop.create_task(self._close_pads()))
+        except RuntimeError:  # o loop já fechou
+            pass
+
+    async def _close_pads(self) -> None:
+        for pad in tuple(self._pads):
+            await pad.close(code=4000)
+
     def rest(self, resting: bool) -> None:
         """Pede ao celular poucos quadros (ou todos): sem mão à vista, a bateria agradece."""
         self._resting = resting
@@ -154,6 +185,7 @@ class CaptureServer:
     async def _forget(self) -> None:
         self._outbox = ()
         self._outbox_revision += 1
+        await self._close_pads()
         async with self._offer_lock:
             await self._drop_session()
             if self._status.url:
@@ -278,6 +310,7 @@ class CaptureServer:
         finally:
             if monitor:
                 monitor.cancel()
+            await self._close_pads()
             await self._drop_session()
             await runner.cleanup()
             converter.close()
@@ -376,6 +409,7 @@ class CaptureServer:
         app.router.add_get("/api/status", self._get_status)
         app.router.add_post("/api/offer", self._post_offer)
         app.router.add_post("/api/inbox", self._post_inbox)
+        app.router.add_get("/api/pad", self._get_pad)
         app.router.add_get("/api/outbox", self._get_outbox)
         app.router.add_get(r"/api/outbox/{id:\d+}", self._get_item)
         return app
@@ -391,20 +425,28 @@ class CaptureServer:
             raise web.HTTPForbidden(text="somente na rede local")
         return await handler(request)
 
-    def _authorize(self, request: web.Request) -> None:
+    def _check_tries(self, request: web.Request) -> list[float]:
         client, now = request.remote or "", time.monotonic()
         recent = [t for t in self._failures.get(client, ()) if now - t < FAILURE_WINDOW]
         if len(recent) >= MAX_FAILURES:
             raise web.HTTPTooManyRequests(text="muitas tentativas; espere um minuto")
+        return recent
+
+    def _failed(self, request: web.Request) -> None:
+        recent = self._check_tries(request)
+        if len(self._failures) > 256:
+            self._failures.clear()
+        self._failures[request.remote or ""] = [*recent, time.monotonic()]
+
+    def _authorize(self, request: web.Request) -> None:
+        self._check_tries(request)
         header = request.headers.get("X-Airken-Token")
         # O cookie só vale junto do cabeçalho próprio, que outro site não consegue enviar.
         if header is not None and (
             self._pairing.matches(header) or self._pairing.matches(request.cookies.get(COOKIE, ""))
         ):
             return
-        if len(self._failures) > 256:
-            self._failures.clear()
-        self._failures[client] = [*recent, now]
+        self._failed(request)
         raise web.HTTPForbidden(text="token inválido")
 
     async def _page(self, request: web.Request) -> web.Response:
@@ -436,6 +478,52 @@ class CaptureServer:
         self._authorize(request)
         session = self._session.id if self._session else None
         return web.json_response({"session": session, "outbox": self._outbox_revision})
+
+    # --- celular como controle ---
+
+    async def _get_pad(self, request: web.Request) -> web.WebSocketResponse:
+        """O navegador não deixa pôr cabeçalhos num WebSocket: a origem é conferida e o token
+        vem na primeira mensagem."""
+        if request.headers.get("Origin") != f"https://{request.host}":
+            raise web.HTTPForbidden(text="origem desconhecida")
+        self._check_tries(request)
+        pad = web.WebSocketResponse(max_msg_size=PAD_BYTES, heartbeat=5.0)
+        await pad.prepare(request)
+        try:
+            token = await pad.receive_str(timeout=PAD_LOGIN)
+        except (TimeoutError, TypeError):
+            await pad.close(code=4003)
+            return pad
+        if not self._pairing.matches(token):
+            self._failed(request)
+            await pad.close(code=4003)
+            return pad
+        if not self._pad or len(self._pads) >= MAX_PADS:
+            await pad.close(code=4001 if not self._pad else 4002)
+            return pad
+        self._pads.add(pad)
+        try:
+            await pad.send_str("ok")
+            mark, count = time.monotonic(), 0
+            async for message in pad:
+                if message.type is not web.WSMsgType.TEXT:
+                    break
+                now = time.monotonic()
+                if now - mark >= 1.0:
+                    mark, count = now, 0
+                count += 1
+                if count > PAD_RATE:
+                    continue
+                try:
+                    data = json.loads(message.data)
+                except ValueError:
+                    continue
+                if self._pad:
+                    self._on_pad(data)
+        finally:
+            self._pads.discard(pad)
+            self._on_pad_gone()
+        return pad
 
     # --- itens ---
 

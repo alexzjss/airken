@@ -22,6 +22,7 @@ SAME_POSE, POSE_COST, POSE_CHANGED = (
     3.0,
     0.25,
 )  # extensão; passado com os outros dedos em outra pose conta menos
+EASED, EASED_LEVEL = 0.35, 0.22  # quanto a mão cansada precisa de menos
 HALF = 0.45  # quanto do fechamento o quadro anterior precisa ter visto
 AGAIN = 0.65  # segundo toque de um duplo clique: os dedos mal se afastam
 
@@ -34,6 +35,7 @@ class PinchTracker:
     def clear(self) -> None:
         """Esquece o passado: a próxima pinça precisa de um novo fechamento."""
         self._samples.clear()
+        self._ease = 1.0
         self.score = self._before = 0.0  # score >= 1: fechou
         self.peak = 0.0  # distância antes de fechar
         self.onset = 0.0  # instante em que os dedos começaram a fechar
@@ -48,8 +50,10 @@ class PinchTracker:
         closed: float,
         rush: float,
         again: bool,
+        ease: float = 0.0,
     ) -> None:
-        """``finger``, ``others``: extensão do dedo que pinça e dos demais.
+        """``ease`` 0..1: aceita fechar pela metade.
+        ``finger``, ``others``: extensão do dedo que pinça e dos demais.
         ``rush`` 0..1: mão correndo."""
         self._samples.append((t, gap, others))
         while self._samples[0][0] < t - WINDOW:
@@ -59,9 +63,11 @@ class PinchTracker:
         # Mudar de pose (abrir a mão, passar a apontar) também aproxima o polegar. Se os
         # outros dedos mexeram junto, só conta um contato de verdade com o dedo dobrado:
         # quem passa a apontar encosta o polegar com o indicador esticado.
+        self._ease = 1.0 - EASED * ease
         x, y, z = others
         changes = [max(abs(a - x), abs(b - y), abs(c - z)) for _, _, (a, b, c) in self._samples]
-        level = LEVEL + (LEVEL_STRICT - LEVEL) * rush
+        level = LEVEL + EASED_LEVEL * ease
+        level += (LEVEL_STRICT - level) * rush
         costs = [POSE_COST * max(0.0, c - SAME_POSE) for c in changes]
         easy = self._measure(t, gap, span, closed + level * span, again, costs)
         best = easy
@@ -84,7 +90,7 @@ class PinchTracker:
             for (s, g, _), cost in zip(self._samples, costs, strict=True)
         ]
         peak = max(values)
-        ease = AGAIN if again else 1.0
+        ease = (AGAIN if again else 1.0) * self._ease
         drop = peak - gap
         room = 1.0 if gap <= limit else drop / max(peak - limit, 1e-9)
         need = max(NEED * span, NEED_MIN) * ease

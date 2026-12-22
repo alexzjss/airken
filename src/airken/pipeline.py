@@ -14,10 +14,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
-from airken.big import BigGestures
+from airken.big import BigGestures, HeadPointer, People
 from airken.big.gaze import Gaze
-from airken.config import BigConfig, GestureConfig
+from airken.config import BigConfig, ComfortConfig, GestureConfig
 from airken.context import ContextMapper
+from airken.gestures.comfort import ComfortTest
 from airken.gestures.desk import Desk
 from airken.gestures.engine import GestureEngine
 from airken.gestures.habit import Habit
@@ -63,6 +64,7 @@ GLANCE_FAR = 0.3
 TAPS = ("tap_index", "tap_middle", "tap_ring", "tap_pinky")
 LOOK_PAUSE, LOOK_WAIT = 0.35, 1.5  # s sem tecla para mudar o foco; s que o olhar espera por isso
 REST_AFTER, REST_PERIOD = 6.0, 0.075  # s sem mão até descansar; s entre olhadas descansando
+MANY_HANDS = 4  # as de duas pessoas
 TYPING_PAUSE = 0.6  # s sem tecla nem mouse antes de aceitar a mão
 
 
@@ -139,6 +141,7 @@ class Pipeline:
         mine: Mine | None = None,
         on_rest: Callable[[bool], None] = lambda resting: None,
         economy: Callable[[], bool] = lambda: False,
+        comfort: ComfortConfig | None = None,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
@@ -155,6 +158,11 @@ class Pipeline:
         self._idle_seconds = idle_seconds
         self._stage = stage
         self._reach = Reach()
+        self._comfort = comfort or ComfortConfig()
+        self._head = HeadPointer()
+        self._people = People()
+        self._own_body: BodyFrame | None = None  # só o de quem manda, se há mais gente
+        self._hand_state = EngineState()  # o do motor fino, sem a cabeça por cima
         self._poses = Poses()
         self._on_pose = on_pose
         self._hints = hints
@@ -241,7 +249,7 @@ class Pipeline:
 
     def set_screen_aspect(self, aspect: float) -> None:
         with self._control:
-            self._engine.screen_aspect = aspect
+            self._engine.screen_aspect = self._head.aspect = aspect
             if self._stage is not None:
                 self._stage.aspect = aspect
 
@@ -261,10 +269,11 @@ class Pipeline:
             self._big.recenter()
             self._publish(paused=False, side=None)
 
-    def start_training(self) -> None:
+    def start_training(self, comfort: bool = False) -> None:
         self.set_enabled(False)
         with self._control:
-            self._training = TrainingSession(self._config)
+            session = ComfortTest if comfort else TrainingSession
+            self._training = session(self._config)
             self._publish(training=None)
 
     def cancel_training(self) -> None:
@@ -317,7 +326,7 @@ class Pipeline:
 
     def _step(self, tracker: Tracker, frame: Frame | None) -> None:
         if frame is None:
-            output = self._apply(self._tick)
+            output = self._apply(lambda: self._with_head(self._tick(), None))
             if output.commands and self._recorder is not None and not self._typing:
                 names = [type(command).__name__ for command in output.commands]
                 self._recorder.event("tick", {"commands": names})
@@ -336,10 +345,12 @@ class Pipeline:
             self._body.submit(frame)
         support = self._stage is not None and self._stage.config.support
         count = 2 if self._big_config.two_hands or support else 1
+        if self._comfort.owner:
+            count = MANY_HANDS
         if count != self._asked_hands:  # só na mudança: cada pedido pode recriar o modelo
             self._asked_hands = count
             tracker.set_num_hands(count)
-        hands = tracker.process(frame)
+        hands = self._only_owner(tracker.process(frame))
         if hands.hands:
             self._seen_t = frame.t_recv
             self._rest(False)
@@ -386,7 +397,8 @@ class Pipeline:
         """Verdadeiro se esta imagem pode ser pulada: ninguém mostra a mão há um tempo."""
         recording = self._recorder is not None and self._recorder.active
         teaching = self._training is not None or self._practice is not None
-        if busy or recording or teaching or not self._economy():
+        head = self._head_on and self._enabled
+        if busy or recording or teaching or head or not self._economy():
             self._seen_t = t
         self._rest(t - self._seen_t > REST_AFTER)
         if self._resting and t - self._looked_at < REST_PERIOD:
@@ -410,6 +422,10 @@ class Pipeline:
                 self._desk.reset()
                 self._support.reset()
                 self._gaze.reset()
+                self._head.reset()
+                self._head.asleep = False
+                self._people.reset()
+                self._hand_state = EngineState()
                 self._captured = False
                 self._desktop.release_all()
                 self._publish(**IDLE_VIEW)
@@ -457,6 +473,8 @@ class Pipeline:
 
     def _body_for(self, hands: HandFrame) -> BodyFrame | None:
         body = self._body.latest() if self._body else None
+        if body is not None and self._comfort.owner:
+            body = self._own_body
         if body is None or hands.t - body.t > BODY_MAX_AGE:
             return None
         return body if abs(body.aspect / hands.aspect - 1) <= ASPECT_CHANGE else None
@@ -506,12 +524,22 @@ class Pipeline:
         return label
 
     def _advance(self, hands: HandFrame) -> EngineOutput:
+        return self._with_head(self._by_hand(hands), hands)
+
+    def _by_hand(self, hands: HandFrame) -> EngineOutput:
         """Gestos grandes têm preferência; sem eles, o quadro segue para o motor fino."""
-        state = self._snapshot.state
+        state = self._hand_state
         body = self._body_for(hands)
-        if self._practice is None:
+        if self._head_on:
+            # Virar o rosto é mover o cursor, não olhar para fora nem trocar de janela
+            body = replace(body, face=None) if body is not None else None
+        elif self._practice is None:
             self._look(hands.t, body, state)
-        if state.mode in (Mode.IDLE, Mode.ARMING) and self._idle_seconds() < TYPING_PAUSE:
+        if self._people.passed or self._people.passing > 0.25:
+            return self._hand_over(hands)
+        idle = state.mode in (Mode.IDLE, Mode.ARMING)
+        # Para o Windows, o cursor que a cabeça move também é alguém usando o mouse
+        if idle and not self._head_on and self._idle_seconds() < TYPING_PAUSE:
             # Mãos no teclado ou no mouse: quem está usando o PC de verdade tem a vez.
             self._engine.reset()
             self._big.update(HandFrame(hands.seq, hands.t, hands.aspect), None, Mode.IDLE, None)
@@ -571,6 +599,64 @@ class Pipeline:
         else:
             fine = EngineOutput(state)
         return EngineOutput(fine.state, (*fine.commands, *big.commands))
+
+    @property
+    def _head_on(self) -> bool:
+        return self._comfort.head != "off" and self._body is not None and self._practice is None
+
+    def _with_head(self, output: EngineOutput, hands: HandFrame | None) -> EngineOutput:
+        """A cabeça leva o cursor; a mão, se estiver ativa, só clica, rola e escolhe."""
+        self._hand_state = output.state
+        self._engine.anchored = self._head_on
+        if not self._head_on:
+            return output
+        head, mode = self._head, output.state.mode
+        body = self._body_for(hands) if hands is not None else None
+        busy = mode in (Mode.SCROLLING, Mode.CHOOSING, Mode.GRABBING, Mode.CLOSING)
+        dragging = mode is Mode.PINCHING
+        moves: tuple[Command, ...] = ()
+        if not busy:
+            moves = head.update(
+                body,
+                self._pointer(),
+                self._comfort.head_speed,
+                clicks=self._comfort.head == "blink" and not dragging,
+                steady=self._engine.config.steady,
+            )
+        if head.xy is None:
+            return output
+        if mode in (Mode.IDLE, Mode.ARMING):
+            self._engine.start = head.xy
+            state = EngineState(Mode.POINTING, head.xy) if mode is Mode.IDLE else output.state
+        else:
+            if moves:
+                self._engine.jump(*head.xy)
+            state = output.state if busy else replace(output.state, cursor=head.xy)
+        # O motor repete a posição dele a cada quadro; quem diz onde o cursor está é a cabeça
+        kept = tuple(c for c in output.commands if not isinstance(c, MoveTo))
+        return EngineOutput(state, (*moves, *kept))
+
+    def _only_owner(self, hands: HandFrame) -> HandFrame:
+        """Com mais gente na imagem, o resto do programa nem fica sabendo das outras mãos."""
+        if not self._comfort.owner or self._body is None:
+            return hands
+        acting = self._engine.hand if self._hand_state.mode is not Mode.ARMING else None
+        hands, self._own_body = self._people.update(hands, self._body.latest(), acting)
+        self._body.owner = self._people.head
+        return hands
+
+    def _hand_over(self, hands: HandFrame) -> EngineOutput:
+        """As duas palmas à mostra: nada age até a vez passar, e aí a outra pessoa assume."""
+        if self._people.passed:
+            self._engine.reset()
+            self._big.reset()
+            self._captured = False
+            self._publish(label="Controle passado")
+            return EngineOutput(EngineState(), (ReleaseAll(),))
+        first, self._captured = not self._captured, True
+        self._hands_t, self._starved = hands.t, False
+        self._publish(label="Passando o controle…")
+        return self._engine.suspend(hands.t) if first else self._engine.hold(hands.t)
 
     def _judged(self, commands: Sequence[Command]) -> Sequence[Command]:
         """Com um menu aberto, petelecos de ida e volta são escolha, não engano."""

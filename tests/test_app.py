@@ -369,3 +369,33 @@ def test_aparencia_vale_na_hora(app):
     assert app.stage.size == 1.3
     app.panel.custom_page.look.reset.click()
     assert app.stage.size == 1.0
+
+
+def test_conforto_liga_e_o_f8_solta_o_celular(app, monkeypatch):
+    read, dropped = [], []
+    monkeypatch.setattr(app.body, "set_reading", lambda *a: read.append(a))
+    monkeypatch.setattr(app.capture, "drop_pads", lambda: dropped.append(1))
+    page = app.panel.custom_page.comfort
+    assert not app.remote.enabled  # controlar pelo celular só depois de pedir
+    page.phone.click()
+    page.owner.click()
+    page.head.setCurrentIndex(1)
+    page.head.activated.emit(1)
+    pump(lambda: app.remote.enabled and read[-1:] == [(True, 3)])
+    assert app._needs_face() and app._needs_pose()
+    app._on_hotkey()
+    assert dropped
+    page.phone.click()
+    pump(lambda: not app.remote.enabled)
+
+
+def test_o_teste_de_conforto_ajusta_a_mao_sem_esquecer_o_habito(app, monkeypatch):
+    from airken.gestures import TrainingStatus
+
+    forgot = []
+    monkeypatch.setattr(app.habit, "forget", lambda: forgot.append(1))
+    profile = {"steady": 0.5, "reach": 0.6, "ease": 0.0, "control_side": "left"}
+    app._on_training(TrainingStatus("done", 1.0, "", profile))
+    gestures = app.config.gestures
+    assert (gestures.steady, gestures.reach, gestures.control_side) == (0.5, 0.6, "left")
+    assert not forgot and app.panel.custom_page.comfort.steady.value() == 50

@@ -212,6 +212,7 @@ def _frame(role: str) -> QFrame:
 class ControlPanel(QMainWindow):
     control_toggled = Signal(bool)
     training_requested = Signal()
+    comfort_requested = Signal()  # o teste rápido, na mesma tela do treino
     training_cancelled = Signal()
     record_toggled = Signal(bool)
     mark_requested = Signal()
@@ -277,6 +278,8 @@ class ControlPanel(QMainWindow):
         self.custom_page = CustomPage(self.config, mine, shell)
         self.custom_page.closed.connect(lambda: self.show_custom(False))
         self.custom_page.look.changed.connect(self._on_look)
+        self.custom_page.comfort.changed.connect(self._changed)
+        self.custom_page.comfort.test_requested.connect(lambda: self._start_training("comfort"))
         self.custom_page.macros.run_requested.connect(self.macro_requested)
         self.custom_page.macros.record_toggled.connect(self.macro_record_toggled)
         self.custom_page.macros.removed.connect(self._on_macro_removed)
@@ -287,14 +290,14 @@ class ControlPanel(QMainWindow):
         self.views = QStackedWidget()
         for view in (self.body, self.gestures_page, self.custom_page, self.setup):
             self.views.addWidget(view)
-        self.train_button.clicked.connect(self.training_requested)
+        self.train_button.clicked.connect(lambda: self._start_training("train"))
         self.latency_button.clicked.connect(self.latency_test_requested)
         record = self.dock.record
         record.record_toggled.connect(self.record_toggled)
         record.mark_requested.connect(self.mark_requested)
         record.open_requested.connect(self.open_recordings_requested)
         self.training.cancel_requested.connect(self._cancel_training)
-        self.training.retry_requested.connect(self.training_requested)
+        self.training.retry_requested.connect(lambda: self._start_training(self.training.course))
         self.training.closed.connect(self._close_training)
         layout.addWidget(self.views, 1)
         self.setCentralWidget(root)
@@ -722,6 +725,7 @@ class ControlPanel(QMainWindow):
             control.blockSignals(False)
             self.slider_values[name].setText(text(control.value() / scale))
         self.gestures_page.reload()
+        self.custom_page.comfort.reload()
         for name, section, *_ in SWITCHES:
             value = getattr(getattr(self.config, section), name)
             self.shortcut_switches[name].setChecked(value)
@@ -871,7 +875,7 @@ class ControlPanel(QMainWindow):
         if step == "connect" and self._phase == "streaming":
             self.setup.go("place")
         elif step == "train":
-            self.training_requested.emit()
+            self._start_training("train")
 
     def _on_setup_finished(self) -> None:
         if self._training:
@@ -896,10 +900,21 @@ class ControlPanel(QMainWindow):
         self.switch.setEnabled(ready or self.switch.isChecked())
         self.switch.setToolTip("" if ready else "Conecte o celular para ligar o controle")
         self.train_button.setEnabled(ready)
+        self.custom_page.comfort.set_ready(ready)
         self.latency_button.setEnabled(ready)
         self.record_button.setEnabled(ready)
         self.recording_box.setVisible(self.dock.record.active and not streaming)
         self._update_badge()
+
+    def _start_training(self, course: str) -> None:
+        self.training.set_course(course)
+        if course == "comfort":
+            self.custom_page.comfort.remember()
+            if not self.setup.step:
+                self.views.setCurrentWidget(self.body)
+            self.comfort_requested.emit()
+        else:
+            self.training_requested.emit()
 
     def set_training(self, step: str, progress: float, message: str) -> None:
         if not step:
@@ -924,6 +939,8 @@ class ControlPanel(QMainWindow):
         self.training.reset()
         self._show_training(False)
         self.reload_config()
+        if not self.setup.step:
+            self.views.setCurrentWidget(self._page_shown)  # o teste de conforto veio de lá
         if self.setup.step == "train" and self._phase == "streaming":
             self.setup.go("practice")
 

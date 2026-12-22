@@ -50,6 +50,9 @@ class Face:
     x: float  # centro do rosto, imagem espelhada
     y: float
     size: float  # altura do rosto em alturas de imagem
+    # 0..1, só lidos quando a cabeça move o cursor
+    blink: float = 0.0  # os dois olhos fechados
+    mouth: float = 0.0  # boca aberta
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -62,6 +65,7 @@ class BodyFrame:
     # float32 (33, 3) do MediaPipe Pose: x, y espelhados e visibilidade. Os índices seguem o
     # corpo real do usuário (11 = ombro esquerdo dele).
     pose: np.ndarray | None = None
+    people: tuple[np.ndarray, ...] = ()  # todos os corpos à vista, quando se pediu mais de um
 
 
 class Mode(Enum):

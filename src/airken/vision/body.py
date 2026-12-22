@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import cv2  # vem junto com o mediapipe
@@ -30,6 +31,7 @@ _MAX_FAILURES = 3  # inferências seguidas com erro antes de desistir do modelo
 _HEAD_MAX_AGE_S = 1.0  # por quanto tempo a cabeça vista pelo corpo ainda orienta o recorte
 _DARK = 12  # brilho médio (0 a 255) de uma câmera tapada ou sem luz
 _FACE_LOST_S, _LOOK_AGAIN_S = 1.5, 1.0  # s sem rosto até procurar o corpo; s entre procuras
+HEAD_RATE = 30  # Hz
 _NAMES = {"face": "do rosto", "pose": "do corpo"}
 
 Box = tuple[int, int, int, int]  # x0, y0, largura, altura em pixels
@@ -52,6 +54,13 @@ def head_angles(matrix) -> tuple[float, float, float]:
     pitch = math.degrees(math.asin(max(-1.0, min(1.0, forward[1]))))
     roll = math.degrees(math.atan2(-up[0], up[1]))
     return yaw, pitch, roll
+
+
+def expression(shapes) -> tuple[float, float]:
+    """(olhos fechados, boca aberta). Vale o olho mais aberto: piscar um só não conta."""
+    found = {shape.category_name: shape.score for shape in shapes}
+    blink = min(found.get("eyeBlinkLeft", 0.0), found.get("eyeBlinkRight", 0.0))
+    return float(blink), float(found.get("jawOpen", 0.0))
 
 
 def to_face(landmarks, matrix, box: Box, width: int, height: int) -> Face:
@@ -158,6 +167,12 @@ class BodyTracker:
         self.presence = False  # procura o corpo quando o rosto some: abaixar a cabeça não é sair
         self.person: tuple[float, bool] | None = None  # quando se olhou e se havia alguém
         self._face_t = self._looked_t = 0.0
+        self.people = 1  # corpos procurados; muda com ``set_reading``
+        self.expressions = False  # lê olhos e boca
+        self.owner: tuple[float, float] | None = None  # cabeça de quem manda, espelhada
+        self._rate = rate_hz
+        self._made: dict[str, object] = {}  # com que opção cada modelo foi criado
+        self._posed_t = 0.0
         self._condition = threading.Condition()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -196,6 +211,13 @@ class BodyTracker:
             self._enabled = wanted
             self._generation += 1
             self._latest = self.person = None
+            self._condition.notify()
+
+    def set_reading(self, head: bool, people: int) -> None:
+        """``head``: a cabeça move o cursor, então o rosto é lido no ritmo da câmera."""
+        with self._condition:
+            self.expressions, self.people = head, max(people, 1)
+            self._period = 1.0 / max(HEAD_RATE if head else self._rate, 0.1)
             self._condition.notify()
 
     def close(self) -> None:
@@ -239,16 +261,25 @@ class BodyTracker:
             self._shape = (height, width)
             self._reset_face_search()
         names = [n for n in ("face", "pose") if enabled[n] and self._ready(n)]
-        face, pose = None, None
+        face, pose, people = None, None, ()
+        if self.expressions and "pose" in names and "face" in names:
+            # O corpo segue no ritmo de sempre; o que ele diria nos outros quadros não faz falta
+            if frame.t_recv - self._posed_t < 1.0 / self._rate:
+                names.remove("pose")
+                if (last := self._latest) is not None:
+                    pose, people = last.pose, last.people
+            else:
+                self._posed_t = frame.t_recv
         for index, name in enumerate(names):
             # Espaça os modelos para não ocupar a CPU numa rajada só.
-            if index and self._stop.wait(self._period / 2):
+            if index and not self.expressions and self._stop.wait(self._period / 2):
                 raise _Stop
             try:
                 if name == "face":
                     face = self._face(frame)
                 else:
                     pose = self._pose(frame)
+                    people = self._everyone
                 self._failures[name] = 0
             except Exception as error:
                 self._failures[name] += 1
@@ -262,7 +293,7 @@ class BodyTracker:
         with self._condition:
             if generation == self._generation and not self._stop.is_set():
                 self._latest = BodyFrame(
-                    t=frame.t_recv, aspect=width / height, face=face, pose=pose
+                    t=frame.t_recv, aspect=width / height, face=face, pose=pose, people=people
                 )
 
     def _see(self, frame: Frame, face: Face | None, pose: np.ndarray | None) -> None:
@@ -285,6 +316,10 @@ class BodyTracker:
     def _ready(self, name: str) -> bool:
         if name in self._failed:
             return False
+        option = self.expressions if name == "face" else self.people
+        if self._made.get(name, option) != option:
+            self._discard(name)
+        self._made[name] = option
         if name not in self._landmarkers:
             try:
                 self._landmarkers[name] = self._create(name)
@@ -330,11 +365,14 @@ class BodyTracker:
                         base_options=base,
                         running_mode=mp_vision.RunningMode.VIDEO,
                         output_facial_transformation_matrixes=True,
+                        output_face_blendshapes=self.expressions,
                     )
                 )
             return mp_vision.PoseLandmarker.create_from_options(
                 mp_vision.PoseLandmarkerOptions(
-                    base_options=base, running_mode=mp_vision.RunningMode.VIDEO
+                    base_options=base,
+                    running_mode=mp_vision.RunningMode.VIDEO,
+                    num_poses=self.people,
                 )
             )
 
@@ -358,6 +396,7 @@ class BodyTracker:
         self._pose_head: tuple[float, tuple[float, float, float]] | None = None
         self._box: Box | None = None
         self._misses = 0
+        self._everyone: tuple[np.ndarray, ...] = ()
 
     def _face(self, frame: Frame) -> Face | None:
         height, width = frame.image.shape[:2]
@@ -365,6 +404,11 @@ class BodyTracker:
         head = self._face_head
         if head is None and self._pose_head and frame.t_recv - self._pose_head[0] < _HEAD_MAX_AGE_S:
             head = self._pose_head[1]
+        if (owner := self.owner) is not None and self._pose_head is not None:
+            # O modelo lê um rosto só: se ele ficou com o de outra pessoa, volta ao corpo certo
+            x, y = (1.0 - owner[0]) * width, owner[1] * height
+            if head is None or math.hypot(head[0] - x, head[1] - y) > 1.2 * head[2]:
+                head = (x, y, self._pose_head[1][2])
         if head is not None:
             box = face_box(head, current, width, height)
         elif self._misses % 4 >= 2:  # sem pista: tenta também o miolo da imagem
@@ -388,6 +432,9 @@ class BodyTracker:
             width,
             height,
         )
+        if self.expressions and result.face_blendshapes:
+            blink, mouth = expression(result.face_blendshapes[0])
+            face = replace(face, blink=blink, mouth=mouth)
         self._misses = 0
         self._face_head = ((1.0 - face.x) * width, face.y * height, face.size * height)
         return face
@@ -395,9 +442,13 @@ class BodyTracker:
     def _pose(self, frame: Frame) -> np.ndarray | None:
         height, width = frame.image.shape[:2]
         result = self._detect("pose", frame.image, frame.t_recv)
-        if not result.pose_landmarks:
+        everyone = tuple(to_pose(found) for found in result.pose_landmarks)
+        self._everyone = everyone if self.people > 1 else ()
+        if not everyone:
             return None
-        pose = to_pose(result.pose_landmarks[0])
+        pose = everyone[0]
+        if self.owner is not None:
+            pose = min(everyone, key=lambda p: math.dist(p[0, :2], self.owner))
         if head := head_from_pose(pose, width, height):
             self._pose_head = (frame.t_recv, head)
         return pose

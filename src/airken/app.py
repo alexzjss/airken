@@ -49,6 +49,7 @@ from airken.output import OutputDriver  # noqa: E402
 from airken.output.places import Places  # noqa: E402
 from airken.pipeline import Pipeline, Snapshot  # noqa: E402
 from airken.reminders import Reminders  # noqa: E402
+from airken.remote import create_remote  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
 from airken.stage import Stage  # noqa: E402
 from airken.stage.menus import option_of  # noqa: E402
@@ -102,6 +103,7 @@ LENS_TINY = 22  # px lógicos
 PICTURES = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif")
 PICTURE_SIDE = 1600  # px; maior que isto só gastaria memória no visualizador
 CHECK_SECONDS = 180.0
+MOST_PEOPLE = 3
 LATENCY_FLASHES = 24
 LATENCY_MAX_SECONDS = 45
 
@@ -130,7 +132,8 @@ class App(QObject):
         theme.apply(config.look)
         self.slot = FrameSlot()
         self.recorder = SessionRecorder()
-        self.body = BodyTracker(face=self._needs_face(), pose=config.big.body)
+        self.body = BodyTracker(face=self._needs_face(), pose=self._needs_pose())
+        self._set_reading()
         # Nesta ordem: na primeira vez os dois geram os mesmos módulos do UI Automation.
         self.targets = create_target_source(config.desktop)
         self.context = create_context_watcher()
@@ -200,7 +203,9 @@ class App(QObject):
             self.mine,
             lambda resting: self.capture.rest(resting),
             lambda: self.config.vision.economy,
+            config.comfort,
         )
+        self.remote = create_remote()
         self.updater = Updater(
             data_dir() / "update",
             self.update_found.emit,
@@ -215,7 +220,10 @@ class App(QObject):
             self.capture_status.emit,
             self.received.emit,
             Path(folder) / "airken",
+            self.remote.handle,
+            self.remote.release,
         )
+        self._allow_pad()
         self.bin = Bin()
         self.stage.tray = self.bin.options
         self.stage.on_object = self.assistant.on_object = self.object_asked.emit
@@ -287,7 +295,8 @@ class App(QObject):
         self.emergency.connect(self._on_emergency, Qt.ConnectionType.QueuedConnection)
         self.panel.control_toggled.connect(self._choose_control)
         self.marked.connect(self._on_mark, Qt.ConnectionType.QueuedConnection)
-        self.panel.training_requested.connect(self._train)
+        self.panel.training_requested.connect(lambda: self._train())
+        self.panel.comfort_requested.connect(lambda: self._train(comfort=True))
         self.panel.training_cancelled.connect(self.pipeline.cancel_training)
         self.panel.setup.practice_requested.connect(self._practise)
         self.panel.setup.skip_requested.connect(lambda: self._tutorial and self._tutorial.skip())
@@ -410,6 +419,8 @@ class App(QObject):
         self._emergency_pending = True
         self.pipeline.set_enabled(False)
         self.runner.stop()
+        self.remote.release()
+        self.capture.drop_pads()
         self.assistant.cancel()
         self.emergency.emit()
 
@@ -450,15 +461,31 @@ class App(QObject):
         self.hints.enabled = stage.hints
         self.places.enabled = self.config.assist.usual
         self.overlay.show_trail = stage.trail
-        big = self.config.big
-        self.body.set_enabled(self._needs_face(), big.body)
+        self.body.set_enabled(self._needs_face(), self._needs_pose())
+        self._set_reading()
+        self._allow_pad()
         self.body.presence = self._watches()
         self.speaker.enabled = self.config.voice.speak
         self._apply_screen()
 
     def _needs_face(self) -> bool:
         big = self.config.big
-        return big.head or big.body or self.config.stage.gaze or self._watches()
+        head = self.config.comfort.head != "off"
+        return big.head or big.body or head or self.config.stage.gaze or self._watches()
+
+    def _needs_pose(self) -> bool:
+        return self.config.big.body or self.config.comfort.owner
+
+    def _set_reading(self) -> None:
+        comfort = self.config.comfort
+        self.body.set_reading(comfort.head != "off", MOST_PEOPLE if comfort.owner else 1)
+
+    def _allow_pad(self) -> None:
+        allowed = self.config.comfort.phone
+        if not allowed:
+            self.remote.release()
+        self.remote.enabled = allowed
+        self.capture.allow_pad(allowed)
 
     def _watches(self) -> bool:
         presence = self.config.presence
@@ -815,8 +842,8 @@ class App(QObject):
             self.shell.run("look:screen")
         self.overlay.flash("Monitor trocado")
 
-    def _train(self) -> None:
-        self.pipeline.start_training()
+    def _train(self, comfort: bool = False) -> None:
+        self.pipeline.start_training(comfort)
         self._show_control(False)
 
     def _practise(self, on: bool) -> None:
@@ -1037,10 +1064,14 @@ class App(QObject):
     def _on_training(self, status: TrainingStatus) -> None:
         self.panel.set_training(status.step, status.progress, status.message)
         if status.step == "done" and status.profile:
-            self.habit.forget()  # o treino novo parte do zero
+            comfort = "control_side" in status.profile
+            if not comfort:
+                self.habit.forget()  # o treino novo parte do zero
             for name, value in status.profile.items():
                 setattr(self.config.gestures, name, value)
             self.panel.reload_config()
+            if comfort:
+                self.panel.custom_page.comfort.set_result(status.profile)
             self._on_config()
 
     # --- teste de latência ---

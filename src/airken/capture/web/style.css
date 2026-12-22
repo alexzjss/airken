@@ -140,6 +140,60 @@ textarea {
   font-weight: 400;
 }
 
+.pad {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+  padding:
+    calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right))
+    calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  background: var(--bg);
+}
+.surface {
+  display: grid;
+  place-content: center;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: radial-gradient(circle at center, #12222e, var(--card) 70%);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.surface.live { border-color: rgb(90 212 255 / 45%); }
+.surface p { margin: 0; padding: 0 28px; text-align: center; color: var(--muted); pointer-events: none; }
+.pad-side { display: grid; gap: 10px; align-content: end; }
+.pad-side .row button { min-height: 64px; font-size: 18px; }
+.keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.keys.six { grid-template-columns: repeat(6, 1fr); }
+.keys button {
+  display: grid;
+  place-content: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  font-size: 15px;
+}
+.keys button:active, .pad-side .row button:active { border-color: var(--accent); background: #153040; }
+.keys svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.keys-text input {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+}
+.tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.tabs button { background: transparent; color: var(--muted); font-size: 16px; }
+.tabs button[aria-pressed="true"] { background: #153040; color: var(--accent); }
+
 @media (orientation: landscape) and (max-height: 560px) {
   main {
     grid-template-columns: minmax(0, 1fr) minmax(220px, 34%);
@@ -152,4 +206,7 @@ textarea {
   .controls { align-self: end; gap: 8px; }
   .primary { min-height: 60px; }
   .hint { font-size: 13px; }
+  .pad { grid-template-columns: minmax(0, 1fr) minmax(300px, 40%); grid-template-rows: minmax(0, 1fr); }
+  .pad-side { gap: 8px; }
+  .pad-side button { min-height: 44px; }
 }

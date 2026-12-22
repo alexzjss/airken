@@ -57,6 +57,7 @@ REARM_WINDOW, REARM_FACTOR = 4.0, 0.5  # voltar logo depois de soltar o controle
 # mesa não faz nem uma coisa nem outra.
 OUT_Y, OUT_SECONDS, OUT_SECONDS_GRAB = 0.98, 0.2, 0.6
 HANG, HANG_SECONDS = -0.45, 0.35  # em palmas, como HandFeatures.upright
+HANG_EASED = 0.35  # com a mão cansada o pulso pende sem querer dizer "parei"
 DROP_FROM = 0.80  # altura na imagem de onde uma mão perdida conta como abaixada
 DROP_TRAVEL, DROP_SPEED = 0.05, 0.15  # m, m/s
 
@@ -132,6 +133,7 @@ class GestureEngine:
         self.config = config
         self.start: tuple[float, float] = (0.5, 0.5)
         self.can_flick = False  # há elementos conhecidos na tela para onde pular
+        self.anchored = False  # outra coisa move o cursor; a mão só clica, rola e escolhe
         self.screen_aspect = 16 / 9
         self.last_press: tuple[float, float] | None = None  # dedos antes e no fundo do clique
         self._t = self._released_t = -math.inf
@@ -409,12 +411,18 @@ class GestureEngine:
             (t0, x0, y0), (t1, x1, y1) = trail[-2], trail[-1]
             vx, vy = (x1 - x0) / (t1 - t0), (y1 - y0) / (t1 - t0)
         dx, dy = self._step_of(f)
-        return math.hypot(dx - vx * dt, dy - vy * dt) > GLITCH_BASE + GLITCH_ACCEL * dt * dt
+        limit = (GLITCH_BASE + GLITCH_ACCEL * dt * dt) * self._zoom
+        return math.hypot(dx - vx * dt, dy - vy * dt) > limit
 
     def _step_of(self, f: HandFeatures) -> tuple[float, float]:
-        """Deslocamento desde o último quadro, em metros."""
+        """Deslocamento desde o último quadro, em metros.
+
+        Para quem se move pouco, cada metro vale mais: cursor, petelecos, anel e arraste
+        passam a pedir menos da mão, todos na mesma proporção.
+        """
         x, y = self._last
-        return (f.anchor[0] * self._aspect - x) / self._scale, (f.anchor[1] - y) / self._scale
+        unit = self._scale / self._zoom
+        return (f.anchor[0] * self._aspect - x) / unit, (f.anchor[1] - y) / unit
 
     def _pick_new(self, seen: list[tuple[Hand, HandFeatures]]) -> HandFeatures | None:
         wanted = self.config.control_side
@@ -422,7 +430,7 @@ class GestureEngine:
             (h, f)
             for h, f in seen
             if wanted in ("any", h.side)
-            and ft.is_palm(f, held=False)
+            and ft.is_palm(f, held=False, ease=self.config.ease)
             and f.anchor[1] < OUT_Y - 0.03
         ]
         if not palms:
@@ -448,8 +456,22 @@ class GestureEngine:
         self._motion.update(step, self._t, self._smoothing)
 
     @property
+    def _zoom(self) -> float:
+        return 1.0 / min(max(self.config.reach, 0.3), 1.0)
+
+    @property
+    def _steady(self) -> float:
+        """Mover menos aumenta também o tremor: parte da firmeza vem junto."""
+        return min(max(self.config.steady, 0.0) + 0.25 * (self._zoom - 1.0), 1.0)
+
+    @property
+    def _loose(self) -> float:
+        """Folga extra de quem treme, nos limiares de arrastar."""
+        return 1.0 + 1.2 * self._steady
+
+    @property
     def _smoothing(self) -> float:
-        return min(max(self.config.smoothing, 0.0), 1.0)
+        return min(max(self.config.smoothing, 0.0), 1.0) + 0.45 * self._steady
 
     # --- Ativação ---
 
@@ -458,8 +480,8 @@ class GestureEngine:
             self._mode = Mode.ARMING
             self._arm_t = self._palm_t = t
         speed = self._motion.average_speed()
-        calm = (speed < ARM_MAX_SPEED or math.isinf(speed)) and t - self._jump_t > 0.2
-        palm = ft.is_palm(f, held=True) and calm and f.anchor[1] < OUT_Y
+        calm = (speed < ARM_MAX_SPEED * self._zoom or math.isinf(speed)) and t - self._jump_t > 0.2
+        palm = ft.is_palm(f, held=True, ease=self.config.ease) and calm and f.anchor[1] < OUT_Y
         if palm:
             self._palm_t = t
         elif t - self._palm_t > ARM_GRACE:
@@ -506,7 +528,8 @@ class GestureEngine:
     def _is_down(self, f: HandFeatures, t: float) -> bool:
         grabbing = self._mode in (Mode.GRABBING, Mode.CLOSING)
         self._out_t = _since(self._out_t, f.anchor[1] > OUT_Y, t)
-        self._hang_t = _since(self._hang_t, f.upright < HANG and not grabbing, t)
+        hanging = f.upright < HANG - HANG_EASED * self.config.ease
+        self._hang_t = _since(self._hang_t, hanging and not grabbing, t)
         # Lançar para baixo sai da imagem de propósito; daí a tolerância maior.
         limit = OUT_SECONDS_GRAB if grabbing else OUT_SECONDS
         return (self._out_t is not None and t - self._out_t >= limit) or (
@@ -539,6 +562,7 @@ class GestureEngine:
             c.pinch_closed,
             rush,
             again,
+            c.ease,
         )
         self._middle.update(
             t,
@@ -549,6 +573,7 @@ class GestureEngine:
             c.middle_closed,
             rush,
             False,
+            c.ease,
         )
 
     def _clear_pinches(self, t: float, block: float = 0.0) -> None:
@@ -682,7 +707,7 @@ class GestureEngine:
         pos = self._motion.pos
         if self._gate is not None:
             where, until = self._gate
-            if t >= until or _dist(pos, where) > AFTER_CLICK:
+            if t >= until or _dist(pos, where) > AFTER_CLICK * self._loose:
                 self._gate = None
         if self._return is not None and not self._is_returning(t):
             self._return = None
@@ -696,7 +721,10 @@ class GestureEngine:
 
     def _advance(self, t: float, factor: float = 1.0) -> None:
         speed = max(self.config.pointer_speed, 0.0) * factor
-        self._pointer.follow(self._motion, t, speed, max(self.screen_aspect, 0.1), self._smoothing)
+        if self.anchored:
+            speed = 0.0
+        aspect = max(self.screen_aspect, 0.1)
+        self._pointer.follow(self._motion, t, speed, aspect, self._smoothing, self._steady)
 
     def _is_returning(self, t: float) -> bool:
         """A mão volta ao começo do curso para rolar de novo; o cursor não vai junto."""
@@ -720,7 +748,7 @@ class GestureEngine:
 
         O cursor segue a mão o tempo todo, então um movimento longo não sente diferença.
         """
-        if not (self.can_flick and self.config.flick) or self._is_fine(t):
+        if self.anchored or not (self.can_flick and self.config.flick) or self._is_fine(t):
             self._stroke = None
             return False
         speed = self._motion.average_speed(FLICK_WINDOW)  # a filtrada atrasa demais
@@ -814,7 +842,7 @@ class GestureEngine:
             self._pointer.hold(self._motion.pos, t)
             return
         early = t - self._press_t < EARLY_SECONDS
-        if self._drag(t, DRAG_EARLY if early else DRAG_START):
+        if self._drag(t, (DRAG_EARLY if early else DRAG_START) * self._loose):
             self._emit_move(out)
 
     # --- Botão direito e anel ---
@@ -879,7 +907,7 @@ class GestureEngine:
         if self._fist.pending:
             self._pointer.hold(self._motion.pos, t)
             return
-        if self._drag(t, GRAB_MOVE_START):
+        if self._drag(t, GRAB_MOVE_START * self._loose):
             out.append(GrabMove(*self._xy()))
         self._check_corner(t, out)
         if self._must_open:

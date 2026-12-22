@@ -30,6 +30,7 @@ SCROLL_REL_ON, SCROLL_REL_OFF = 0.22, 0.10
 # Pontas do indicador e do médio, em palmas. Juntos: p95 = 0,30; em V: p5 = 0,39.
 PAIR_ON, PAIR_OFF = 0.32, 0.42
 PALM_EXT_ON, PALM_EXT_OFF = 0.72, 0.60
+PALM_EXT_EASED = 0.15  # a mão cansada não estica os dedos
 PALM_FACING_ON, PALM_FACING_OFF = 0.35, 0.20
 PALM_UPRIGHT = 0.25  # em palmas; aceita a mão bem inclinada
 PALM_THUMB = 0.50  # polegar afastado; um "ok" bem aberto também tem os dedos esticados
@@ -138,10 +139,10 @@ def _beside(image: np.ndarray, world: np.ndarray, scale: float, palm: float) -> 
     return max(away(image) / scale, 0.5 * away(world)) / palm
 
 
-def is_palm(f: HandFeatures, held: bool) -> bool:
+def is_palm(f: HandFeatures, held: bool, ease: float = 0.0) -> bool:
     ext, facing = (PALM_EXT_OFF, PALM_FACING_OFF) if held else (PALM_EXT_ON, PALM_FACING_ON)
     return (
-        min(f.fingers) > ext
+        min(f.fingers) > ext - PALM_EXT_EASED * ease
         and f.facing > facing
         and f.upright > PALM_UPRIGHT
         and f.pinch_index > PALM_THUMB

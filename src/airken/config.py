@@ -61,6 +61,10 @@ class GestureConfig:
     # Ajustados só pelo uso (``Habit``): quanto mais, mais difícil sair sem querer
     flick_need: float = 1.0
     ring_need: float = 1.0
+    # Conforto: escolhidos pela pessoa ou pelo teste rápido (``gestures.comfort``)
+    reach: float = 1.0  # quanto a mão precisa andar; 0.5 = metade do movimento
+    steady: float = 0.0  # 0..1, contra o tremor
+    ease: float = 0.0  # 0..1, para a mão cansada: meia pinça basta, o pulso pode pender
 
 
 @dataclass(slots=True)
@@ -128,6 +132,16 @@ class LookConfig:
 
 
 @dataclass(slots=True)
+class ComfortConfig:
+    """Outros jeitos de controlar, além da mão de quem está na frente."""
+
+    head: str = "off"  # a cabeça move o cursor: off | blink (clica piscando) | hand (com a mão)
+    head_speed: float = 1.0
+    owner: bool = False  # com mais gente na imagem, segue só quem ligou o controle
+    phone: bool = False  # a página do celular pode mexer o mouse e digitar
+
+
+@dataclass(slots=True)
 class PresenceConfig:
     """O que o airken faz quando você sai, volta ou fica tempo demais."""
 
@@ -168,6 +182,7 @@ class Config:
     big: BigConfig = field(default_factory=BigConfig)
     stage: StageConfig = field(default_factory=StageConfig)
     look: LookConfig = field(default_factory=LookConfig)
+    comfort: ComfortConfig = field(default_factory=ComfortConfig)
     presence: PresenceConfig = field(default_factory=PresenceConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
     startup: StartupConfig = field(default_factory=StartupConfig)

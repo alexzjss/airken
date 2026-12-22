@@ -116,6 +116,18 @@ Em **Personalizar** ficam as outras escolhas:
   lista ou aperte **Gravar** e faça uma vez. Cliques do mouse não entram, porque os lugares mudam. F8, ou
   chamar a macro de novo, interrompe.
 
+### Conforto
+
+Em **Personalizar → Conforto**. Tudo aqui vem desligado.
+
+- **Teste rápido.** Em 15 segundos o airken mede tremor, alcance e força da pinça e escolhe os ajustes: movimento menor, mais firmeza e toque leve. Um clique desfaz.
+- **Uma mão só.** O teste também escolhe a mão que controla. Os mesmos ajustes servem para usar sentado longe.
+- **Cabeça como cursor.** Vire o rosto para mover. Clique piscando por meio segundo ou com a mão; a boca aberta é o botão direito. Olhos fechados por mais de um segundo param e retomam. Mexer no mouse tem prioridade.
+- **Celular como controle.** Na página do celular, **Usar como mouse e teclado** abre um touchpad com teclas, texto e mídia, mesmo com a câmera parada. **F8** interrompe.
+- **Mais de uma pessoa.** O airken segue só quem ligou o controle. Para passar a vez, os dois mostram a palma por um segundo.
+
+A cabeça e as pessoas são lidas só pela posição, dentro do PC: nada de reconhecimento facial, nada gravado. O texto digitado no celular vai direto para o programa em uso e não é guardado. Só celulares pareados pelo QR code conseguem controlar.
+
 ### Teclado no ar
 
 Com um campo de texto em foco, está em **Ações → Teclado**; também pode ser a ação de uma pose. Pinça

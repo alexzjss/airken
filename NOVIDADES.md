@@ -2,6 +2,13 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.5.0
+
+- **Conforto.** Um teste de 15 segundos ajusta o airken a tremor, movimento curto ou mão cansada.
+- **Cabeça como cursor.** Vire o rosto para mover e pisque por meio segundo, ou use a mão, para clicar.
+- **Celular como controle.** A página do celular vira touchpad, teclado e controle de mídia.
+- **Mais de uma pessoa.** O airken segue só quem ligou o controle; duas palmas abertas passam a vez.
+
 ## 0.4.0
 
 - **Aparência.** Cor de destaque, tamanho dos menus, transparência e animação, com prévia na hora.
