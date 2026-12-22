@@ -70,7 +70,7 @@ def test_is_editable(focus, expected):
 class FakeProbe:
     def __init__(self):
         self.window: Front | None = Front(1, "zen.exe")
-        self.typing = False
+        self.typing = self.secret = False
         self.gate = threading.Event()
         self.gate.set()
         self.broken = self.closed = False

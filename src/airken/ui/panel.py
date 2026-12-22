@@ -37,6 +37,7 @@ from airken.config import (
     StageConfig,
     VoiceConfig,
 )
+from airken.mine import Mine
 from airken.types import CaptureStatus, EngineState, HandFrame, Mode, PipelineStats
 
 from . import theme
@@ -83,29 +84,6 @@ SCREEN = (
 )
 
 CHOSEN = tuple(name for gesture in GESTURES for name, _ in gesture.actions)
-POSE_ACTIONS = (
-    ("Nada", ""),
-    ("Falar", "do:listen"),
-    ("Mostrar janelas", "do:windows"),
-    ("Numerar botões", "do:labels"),
-    ("Mostrar o painel rápido", "do:panel"),
-    ("Pegar ou soltar", "obj:take"),
-    ("Desenhar na tela", "do:draw"),
-    ("Mostrar à câmera", "obj:scan"),
-    ("Abrir a bandeja", "do:tray"),
-    ("Mandar para o celular", "obj:phone"),
-    ("Janela anterior", "do:last-window"),
-    ("Tocar ou pausar", "act:play_pause"),
-    ("Sem som", "key:mute"),
-    ("Capturar a tela", "key:win+shift+s"),
-    ("Copiar", "key:ctrl+c"),
-    ("Colar", "key:ctrl+v"),
-    ("Desfazer", "key:ctrl+z"),
-    ("Tela cheia", "key:f11"),
-    ("Enter", "key:enter"),
-    ("Esc", "key:esc"),
-)
-
 # (campo de config.startup, título, explicação)
 DAILY = (
     ("with_windows", "Iniciar com o Windows", "Abre escondido, perto do relógio"),
@@ -238,9 +216,10 @@ class ControlPanel(QMainWindow):
     config_changed = Signal()
     closing = Signal()
 
-    def __init__(self, config: Config) -> None:
+    def __init__(self, config: Config, mine: Mine | None = None, shell=None) -> None:
         super().__init__()
         self.config = config
+        mine = mine or Mine()
         self._paired = False
         self._phase = "starting"
         self._busy = False
@@ -272,10 +251,11 @@ class ControlPanel(QMainWindow):
         body.setSpacing(12)
         body.addLayout(self._build_main(), 1)
         body.addWidget(self._build_sidebar())
-        self.gestures_page = GesturesPage(self.config, POSE_ACTIONS)
+        self.gestures_page = GesturesPage(self.config, mine, shell)
         self.gestures_page.changed.connect(self._changed)
         self.gestures_page.closed.connect(lambda: self.show_gestures(False))
         self.gestures_page.practice_requested.connect(self._practise)
+        self.gestures_page.teach_requested.connect(self._teach)
         self.setup = SetupView(self.config)
         self.setup.step_changed.connect(self._on_setup_step)
         self.setup.profile_changed.connect(self._on_profile)
@@ -793,6 +773,13 @@ class ControlPanel(QMainWindow):
         self.setup.alone = True
         self.setup.go("practice")
 
+    def _teach(self) -> None:
+        if self._phase != "streaming":
+            self.show_error("Conecte o celular para ensinar um gesto.")
+            return
+        self.control_toggled.emit(False)  # a mão vai fazer poses, não mandar no Windows
+        self.gestures_page.start_teaching()
+
     def _on_profile(self) -> None:
         self.reload_config()
         self._changed()
@@ -875,6 +862,9 @@ class ControlPanel(QMainWindow):
     def _escape(self) -> None:
         if self.setup.step == "practice":
             self.setup.leave_practice()
+            return
+        if self.views.currentWidget() is self.gestures_page:
+            self.gestures_page.go_back()
             return
         if not self._training:
             return
@@ -974,6 +964,8 @@ class ControlPanel(QMainWindow):
             return
         if self.views.currentWidget() is self.body:
             self.preview.set_frame(image, hand_frame)
+        elif self.views.currentWidget() is self.gestures_page and hand_frame is not None:
+            self.gestures_page.set_hands(hand_frame)
 
     def set_stats(self, stats: PipelineStats) -> None:
         values = {

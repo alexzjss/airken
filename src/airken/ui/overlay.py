@@ -103,7 +103,7 @@ class Overlay(QWidget):
         self._hint = ""
         self.show_trail = True
         self._trail: deque[tuple[float, QPointF, bool]] = deque()  # quando, onde, depressa
-        self._paused = False
+        self._paused = self._laser = False
         self._target: Target | None = None
         # (início, retângulo de, retângulo para, opacidade de, opacidade para)
         self._highlight: tuple[float, QRectF, QRectF, float, float] | None = None
@@ -191,6 +191,12 @@ class Overlay(QWidget):
         """Dica de gesto, embaixo; vazia some."""
         if text != self._hint:
             self._hint = text
+            self._invalidate()
+
+    def set_laser(self, on: bool) -> None:
+        """Apresentando, o cursor vira um ponto de luz que a plateia enxerga."""
+        if on != self._laser:
+            self._laser = on
             self._invalidate()
 
     def set_paused(self, paused: bool) -> None:
@@ -488,6 +494,13 @@ class Overlay(QWidget):
         # O centro fica sempre vazio: o ponteiro real do Windows está ali.
         state = self._state
         origin = QPointF(0, 0)
+        if self._laser and state.mode in (Mode.POINTING, Mode.PINCHING):
+            pinch = min(max(self._pinch, 0.0), 1.0)
+            holo.glow(painter, origin, 46 - 10 * pinch, theme.ACCENT, 210)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.color(theme.TEXT))
+            painter.drawEllipse(origin, 8 - 2 * pinch, 8 - 2 * pinch)
+            return
         progress = min(max(state.progress, 0.0), 1.0)
         match state.mode:
             case Mode.POINTING if state.fine:

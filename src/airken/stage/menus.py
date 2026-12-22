@@ -28,6 +28,7 @@ COPY = Option("key:ctrl+c", "Copiar", "copy")
 PASTE = Option("key:ctrl+v", "Colar", "paste")
 UNDO = Option("key:ctrl+z", "Desfazer", "undo")
 
+KEYBOARD = Option("do:keys", "Teclado", "keyboard", menu="keys")
 OBJECTS = Option("do:objects", "Objetos", "tray", menu="objects")
 OBJECT_MENU = (
     Option("obj:take", "Pegar a seleção", "take"),
@@ -48,6 +49,17 @@ QUICK_MENU = (
     Option("key:win+n", "Notificações", "bell"),
     Option("key:media_prev", "Anterior", "prev"),
     Option("key:mute", "Sem som", "mute"),
+)
+# Enquanto se apresenta, o anel é outro: só o que serve no palco
+PRESENT_MENU = (
+    Option("key:b", "Tela preta", "moon"),
+    Option("do:present-clock", "Cronômetro", "timer"),
+    Option("key:pagedown", "Próximo", "next"),
+    Option("do:present-clear", "Limpar riscos", "erase"),
+    Option("do:present-exit", "Sair do modo", "close"),
+    Option("key:home", "Primeiro slide", "first"),
+    Option("key:pageup", "Anterior", "prev"),
+    Option("do:main", "Menu comum", "actions", menu="main"),
 )
 BY_SCENE = {
     Scene.BROWSER: (
@@ -72,6 +84,8 @@ def main_menu(apps: Sequence[Option], voice: bool) -> tuple[Option, ...]:
 
 def action_menu(context: Context) -> tuple[Option, ...]:
     first, second = BY_SCENE.get(context.scene, ELSEWHERE)
+    if context.editing or context.secret:
+        first = KEYBOARD
     return (BUTTONS, first, COPY, OBJECTS, second, LAYOUTS, PASTE, QUICK)
 
 

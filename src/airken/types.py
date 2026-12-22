@@ -321,6 +321,7 @@ class Scene(Enum):
 class Context:
     scene: Scene = Scene.GENERAL
     editing: bool = False  # o foco está em um campo de texto
+    secret: bool = False  # e é um campo de senha
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,9 +366,10 @@ class Option:
 class StageView:
     """O que a interface desenha por cima da tela. ``kind`` vazio = nada."""
 
-    kind: Literal["", "ring", "grid", "labels", "zone", "lens", "ask", "listen", "dial", "draw"] = (
-        ""
-    )
+    kind: Literal[
+        "", "ring", "grid", "labels", "zone", "lens", "ask", "listen", "dial", "draw", "keys",
+        "present",
+    ] = ""  # fmt: skip
     title: str = ""
     center: tuple[float, float] = (0.5, 0.5)  # tela normalizada
     options: tuple[Option, ...] = ()

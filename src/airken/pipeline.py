@@ -25,6 +25,7 @@ from airken.gestures.poses import Poses
 from airken.gestures.support import Support
 from airken.gestures.training import TrainingSession, TrainingStatus
 from airken.hints import Hints
+from airken.mine import Mine
 from airken.session import SessionRecorder
 from airken.stage import Stage
 from airken.stage.reach import Reach
@@ -132,6 +133,7 @@ class Pipeline:
         hints: Hints | None = None,
         habit: Habit | None = None,
         on_look: Callable[[str], None] = lambda side: None,
+        mine: Mine | None = None,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
@@ -158,6 +160,7 @@ class Pipeline:
         self._gaze_t = -math.inf
         self._looked: tuple[str, float] = ("", 0.0)
         self._on_look = on_look
+        self._mine = mine or Mine()
         self._tune()
         self._stage_kind = ""
         self._captured = False
@@ -306,7 +309,7 @@ class Pipeline:
     def _step(self, tracker: Tracker, frame: Frame | None) -> None:
         if frame is None:
             output = self._apply(self._tick)
-            if output.commands and self._recorder is not None:
+            if output.commands and self._recorder is not None and not self._typing:
                 names = [type(command).__name__ for command in output.commands]
                 self._recorder.event("tick", {"commands": names})
             return
@@ -336,7 +339,7 @@ class Pipeline:
         output = EngineOutput(EngineState())
         if session is None:
             output = self._apply(lambda: self._advance(hands))
-        if self._recorder is not None:
+        if self._recorder is not None and not self._typing:
             body = self._body_for(hands)
             self._recorder.record(hands, output.state, output.commands, self._enabled, body)
         now = time.perf_counter()
@@ -388,6 +391,15 @@ class Pipeline:
                     self._desktop.execute(command)
             self._publish(state=output.state)
         return output
+
+    @property
+    def _typing(self) -> bool:
+        """Com o teclado no ar aberto, até o caminho da mão diria o que se digita."""
+        return self._stage is not None and self._stage.view.kind == "keys"
+
+    def _action(self, name: str) -> str:
+        """O que uma pose ou um toque na mesa faz agora, neste programa."""
+        return self._mine.action(name, getattr(self._stage.config, name))
 
     def _tick(self) -> EngineOutput:
         now = time.perf_counter()
@@ -465,7 +477,7 @@ class Pipeline:
             return self._practise(hands, state)
         if stage is not None and stage.desk and state.mode is Mode.IDLE:
             if (finger := self._desk.update(hands)) >= 0:
-                self._on_pose(getattr(stage, TAPS[finger]))
+                self._on_pose(self._action(TAPS[finger]))
         support = self._support
         support.update(hands, self._engine.hand if stage is not None and stage.support else None)
         self._hands_t, self._starved = hands.t, False
@@ -549,12 +561,21 @@ class Pipeline:
         if config is None or not (ready or self._captured) or self._stage.open:
             self._poses.reset()
             return False
-        wanted = frozenset(n for n in ("horns", "three", "pinky") if getattr(config, n))
-        name, mine = self._poses.update(hands, wanted)
+        practising = self._practice is not None
+        wanted = frozenset(
+            name
+            for name in ("horns", "three", "pinky")
+            if (getattr(config, name) if practising else self._action(name))
+        )
+        own = () if practising else self._mine.gestures
+        taught = [(g.id, g.shape) for g in own if self._mine.action(g.id, g.action)]
+        name, mine = self._poses.update(hands, wanted, taught)
         if name and self._practice is not None:
             self._practice.pose(name)
+        elif name.startswith("own:"):
+            self._on_pose(self._mine.own_action(name))
         elif name:
-            self._on_pose(getattr(config, name))
+            self._on_pose(self._action(name))
         return mine
 
     def _glance(self, before: EngineState, after: EngineState) -> tuple[Command, ...]:

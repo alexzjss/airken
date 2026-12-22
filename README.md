@@ -88,6 +88,34 @@ Alguns mudam conforme o aplicativo em primeiro plano:
 | Apresentação | Peteleco de dois dedos para os lados | Troca de slide |
 | Campo de texto | Palma parada por 1 s | Ditado do Windows (precisa de microfone no PC) |
 
+### Do seu jeito
+
+- **Ensinar um gesto.** Mostre uma pose três vezes, dê um nome e escolha a ação: uma das prontas, um
+  programa, um atalho de teclado ou uma rotina. Se ela parecer com um gesto que já existe, o airken avisa
+  e pede outra. Cabem 12.
+- **Por programa.** Em **Meus gestos**, escolha o programa no alto à direita e mude o que cada pose faz
+  só nele.
+
+### Teclado no ar
+
+Com um campo de texto em foco, está em **Ações → Teclado**; também pode ser a ação de uma pose. Pinça
+digita, polegar no médio apaga, mão fechada fecha. O acento entra depois da letra e as palavras comuns
+aparecem prontas em cima.
+
+![O teclado no ar, com sugestões de palavras](docs/teclado.png)
+
+Nada do que você digita é guardado. Em campos de senha não há sugestão nem eco, e a gravação de sessão
+para enquanto o teclado está aberto.
+
+### Apresentação
+
+Liga sozinha com o PowerPoint ou o LibreOffice apresentando. O cursor vira um ponteiro luminoso:
+
+- peteleco para a esquerda avança o slide, para a direita volta;
+- toque de pinça amplia aquele ponto, outro toque desfaz;
+- pinça segurada risca o slide, mão fechada apaga;
+- segurar polegar e médio abre cronômetro, tela preta e a saída.
+
 ### Com o corpo
 
 **Botão giratório.** Segure polegar e médio e gire a mão, como num botão de som: volume. Levar a mão
@@ -199,7 +227,7 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 
 ### O que o airken lê do Windows
 
-- Qual programa está na frente e se há um campo de texto em foco.
+- Qual programa está na frente e se há um campo de texto ou de senha em foco.
 - Posição e tipo dos botões. Quando o programa não informa, eles são procurados na imagem da tela,
   que fica na memória só durante a busca.
 - Nomes de programas e títulos de janelas, para mostrar no anel e reconhecer na fala.
@@ -216,7 +244,8 @@ Nada disso sai do PC, a não ser o que você mesmo manda para o seu celular, pel
 - em que ponto da janela de cada programa você costuma clicar, para a mira preferir esses lugares
   (`places.json`);
 - como você pinça e se o cursor passa do ponto, para ajustar o clique e a velocidade (`habit.json`);
-- quais dicas de gesto já foram aprendidas (`hints.json`).
+- quais dicas de gesto já foram aprendidas (`hints.json`);
+- os gestos que você ensinou, como medidas da mão, e o que cada um faz em cada programa (`mine.json`).
 
 Tudo isso se desliga em **Recursos** e **Ajustes**. Para esquecer, feche o airken e apague os arquivos em
 `%LOCALAPPDATA%\airken`.

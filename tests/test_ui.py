@@ -583,7 +583,7 @@ def test_shortcut_pose_and_voice_settings(panel):
     assert cards["ring"].switch.isChecked()
     cards["ring"].switch.click()
     combo = cards["horns"].combos["horns"]
-    combo.setCurrentIndex(combo.findData("key:mute"))
+    combo._on_activated(combo.findData("key:mute"))
     panel.voice_switch.click()
     wait(400)
     config = panel.config

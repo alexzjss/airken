@@ -104,6 +104,7 @@ class StageConfig:
     tap_middle: str = "do:last-window"
     tap_ring: str = "key:mute"
     tap_pinky: str = "do:panel"
+    present: bool = True  # apresentando slides, o cursor vira ponteiro luminoso
     glance: bool = False  # experimento: o cursor começa do lado para onde o rosto aponta
     # Poses livres e o que cada uma faz (``Option.id`` de ``airken.stage.menus``); vazio = nada
     horns: str = "do:draw"  # indicador e mínimo

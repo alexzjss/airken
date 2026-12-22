@@ -1,11 +1,15 @@
-"""Três poses sem função própria, para cada pessoa dar a elas a que quiser.
+"""Poses sem função própria, para cada pessoa dar a elas a que quiser: três prontas e as que
+ela mesma ensinou.
 
-São as que não se confundem com apontar, clicar, rolar, agarrar nem com a palma: dedos do meio
-dobrados e vizinhos esticados não acontecem sem querer.
+As prontas são as que não se confundem com apontar, clicar, rolar, agarrar nem com a palma:
+dedos do meio dobrados e vizinhos esticados não acontecem sem querer.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
+from airken.gestures import own
 from airken.gestures.features import extract
 from airken.types import HandFrame
 
@@ -36,10 +40,15 @@ class Poses:
     def since(self) -> float:
         return self._since
 
-    def update(self, frame: HandFrame, wanted: frozenset[str]) -> tuple[str, bool]:
+    def update(
+        self,
+        frame: HandFrame,
+        wanted: frozenset[str],
+        taught: Sequence[tuple[str, Sequence[float]]] = (),
+    ) -> tuple[str, bool]:
         """``(pose que acabou de valer, o quadro pertence a uma pose)``."""
         t = frame.t
-        name = self._read(frame, wanted)
+        name = self._read(frame, wanted, taught)
         if name and name == self._name:
             self._seen = t
         elif name:
@@ -54,9 +63,12 @@ class Poses:
             return self._name, True
         return "", held >= SURE
 
-    def _read(self, frame: HandFrame, wanted: frozenset[str]) -> str:
-        if not wanted or len(frame.hands) != 1:
+    def _read(self, frame: HandFrame, wanted: frozenset[str], taught) -> str:
+        if not (wanted or taught) or len(frame.hands) != 1:
             return ""
+        if taught and (shape := own.describe(frame.hands[0], frame.aspect)):
+            if name := own.recognise(shape, taught, self._name):
+                return name
         f = extract(frame.hands[0], frame.aspect)
         if f is None or f.upright < UPRIGHT:
             return ""

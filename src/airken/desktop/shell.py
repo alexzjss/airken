@@ -271,6 +271,22 @@ class DesktopShell:
     def layouts(self) -> Sequence[str]:
         return list(self._memory.layouts)
 
+    def front_exe(self) -> str:
+        """Programa em primeiro plano, em minúsculas, como ``chrome.exe``."""
+        return _exe_name(self._front)
+
+    def programs(self) -> Sequence[App]:
+        """Tudo o que se pode abrir: os fixados e depois o menu Iniciar, sem repetir."""
+        found = {app.name.lower(): app for app in (*self._installed, *self._pinned)}
+        return sorted(found.values(), key=lambda app: fold(app.name))
+
+    def running(self) -> Sequence[tuple[str, str]]:
+        """Programas com janela aberta ou usados há pouco: ``(chrome.exe, Chrome)``."""
+        names = {app.path: app.name for app in self._pinned if app.path}
+        paths = [w.path for w in self._windows if w.path] + [o.path for o in self._apps if o.path]
+        found = {_exe_name(path): names.get(path) or _app_name(path) for path in paths}
+        return sorted(found.items(), key=lambda pair: fold(pair[1]))
+
     def save_layout(self, name: str) -> None:
         """Guarda como está agora: janelas, volume e Não perturbe."""
         self._jobs.put(lambda system: self._save_layout(system, name.strip()[:30]))
@@ -411,8 +427,7 @@ class DesktopShell:
         if window is None or not window.path or area is None:
             return None
         frame = window.info.frame
-        name = window.path.replace("/", "\\").rsplit("\\", 1)[-1].lower()
-        return name, (
+        return _exe_name(window.path), (
             (frame.left - area.left) / area.width,
             (frame.top - area.top) / area.height,
             (frame.right - area.left) / area.width,
@@ -773,6 +788,10 @@ def _home(info: WindowInfo, monitors: list[Monitor]) -> Monitor | None:
     return max(monitors, key=lambda monitor: _overlap(monitor.rect, info.frame))
 
 
+def _exe_name(path: str) -> str:
+    return path.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+
+
 def _app_name(path: str) -> str:
     name = path.replace("/", "\\").rsplit("\\", 1)[-1]
     name = re.sub(r"\.exe$", "", name, flags=re.IGNORECASE)
@@ -812,6 +831,15 @@ class NullShell:
 
     def front(self) -> None:
         return None
+
+    def front_exe(self) -> str:
+        return ""
+
+    def programs(self) -> Sequence[App]:
+        return ()
+
+    def running(self) -> Sequence[tuple[str, str]]:
+        return ()
 
     def picture(self, windows: Sequence[int], done: Callable) -> None: ...
 

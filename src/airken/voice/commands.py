@@ -84,6 +84,8 @@ _RULES: tuple[tuple[str, str, str], ...] = (
      r"(?: (?:isso|isto|esse|essa|este|esta|o|a))?"
         r"(?: (?:papel|folha|pagina|livro|codigo|qr code))?",
      "object", "scan"),
+    (r"(?:abre|abra|mostra|mostre|fecha|feche)?(?: o)? ?teclado(?: no ar)?", "show", "keys"),
+    (r"(?:(?:liga|ligue|abre|comeca|sai do) )?(?:o )?modo (?:de )?apresentacao", "show", "present"),
     (r"(?:desenha|desenhe|desenhar|risca|riscar)(?: na tela)?", "show", "draw"),
     (r"(?:apaga|apague|limpa|limpe) (?:o desenho|os riscos|a tela)", "object", "wipe"),
     (r"(?:bloqueia|bloqueie|trava|trave) (?:o |a |meu )?(?:pc|computador|tela)", "lock", ""),

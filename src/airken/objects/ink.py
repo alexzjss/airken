@@ -43,6 +43,14 @@ class Ink:
                 self.done = self.done[1:]
             self.revision += 1
 
+    @property
+    def size(self) -> float:
+        """Do traço em curso: o maior afastamento do ponto onde começou."""
+        if not self.live:
+            return math.inf
+        x0, y0 = self.live[0]
+        return max(math.hypot((x - x0) * self.aspect, y - y0) for x, y in self.live)
+
     def undo(self) -> None:
         self.live, self.done = (), self.done if self.live else self.done[:-1]
         self.revision += 1

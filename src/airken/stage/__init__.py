@@ -18,7 +18,9 @@ from typing import Protocol
 from airken.config import StageConfig
 from airken.objects.ink import Ink
 from airken.stage import dial, hop, menus
+from airken.stage.keyboard import AirKeyboard
 from airken.types import (
+    Action,
     ButtonDown,
     ButtonUp,
     CloseGrabbed,
@@ -37,6 +39,7 @@ from airken.types import (
     RingEnd,
     RingMove,
     RingStart,
+    Scene,
     Scroll,
     ScrollEnd,
     ScrollStart,
@@ -60,6 +63,9 @@ STEP = 0.022  # m por cartão ou botão, segurando
 RING_ROOM = 0.21  # alturas de tela em volta do centro
 PICK_FROM = 0.045  # alturas; num anel solto, mais perto do centro que isto é fechar
 IDLE_CLOSE = 7.0  # s com um menu solto sem ninguém mexer nele
+KEYS_CLOSE = 45.0  # s sem digitar nada
+ZOOM = 2.0
+TAP_SIZE = 0.012  # alturas de tela; uma pinça que andou menos que isto é um toque
 ASK_SECONDS, ASK_HOLD = 15.0, 0.5
 PAUSE = 1.0  # s sem passos
 SHORT_FLICK = 0.045  # m; até aqui é "o próximo", além é "lá longe"
@@ -115,6 +121,12 @@ class Stage:
         self.tray: Callable[[], Sequence[Option]] = lambda: ()
         self.carrying = False  # há algo na mão: o peteleco o joga
         self.ink = Ink()
+        self.keyboard: AirKeyboard | None = None
+        self.presenting = False
+        self._auto = False  # começou sozinha, com os slides: termina com eles
+        self._declined = False  # saiu no meio destes slides: não volta até os próximos
+        self._zoom: tuple[float, float] | None = None
+        self._clock: float | None = None
         self.moved_to: tuple[float, float] | None = None  # o motor precisa seguir daqui
         self._lock = threading.RLock()  # perguntas chegam de outra thread
         self._context = Context()
@@ -144,6 +156,8 @@ class Stage:
     def can_flick(self) -> bool:
         if self._menu:
             return self._sticky and self._view.kind == "ring"
+        if self.presenting:
+            return self._ask is None
         if self.carrying:
             return self._ask is None
         return self._ask is None and len(self._everywhere()) >= FEW
@@ -153,6 +167,7 @@ class Stage:
             self._stop_listening("discard")
             self._answer(False)
             self.ink.clear()
+            self.presenting, self._zoom, self._clock = False, None, None
             self._clear()
             self._clicks.clear()
 
@@ -162,6 +177,8 @@ class Stage:
             self._answer(False)
             self._close()
             self._ask, self._ask_down = (prompt, reply, self._t), None
+            if self.presenting:
+                self._zoom = None
             self._view = StageView("ask", prompt)
 
     def answer(self, yes: bool) -> bool:
@@ -189,12 +206,15 @@ class Stage:
                 self._choose(self._view.selected)
 
     def show(self, menu: str) -> None:
-        """Abre um menu sem passar pelo anel. ``draw`` de novo sai do desenho."""
+        """Abre um menu sem passar pelo anel. ``draw`` ou ``keys`` de novo sai."""
         with self._lock:
+            if menu == "present":
+                self._present(not self.presenting)
+                return
             if self._ask is None:
-                drawing = self._menu == "draw"
+                same = self._menu == menu and menu in ("draw", "keys")
                 self._close()
-                if drawing and menu == "draw":
+                if same:
                     self.on_sound("cancel")
                     return
                 self._open(menu, self._pointer, sticky=True)
@@ -258,6 +278,7 @@ class Stage:
             self._t = t
             self._context = context or Context()
             self._pointer = state.cursor or self._pointer
+            self._follow_slides()
             out: list[Command] = []
             for command in commands:
                 self._take(command, out)
@@ -279,6 +300,11 @@ class Stage:
                 self._cancel()
             if self._view.kind == "zone":
                 self._view = StageView()
+            if self.keyboard is not None:
+                self.keyboard.release()
+            if self.presenting:
+                self.ink.end()
+                self._view = self._rest_view()
             out.append(command)
             return
         if self._muted is not None:  # o resto de um gesto que já serviu para escolher
@@ -291,10 +317,14 @@ class Stage:
             self._take_asked(command, out)
         elif self._menu == "draw":
             self._draw(command, out)
+        elif self.keyboard is not None:
+            self._type(command, out)
         elif self._menu and not self._sticky:
             self._take_held(command, out)
         elif self._menu:
             self._take_sticky(command, out)
+        elif self.presenting:
+            self._take_present(command, out)
         else:
             self._take_free(command, out)
 
@@ -394,6 +424,128 @@ class Stage:
         if (reading := str(ink.revision)) != self._view.reading:
             self._view = replace(self._view, reading=reading)
 
+    # --- teclado ---
+
+    def _type(self, command: Command, out: list[Command]) -> None:
+        keys = self.keyboard
+        match command:
+            case MoveTo(x, y):
+                found = keys.aim(x, y, self._view.selected, self.aspect)
+                if found != self._view.selected:
+                    self._view = replace(self._view, selected=found)
+                out.append(replace(command, exact=True))
+            case ButtonDown(x, y, "left"):
+                # O motor volta o clique para onde a mão mirava antes de pinçar
+                found = keys.aim(x, y, self._view.selected, self.aspect)
+                self._view = replace(self._view, selected=found)
+                self._send_keys(keys.press(found, self._t))
+                self.on_sound("key" if found >= 0 else "cancel")
+            case ButtonDown():  # polegar no médio apaga, sem ir até a tecla
+                self._send_keys(keys.erase())
+                self.on_sound("key")
+            case ButtonUp():
+                keys.release()
+            case GrabStart():
+                self._muted = GrabEnd
+                self._cancel()
+            case RingStart():
+                self._muted = RingEnd
+                self._cancel()
+
+    def _send_keys(self, sent: Sequence[str]) -> None:
+        for option_id in sent:
+            self._shell.run(option_id)
+        self._chosen_t = self._changed = self._t
+        self._view = replace(
+            self._view,
+            options=self.keyboard.options,
+            boxes=self.keyboard.boxes,
+            reading="" if self.keyboard.secret else self.keyboard.word,
+        )
+
+    # --- apresentação ---
+
+    def _follow_slides(self) -> None:
+        slides = self._context.scene is Scene.SLIDES
+        if not slides:
+            self._declined = False
+            if self.presenting and self._auto:
+                self._present(False)
+        elif self.config.present and not self.presenting and not self._declined:
+            if self._ask is None and not self._menu:
+                self._present(True)
+                self._auto = True
+
+    def _present(self, on: bool) -> None:
+        self._close()
+        self.presenting, self._auto = on, False
+        self._zoom = None
+        self.ink.aspect = self.aspect
+        self.ink.clear()
+        if not on:
+            self._clock = None
+            self._declined = self._context.scene is Scene.SLIDES
+        self._view = self._rest_view()
+        self.on_sound("open" if on else "cancel")
+
+    def _rest_view(self) -> StageView:
+        """O que fica na tela sem menu aberto: nada, ou o que a apresentação mostra."""
+        if not self.presenting:
+            return StageView()
+        clock = ""
+        if self._clock is not None:
+            clock = "{}:{:02}".format(*divmod(int(self._t - self._clock), 60))
+        return StageView(
+            "present",
+            clock,
+            self._zoom or (0.5, 0.5),
+            progress=0.0 if self._zoom is None else ZOOM,
+            reading=str(self.ink.revision),
+        )
+
+    def _take_present(self, command: Command, out: list[Command]) -> None:
+        """Pinça risca, toque de pinça amplia, peteleco troca de slide. Nada clica no slide."""
+        ink = self.ink
+        match command:
+            case MoveTo(x, y):
+                ink.move(x, y)
+                out.append(replace(command, exact=True))
+            case ButtonDown(x, y, "left"):
+                ink.start(x, y)
+            case ButtonUp(x, y, "left"):
+                small = ink.size < TAP_SIZE
+                ink.end()
+                if small:
+                    ink.undo()
+                    self._zoom = None if self._zoom else (x, y)
+                    self.on_sound("hop")
+            case ButtonDown():
+                ink.undo()
+            case Flick(dx=dx, dy=dy):
+                if abs(dx) > abs(dy):
+                    self._turn_slide(Action.NEXT_SLIDE if dx < 0 else Action.PREV_SLIDE, out)
+            case Shortcut(action):
+                if action in (Action.NEXT_SLIDE, Action.PREV_SLIDE):
+                    self._turn_slide(action, out)
+                else:
+                    out.append(command)
+            case GrabStart():
+                self._muted = GrabEnd
+                if self._zoom is not None or not ink.empty:
+                    self._zoom = None
+                    ink.clear()
+                    self.on_sound("cancel")
+            case RingStart(x, y):
+                self._open("present", (x, y))
+        if not self._menu:
+            self._view = self._rest_view()
+
+    def _turn_slide(self, action: Action, out: list[Command]) -> None:
+        self._zoom = None
+        self.ink.clear()  # o que foi riscado era daquele slide
+        self.on_sound("hop")
+        out.append(Shortcut(action))
+
     # --- encaixes ---
 
     def _aim_zone(self, x: float, y: float) -> None:
@@ -430,7 +582,8 @@ class Stage:
         self._zone_t = 0.0
         self._muted: type[Command] | None = None
         self._cursor: tuple[float, float] = self._view.center
-        self._view = StageView()
+        self.keyboard = None
+        self._view = self._rest_view()
 
     def _close(self, listening: str = "stop") -> None:
         self._stop_listening(listening)
@@ -472,6 +625,13 @@ class Stage:
             options = tuple(self.tray())
             boxes = cards(len(options))
             selected = 0 if options else -1
+        elif menu == "present":
+            options, title = menus.PRESENT_MENU, "Apresentação"
+        elif menu == "keys":
+            kind, sticky = "keys", True
+            # Do lado oposto ao que se escreve: o campo não pode ficar embaixo das teclas
+            keys = AirKeyboard(top=center[1] > 0.55, secret=self._context.secret)
+            self.keyboard, options, boxes = keys, keys.options, keys.boxes
         elif menu == "draw":
             kind, sticky = "draw", True
             self.ink.aspect = self.aspect
@@ -648,7 +808,15 @@ class Stage:
         self.on_sound("choose")
         self._changed = self._t
         kind, _, value = option_id.partition(":")
-        if kind in ("obj", "tray"):
+        if option_id == "do:present-exit":
+            self._present(False)
+        elif option_id == "do:present-clock":
+            self._clock = self._t if self._clock is None else None
+            self._view = self._rest_view()
+        elif option_id == "do:present-clear":
+            self.ink.clear()
+            self._view = self._rest_view()
+        elif kind in ("obj", "tray"):
             self.on_object(value)
         else:
             self._shell.run(option_id)
@@ -744,6 +912,8 @@ class Stage:
                 self._view = replace(self._view, progress=round(done, 2))
         elif self._menu:
             self._pass_menu_time(t)
+        elif self.presenting and self._clock is not None:
+            self._view = self._rest_view()
         covered = self._view.kind and not (self._menu == "labels" and not self._view.boxes)
         if state.mode is not Mode.IDLE and self._targets is not None and not covered:
             stale = self._targets.everywhere().t < self._changed + SETTLE
@@ -758,6 +928,15 @@ class Stage:
             boxes = found[:MAX_LABELS]
             near = hop.nearest(boxes, *self._cursor, self.aspect)
             self._view = view = replace(view, title="Botões", boxes=boxes, selected=near)
+        if self.keyboard is not None:
+            if self.keyboard.secret != self._context.secret:  # Enter pode levar a outro campo
+                self.keyboard.keep_secret(self._context.secret)
+                self._send_keys(())
+            if sent := self.keyboard.hold(t):
+                self._send_keys(sent)
+            if t - self._chosen_t > KEYS_CLOSE:
+                self._cancel()
+            return
         if self._sticky:
             if self._menu not in ("listen", "draw") and t - self._chosen_t > IDLE_CLOSE:
                 self._cancel()

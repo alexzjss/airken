@@ -126,6 +126,10 @@ def draw_gesture(painter: QPainter, gesture: Gesture, rect: QRectF, seconds: flo
         _figure(painter, gesture.figure, rect, seconds)
         painter.setOpacity(1)
         return
+    if gesture.points:
+        points = np.array(gesture.points)
+        draw_points(painter, points, rect, span=SPAN + 0.02, alpha=80 if dim else 200)
+        return
     points, key, near = sample(gesture.clip, seconds)
     alpha = 80 if dim else 200
     span = SPAN + 0.02
@@ -192,5 +196,5 @@ class HandClip(QWidget):
         if self._playing:
             seconds = time.monotonic() - self._start
         else:
-            seconds = 0.6 if self.gesture.figure else still(self.gesture.clip)
+            seconds = still(self.gesture.clip) if self.gesture.clip else 0.6
         draw_gesture(painter, self.gesture, QRectF(self.rect()), seconds, dim=self.dim)

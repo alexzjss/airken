@@ -36,6 +36,7 @@ from airken.desktop.hotkey import EmergencyHotkey  # noqa: E402
 from airken.gestures.habit import Habit  # noqa: E402
 from airken.gestures.training import TrainingStatus  # noqa: E402
 from airken.hints import Hints  # noqa: E402
+from airken.mine import Mine  # noqa: E402
 from airken.objects import scan  # noqa: E402
 from airken.objects.tray import Tray as Bin  # noqa: E402
 from airken.objects.tray import files_item, image_item, text_item  # noqa: E402
@@ -149,6 +150,7 @@ class App(QObject):
         )
         self.assistant.on_speak = self.speak_chosen.emit
         self.assistant.on_status = self.voice_status.emit
+        self.mine = Mine(data_dir() / "mine.json", self.shell.front_exe)
         self.hints = Hints(data_dir() / "hints.json")
         self.hints.enabled = config.stage.hints
         self.pipeline = Pipeline(
@@ -167,6 +169,7 @@ class App(QObject):
             self.hints,
             self.habit,
             lambda side: self.shell.run(f"look:{side}"),
+            self.mine,
         )
         places = QStandardPaths.StandardLocation
         folder = QStandardPaths.writableLocation(places.DownloadLocation) or str(data_dir())
@@ -189,7 +192,7 @@ class App(QObject):
         self._may_autostart = True
         self._autostart = False
 
-        self.panel = ControlPanel(config)
+        self.panel = ControlPanel(config, self.mine, self.shell)
         self.panel.setWindowIcon(make_icon(False))
         self.overlay = Overlay(controlled_screen(config.desktop.monitor))
         self.stage_window = StageWindow(controlled_screen(config.desktop.monitor))
@@ -754,6 +757,7 @@ class App(QObject):
             self._overlay_target = target
             self.overlay.update_target(target)
         self.stage_window.set_view(snap.stage)
+        self.overlay.set_laser(snap.stage.kind == "present")
         self._ask_thumbs(snap.stage)
         self.overlay.set_beacon(self._beacon(snap))
         self.overlay.set_hint(snap.hint)
@@ -778,6 +782,8 @@ class App(QObject):
     def _beacon(self, snap: Snapshot) -> str:
         if not self.config.stage.beacon or not snap.enabled:
             return ""
+        if snap.stage.kind == "present":
+            return ""  # a plateia não precisa ver
         if snap.stage.kind == "listen":
             return "listening"
         if snap.scene is Scene.VIDEO:

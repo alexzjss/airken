@@ -48,6 +48,7 @@ class Gesture:
     figure: str = ""  # em vez da mão: head, body ou apps
     switch: str = ""  # "seção.campo" que o liga; vazio = sempre ligado
     actions: tuple[tuple[str, str], ...] = ()  # (campo de stage, nome): a pessoa escolhe a ação
+    points: tuple[tuple[float, float], ...] = ()  # um gesto próprio: a mão parada, em metros
     more: tuple[tuple[str, str], ...] = ()  # variações: (como, o quê)
     other: Pose | None = None  # a segunda mão, parada
 
@@ -132,6 +133,13 @@ GESTURES = (
             "Com a mão apoiada, um atalho por dedo", TAP_CLIP, switch="stage.desk",
             actions=(("tap_index", "Indicador"), ("tap_middle", "Médio"), ("tap_ring", "Anelar"),
                      ("tap_pinky", "Mínimo"))),
+    Gesture("present", "Nos slides", "Peteleco para os lados", "Troca de slide, durante a apresentação",
+            (Key(LOOSE, 0.035, 0, 0.5), Key(LOOSE, -0.035, 0, 0.14), Key(LOOSE, -0.035, 0, 0.7)),
+            switch="stage.present",
+            more=(("A mão", "Vira um ponteiro luminoso"),
+                  ("Toque de pinça", "Amplia aquele ponto; de novo, volta"),
+                  ("Pinça segurada", "Risca o slide. Fechar a mão apaga"),
+                  ("Segurar polegar e médio", "Cronômetro, tela preta e sair"))),
     Gesture("gaze", "Na mesa", "Virar o rosto para outra janela", "O teclado passa para ela",
             figure="head", switch="stage.gaze"),
     Gesture("support", "Duas mãos", "Uma mão segura, a outra age",
@@ -179,8 +187,13 @@ def set_enabled(gesture: Gesture, config: Config, on: bool) -> None:
         setattr(config.stage, name, getattr(fresh, name) if on else "")
 
 
-def conflicts(config: Config, names: Iterable[tuple[str, str]] = ()) -> dict[str, str]:
-    """Avisos por gesto. ``names`` traduz ids de ação para o texto que a pessoa conhece."""
+def conflicts(
+    config: Config,
+    names: Iterable[tuple[str, str]] = (),
+    own: Iterable[tuple[Gesture, str]] = (),
+) -> dict[str, str]:
+    """Avisos por gesto. ``names`` traduz ids de ação para o texto que a pessoa conhece e
+    ``own`` são os gestos ensinados, com a ação de cada um."""
     found: dict[str, str] = {}
     both = BY_ID["support"], BY_ID["two_hands"]
     if all(enabled(gesture, config) for gesture in both):
@@ -193,6 +206,9 @@ def conflicts(config: Config, names: Iterable[tuple[str, str]] = ()) -> dict[str
             for name, _ in gesture.actions:
                 if action := getattr(config.stage, name):
                     owners.setdefault(action, []).append(gesture)
+    for gesture, action in own:
+        if action:
+            owners.setdefault(action, []).append(gesture)
     for action, users in owners.items():
         if len(users) > 1:
             for gesture in users:

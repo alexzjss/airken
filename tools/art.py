@@ -26,12 +26,12 @@ from airken.config import Config  # noqa: E402
 from airken.objects.scan import png  # noqa: E402
 from airken.objects.tray import Tray, files_item, image_item, text_item  # noqa: E402
 from airken.stage import cards, dial, menus  # noqa: E402
+from airken.stage.keyboard import AirKeyboard  # noqa: E402
 from airken.types import Option, StageView  # noqa: E402
 from airken.ui import holo, theme  # noqa: E402
 from airken.ui.card import CardWindow  # noqa: E402
 from airken.ui.gestures import GesturesPage  # noqa: E402
 from airken.ui.objects import TrayWindow  # noqa: E402
-from airken.ui.panel import POSE_ACTIONS  # noqa: E402
 from airken.ui.stage import StageWindow  # noqa: E402
 from airken.ui.tray import tile  # noqa: E402
 from airken.ui.widgets import CONNECTIONS  # noqa: E402
@@ -176,8 +176,24 @@ def panel() -> None:
     window.close()
 
 
+def keyboard() -> None:
+    keys = AirKeyboard()
+    for letter in "voc":
+        keys.press(next(i for i, o in enumerate(keys.options) if o.label == letter), 0.0)
+    held = next(i for i, o in enumerate(keys.options) if o.label == "e")
+    view = StageView("keys", options=keys.options, boxes=keys.boxes, selected=held, reading="voc")
+    window = StageWindow(QApplication.primaryScreen())
+    window.resize(1500, 780)
+    window._view = view
+    image, painter = canvas(1130, 480)
+    back(painter, 1130, 480)
+    window.render(painter, QPoint(-185, -310), window.rect(), QWidget.RenderFlag.DrawChildren)
+    painter.end()
+    image.save(str(DOCS / "teclado.png"))
+
+
 def cards_page() -> None:
-    page = GesturesPage(Config(), POSE_ACTIONS)
+    page = GesturesPage(Config())
     page.setStyleSheet(theme.STYLE)
     page.resize(1090, 640)
     image, painter = canvas(1130, 680)
@@ -234,6 +250,7 @@ def main() -> None:
     panel()
     objects()
     cards_page()
+    keyboard()
     del app
 
 

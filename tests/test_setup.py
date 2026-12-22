@@ -32,7 +32,8 @@ from airken.types import (
     RingStart,
     Scroll,
 )
-from airken.ui.panel import POSE_ACTIONS, ControlPanel
+from airken.ui.actions import ACTIONS as POSE_ACTIONS
+from airken.ui.panel import ControlPanel
 
 POINT = EngineState(Mode.POINTING, (0.5, 0.5))
 
@@ -399,7 +400,7 @@ def test_cards_change_the_config(panel):
     page.cards["ring"].switch.click()
     assert not panel.config.stage.ring
     combo = page.cards["horns"].combos["horns"]
-    combo.setCurrentIndex(combo.findData("obj:take"))
+    combo._on_activated(combo.findData("obj:take"))
     assert panel.config.stage.horns == "obj:take"
     assert not page.cards["three"].note.isHidden()  # os dois fazem o mesmo agora
     page.cards["horns"].switch.click()

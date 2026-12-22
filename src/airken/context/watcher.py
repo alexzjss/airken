@@ -94,6 +94,8 @@ def is_editable(focus: Focus) -> bool | None:
 
 
 class Probe(Protocol):
+    secret: bool  # na última leitura de ``editing``, o foco era um campo de senha
+
     def front(self) -> Front | None: ...
 
     def editing(self, hwnd: int) -> bool: ...
@@ -146,9 +148,10 @@ class ContextWatcher:
             return
         scene = classify(front)
         # A cena sai antes: descobrir o foco pode esperar pelo outro programa
-        self._latest = Context(scene, self._latest.editing and front.hwnd == self._hwnd)
+        same, last = front.hwnd == self._hwnd, self._latest
+        self._latest = Context(scene, last.editing and same, last.secret and same)
         self._hwnd = front.hwnd
-        self._latest = Context(scene, probe.editing(front.hwnd))
+        self._latest = Context(scene, probe.editing(front.hwnd), probe.secret)
 
 
 def create_context_watcher() -> ContextWatcher | None:

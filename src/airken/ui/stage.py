@@ -59,6 +59,7 @@ class StageWindow(QWidget):
         self.setWindowTitle("airken menus")
         self._view = StageView()
         self.ink = Ink()
+        self._zoomed: QPixmap | None = None  # a tela parada, para ampliar um ponto dela
         self._drawn: tuple[tuple, QPixmap] | None = None  # riscos prontos, já pintados
         self._screen = screen
         self._icons: dict[str, QPixmap] = {}
@@ -78,8 +79,13 @@ class StageWindow(QWidget):
         if view.kind != self._view.kind:
             self._drawn = None
             self._thumbs.clear()  # imagens de janelas não ficam guardadas
+        if view.kind == "present" and view.progress and not self._view.progress:
+            self._zoomed = self._screen.grabWindow(0)
+        elif not view.progress:
+            self._zoomed = None
         self._view = view
-        if view.kind:
+        empty = view.kind == "present" and self.ink.empty and not (view.progress or view.title)
+        if view.kind and not empty:
             if not self.isVisible():
                 self.show()
                 self.raise_()
@@ -116,6 +122,64 @@ class StageWindow(QWidget):
                 self._dial(painter, view)
             case "draw":
                 self._draw(painter)
+                self._draw_help(painter)
+            case "keys":
+                self._keys(painter, view)
+            case "present":
+                self._present(painter, view)
+
+    def _present(self, painter: QPainter, view: StageView) -> None:
+        if self._zoomed is not None and view.progress:
+            size = self._zoomed.size() / view.progress
+            # O ponto escolhido fica onde está: a imagem cresce em volta dele
+            x = view.center[0] * (self._zoomed.width() - size.width())
+            y = view.center[1] * (self._zoomed.height() - size.height())
+            painter.drawPixmap(
+                QRectF(self.rect()), self._zoomed, QRectF(x, y, size.width(), size.height())
+            )
+            holo.corners(painter, QRectF(self.rect()).adjusted(10, 10, -10, -10), 14, theme.ACCENT)
+        self._draw(painter)
+        if view.title:
+            font = theme.hud(24)
+            width = QFontMetrics(font).horizontalAdvance(view.title) + 36
+            pill = QRectF(self.width() - width - 24, 20, width, 42)
+            holo.glass(painter, pill, radius=21, alpha=225)
+            painter.setFont(font)
+            painter.setPen(theme.color(theme.TEXT))
+            painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, view.title)
+
+    def _keys(self, painter: QPainter, view: StageView) -> None:
+        first, last = self._box(view.boxes[0]), self._box(view.boxes[-1])
+        board = first.united(last).adjusted(-14, -12, 14, 14)
+        holo.glass(painter, board, radius=18, alpha=236)
+        for index, (option, box) in enumerate(zip(view.options, view.boxes, strict=True)):
+            rect, on = self._box(box), index == view.selected
+            if box.kind == "word":
+                if option.id:
+                    self._text(painter, rect, option.label, rect.height() * 0.36,
+                               theme.ACCENT if on else theme.TEXT, fit=True)  # fmt: skip
+                    if on:
+                        painter.setPen(holo.pen(theme.ACCENT, 2))
+                        painter.drawLine(rect.bottomLeft() + QPointF(20, -4),
+                                         rect.bottomRight() - QPointF(20, 4))  # fmt: skip
+                continue
+            if on:
+                rect = rect.adjusted(-3, -3, 3, 3)
+                holo.glow(painter, rect.center(), rect.height() * 0.9, theme.ACCENT, 90)
+            painter.setPen(holo.pen(theme.ACCENT if on else theme.BORDER, 2 if on else 1))
+            painter.setBrush(theme.color("#17465a" if on else theme.RAISED, 250))
+            painter.drawRoundedRect(rect, 9, 9)
+            tone = theme.ACCENT if on else theme.TEXT
+            side = rect.height() * 0.46
+            icon = QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side)
+            if option.label == "FIXA" or not icons.paint(painter, option.glyph, icon, tone):
+                size = rect.height() * (0.46 if len(option.label) == 1 else 0.27)
+                self._text(painter, rect, option.label, size, tone, fit=True)
+        if view.reading:
+            above = board.top() > self.height() / 2
+            line = QRectF(board.left(), board.top() - 52 if above else board.bottom() + 12,
+                          board.width(), 40)  # fmt: skip
+            self._text(painter, line, view.reading, 24, theme.TEXT, halo=True)
 
     def _draw(self, painter: QPainter) -> None:
         done, live = self.ink.done, self.ink.live
@@ -132,6 +196,8 @@ class StageWindow(QWidget):
             self._drawn = (done, layer)
         painter.drawPixmap(0, 0, self._drawn[1])
         self._stroke(painter, live)
+
+    def _draw_help(self, painter: QPainter) -> None:
         text = "Pinça risca · mão fechada apaga · segurar polegar e médio sai"
         font = theme.font(13, QFont.Weight.DemiBold)
         width = QFontMetrics(font).horizontalAdvance(text) + 40
