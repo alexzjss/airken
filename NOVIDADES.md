@@ -2,6 +2,13 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.7.0
+
+- **O foco salta.** Mova a mão uns 2 cm para um lado e o contorno de luz vai ao próximo botão. Ficar lá segue andando; um movimento longo vai direto aonde aponta.
+- **A mão vale a tela.** Onde não há botões conhecidos, ou com o polegar na lateral do indicador, aparece o cursor: 20 cm de mão são a tela inteira.
+- **Rosto leva o foco.** Opcional, em Ajustes: vire o rosto para um lado da tela e a mão só ajusta.
+- O jeito antigo continua em **Ajustes → Mover-se pela tela**.
+
 ## 0.6.1
 
 - **Duas mãos funcionam nos dois sentidos.** Quem fica parada apoia, quem se mexe age, não importa qual você ergueu primeiro.

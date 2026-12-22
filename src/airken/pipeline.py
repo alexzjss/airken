@@ -63,6 +63,7 @@ BODY_MAX_AGE = 1.0  # s
 DICTATION_LABELS = {"Tocar/pausar": "Ditado", "Segure para tocar ou pausar": "Segure para ditar"}
 GLANCE = (45.0, 32.0)  # graus de rosto que cobrem a tela, na horizontal e na vertical
 GLANCE_FAR = 0.3
+FACE_TURN, FACE_STILL, FACE_SECONDS = 9.0, 4.0, 0.30  # graus desde a última vez; graus; s parado
 TAPS = ("tap_index", "tap_middle", "tap_ring", "tap_pinky")
 LOOK_PAUSE, LOOK_WAIT = 0.35, 1.5  # s sem tecla para mudar o foco; s que o olhar espera por isso
 REST_AFTER, REST_PERIOD = 6.0, 0.075  # s sem mão até descansar; s entre olhadas descansando
@@ -173,6 +174,8 @@ class Pipeline:
         self._habit = habit
         self._desk = Desk()
         self._support = Support()
+        # Rosto na última vez em que levou o foco, o de agora e desde quando está assim
+        self._faced: tuple[tuple[float, float], tuple[float, float], float] | None = None
         self._gaze = Gaze()
         self._gaze_t = -math.inf
         self._looked: tuple[str, float] = ("", 0.0)
@@ -437,6 +440,7 @@ class Pipeline:
                 output = EngineOutput(EngineState())
             elif self._practice is not None:
                 self._engine.can_flick = getattr(self._practice, "flicks", True)
+                self._engine.can_step = False
                 output = advance()
                 self._practice.feed(output.commands, output.state, time.perf_counter())
             else:
@@ -446,6 +450,7 @@ class Pipeline:
                 if self._stage is not None:
                     held = self._support.pose in ("fist", "two")
                     self._engine.can_flick = self._stage.can_flick and not held
+                    self._engine.can_step = self._stage.can_step and not held
                 output = advance()
                 if any(isinstance(c, ReleaseAll) for c in output.commands):
                     self._support.reset()
@@ -736,11 +741,14 @@ class Pipeline:
         return mine
 
     def _glance(self, before: EngineState, after: EngineState) -> tuple[Command, ...]:
-        """Ao ativar, o cursor começa do lado da tela para onde o rosto aponta."""
-        started = before.mode is Mode.ARMING and after.mode is Mode.POINTING
-        if self._stage is None or not self._stage.config.glance or not started:
+        """O rosto leva o foco à parte da tela para onde aponta; a mão só ajusta."""
+        if self._stage is None or not self._stage.config.glance or after.mode is not Mode.POINTING:
+            self._faced = None
             return ()
         turn = self._big.turn
+        if before.mode is not Mode.ARMING:
+            if turn is None or not self._faces(turn):
+                return ()
         if turn is None or after.cursor is None:
             return ()
         place = tuple(
@@ -749,8 +757,24 @@ class Pipeline:
         )
         if math.dist(place, after.cursor) < GLANCE_FAR:
             return ()  # já está por ali: mexer só confundiria
+        place = self._stage.near(place)
         self._engine.jump(*place)
         return (MoveTo(*place, exact=True),)
+
+    def _faces(self, turn: tuple[float, float]) -> bool:
+        """O rosto virou de vez, parou, e a mão não está levando o foco a outro lugar."""
+        now = self._hands_t
+        if self._faced is None:
+            self._faced = (turn, turn, now)
+            return False
+        last, seen, since = self._faced
+        if math.dist(turn, seen) > FACE_STILL or self._engine.moving:
+            self._faced = (last, turn, now)
+            return False
+        if now - since < FACE_SECONDS or math.dist(turn, last) < FACE_TURN:
+            return False
+        self._faced = (turn, turn, now)
+        return True
 
     def _watch(self) -> None:
         """Inferência travada não pode deixar um botão pressionado."""

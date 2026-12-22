@@ -73,6 +73,8 @@ ASK_SECONDS, ASK_HOLD = 15.0, 0.5
 PAUSE = 1.0  # s sem passos
 SHORT_FLICK = 0.045  # m; até aqui é "o próximo", além é "lá longe"
 THROW = 0.035  # m; com algo na mão, menos que isto ainda é só mirar
+MANY, BAR = 5, 0.955  # para andar só saltando; a barra de tarefas não conta como conteúdo
+REMEMBER = 1.5  # s; depois de um clique a tela é lida de novo e o foco não pode sumir
 FEW = 3  # com menos elementos que isto conhecidos, o cursor comum é melhor
 SWEEP_EVERY, SWEEP_FRESH, SETTLE = 1.0, 3.0, 0.15
 MAX_LABELS = 80
@@ -148,6 +150,7 @@ class Stage:
         self._ask: tuple[str, Callable[[bool], None], float] | None = None
         self._ask_down: float | None = None
         self._changed = self._swept = -math.inf
+        self._steps: tuple[tuple[Target, ...], float] = ((), -math.inf)  # o foco anda entre estes
         self._t = 0.0
         self._view = StageView()
         # Cliques pedidos por escolha ou por voz: onde (None = no cursor), botão e quantos
@@ -176,6 +179,24 @@ class Stage:
         if self.carrying:
             return self._ask is None
         return self._ask is None and len(self._everywhere()) >= FEW
+
+    @property
+    def can_step(self) -> bool:
+        """Há bastante conhecido na tela para andar sem cursor nenhum."""
+        if self._menu or self._scene is not None or self.presenting or self.carrying:
+            return False
+        if self._ask is not None:
+            return False
+        items = self._everywhere()
+        if sum(item.y1 < BAR for item in items) >= MANY:
+            self._steps = items, self._t
+        return self._t - self._steps[1] < REMEMBER
+
+    def near(self, place: tuple[float, float]) -> tuple[float, float]:
+        """O elemento mais perto do ponto, se o foco anda saltando; senão, o próprio ponto."""
+        items = self._steps[0] if self.can_step else ()
+        found = hop.nearest(items, *place, self.aspect)
+        return hop.centre(items[found]) if found >= 0 else place
 
     def reset(self) -> None:
         with self._lock:
@@ -405,7 +426,7 @@ class Stage:
             self._go((flick.x, flick.y), out)  # quem anda é o objeto, não o cursor
             self.on_object(side or ("down" if flick.dy > 0 else "up"))
             return
-        items = self._everywhere()
+        items = self._everywhere() or (self._steps[0] if self.can_step else ())
         here, end = (flick.x, flick.y), (flick.end_x, flick.end_y)
         if math.hypot(flick.dx, flick.dy) < SHORT_FLICK:
             found = hop.neighbour(items, *here, flick.dx, flick.dy, self.aspect)

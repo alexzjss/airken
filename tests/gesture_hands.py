@@ -73,7 +73,7 @@ class Sim:
     def __init__(
         self, fps: float = 30, config: GestureConfig | None = None, seed=0, flicker=0.0, **view
     ):
-        self.config = config or GestureConfig()
+        self.config = config or GestureConfig(move="push")
         self.engine = GestureEngine(self.config)
         self.view = View(**view)
         self.rng = np.random.default_rng(seed)

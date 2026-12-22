@@ -357,7 +357,13 @@ def _encode(item: tuple) -> dict:
             [h.side, round(float(h.score), 3), _points(h.points), _points(h.world)]
             for h in hands.hands
         ],
-        "s": [state.mode.value, cursor, _value(float(state.progress)), _value(float(state.pinch))],
+        "s": [
+            state.mode.value,
+            cursor,
+            _value(float(state.progress)),
+            _value(float(state.pinch)),
+            int(state.step),
+        ],
         "c": [[type(c).__name__, _record_of(c)] for c in commands],
         "e": int(enabled),
     }
@@ -416,12 +422,13 @@ def _decode_frame(data: dict) -> RecordedFrame:
         )
         for side, score, points, world in data["h"]
     )
-    mode, cursor, progress, pinch = data["s"]
+    mode, cursor, progress, pinch, *step = data["s"]  # gravações antigas não têm o último
     state = EngineState(
         Mode(mode) if mode in Mode._value2member_map_ else Mode.IDLE,
         None if cursor is None else tuple(cursor),
         progress,
         pinch,
+        step=bool(step and step[0]),
     )
     commands = tuple(c for n, v in data["c"] if (c := _decode_command(n, v)) is not None)
     return RecordedFrame(

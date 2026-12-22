@@ -35,9 +35,9 @@ SETTLED = 4.0  # s apontando antes de sugerir algo
 HINTS = {
     "scroll": "Dois dedos juntos rolam a página",
     "ring": "Segure polegar e médio: apps, janelas e ações",
-    "flick": "Um movimento curto e rápido pula de botão em botão",
+    "flick": "Mova a mão um pouco para um lado: o foco pula de botão em botão",
     "right": "Toque o polegar no médio para o botão direito",
-    "fine": "Polegar na lateral do indicador deixa o cursor lento e preciso",
+    "fine": "Polegar na lateral do indicador chama o cursor, para mirar",
     "zone": "Leve a janela até uma borda para encaixar",
     "cancel": "Feche a mão para cancelar",
 }

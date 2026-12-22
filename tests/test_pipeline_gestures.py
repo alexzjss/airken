@@ -10,9 +10,11 @@ from airken.types import (
     Action,
     BodyFrame,
     ButtonDown,
+    EngineState,
     Face,
     GrabStart,
     HandFrame,
+    Mode,
     MoveTo,
     ReleaseAll,
     ScrollStart,
@@ -209,3 +211,26 @@ def test_a_mao_parada_apoia_mesmo_tendo_chegado_primeiro():
     assert kinds(sim) == []  # a palma parada espera a outra: não é "tocar/pausar"
     other(PINCH, (0.12, 0), (0.12, 0), 0.4)
     assert kinds(sim) == [GrabStart]
+
+
+def test_o_rosto_leva_o_foco_so_quando_para_e_a_mao_esta_quieta():
+    pipe, *_ = staged(glance=True)
+    pointing = EngineState(Mode.POINTING, (0.2, 0.5))
+    turn = [(0.0, 0.0)]
+    pipe._big = type("B", (), {"turn": property(lambda self: turn[0])})()
+    pipe._engine = type("E", (), {"moving": False, "jump": lambda self, *place: None})()
+
+    def look(degrees, seconds):
+        moves = []
+        for _ in range(round(seconds * 30)):
+            pipe._hands_t += 1 / 30
+            turn[0] = (degrees, 0.0)
+            moves += pipe._glance(pointing, pointing)
+        return moves
+
+    pipe._hands_t = 1.0
+    assert look(0.0, 1.0) == []
+    assert look(14.0, 0.2) == []  # só passou o olho
+    assert look(0.0, 1.0) == []
+    (move,) = look(16.0, 1.0)
+    assert move.x > 0.7 and move.exact

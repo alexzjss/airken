@@ -893,3 +893,76 @@ def test_one_calm_sweep_crosses_the_screen_and_small_moves_stay_small(fps):
     assert s.cursor[0] > 0.95
     assert gain(0.1, 0.01) == gain(0.1)  # antes de 1,5 cm seguidos nada muda
     assert gain(0.1, 0.10) > 2 * gain(0.1)
+
+
+# --- foco que salta e mão = tela ---
+
+
+def walker(**config):
+    s = Sim(config=GestureConfig(**config)).arm((0.0, 0.0))
+    s.go(LOOSE, secs=0.2)
+    s.engine.can_flick = s.engine.can_step = True
+    s.hold(0.3)
+    s.log.clear()
+    return s
+
+
+def hops(s):
+    return [c for _, c in s.log if isinstance(c, Flick)]
+
+
+def test_a_small_move_hops_once_and_coming_back_does_nothing():
+    s = walker()
+    before = tuple(s.cursor)
+    s.go(to=(0.03, 0.0), secs=0.2)
+    s.go(to=(0.0, 0.0), secs=0.25)
+    s.hold(0.6)
+    assert len(hops(s)) == 1 and hops(s)[0].dx > 0 and abs(hops(s)[0].dy) < 0.01
+    assert s.cursor == pytest.approx(before) and s.states[-1].step
+
+
+def test_staying_out_keeps_walking_faster_when_farther():
+    def count(far):
+        s = walker()
+        s.go(to=(0.0, far), secs=0.3)
+        s.hold(2.0)
+        return len(hops(s))
+
+    assert 4 <= count(0.028) < count(0.055) <= 18
+
+
+def test_a_long_stroke_is_thrown_where_it_points():
+    s = walker()
+    s.engine.jump(0.1, 0.5)
+    s.go(to=(0.12, 0.0), secs=0.28)
+    s.hold(0.2)
+    last = hops(s)[-1]
+    assert 0.55 < last.end_x < 0.85 and last.end_y == pytest.approx(0.5, abs=0.06)
+    count = len(hops(s))
+    s.go(to=(0.0, 0.0), secs=0.4)  # a mão recolhe sem trazer o foco de volta
+    s.hold(0.4)
+    assert len(hops(s)) == count
+
+
+def test_tremor_and_a_pinch_do_not_hop():
+    s = walker()
+    for i in range(8):
+        s.go(to=(0.008 * (-1) ** i, 0.006), secs=0.15)
+    s.go(PINCH, secs=0.15)
+    s.go(LOOSE, secs=0.2)
+    assert hops(s) == []
+    assert [type(c) for _, c in s.log if not isinstance(c, MoveTo)] == [ButtonDown, ButtonUp]
+
+
+@pytest.mark.parametrize("secs", [0.4, 1.0, 2.0])
+def test_twenty_centimetres_of_hand_are_the_whole_screen(secs):
+    s = Sim(config=GestureConfig(move="hand")).arm((-0.10, 0.0))
+    s.go(LOOSE, secs=0.2)
+    s.engine.jump(0.02, 0.5)
+    s.hold(0.2)
+    s.go(to=(0.11, 0.0), secs=secs)
+    s.hold(0.1)
+    assert s.cursor[0] > 0.93
+    s.go(to=(-0.10, 0.0), secs=secs)
+    s.hold(0.1)
+    assert s.cursor[0] < 0.1  # ir e voltar chega ao mesmo lugar

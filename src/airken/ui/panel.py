@@ -67,7 +67,7 @@ MODE_NAMES = {
 LEARNING = (
     ("learn", "gestures", "Aprender com o uso", "Ajusta pinça e velocidade aos seus acertos"),
     ("usual", "assist", "Lugares de costume", "Prefere onde você já clica em cada programa"),
-    ("glance", "stage", "Começar onde olho", "Teste: o cursor nasce do lado do rosto"),
+    ("glance", "stage", "Rosto leva o foco", "Vire o rosto para um lado da tela; a mão só ajusta"),
 )
 LIGHT = (("economy", "vision", "Modo econômico", "Sem mão à vista, o celular e o PC descansam"),)
 
@@ -628,6 +628,15 @@ class ControlPanel(QMainWindow):
         column.addWidget(self.forget_button)
         column.addSpacing(12)
 
+        self.move_combo = self._combo(
+            column,
+            "Mover-se pela tela",
+            (
+                ("O foco salta de botão em botão", "focus"),
+                ("A mão vale a tela inteira", "hand"),
+                ("Empurrar o cursor", "push"),
+            ),
+        )
         self.hand_combo = self._combo(
             column,
             "Mão de controle",
@@ -651,6 +660,7 @@ class ControlPanel(QMainWindow):
         app = QGuiApplication.instance()
         app.screenAdded.connect(self._refresh_monitors)
         app.screenRemoved.connect(self._refresh_monitors)
+        self.move_combo.currentIndexChanged.connect(self._on_move)
         self.hand_combo.currentIndexChanged.connect(self._on_hand)
         self.monitor_combo.currentIndexChanged.connect(self._on_monitor)
         return page
@@ -712,6 +722,7 @@ class ControlPanel(QMainWindow):
         """Relê o Config nos controles (por exemplo, depois do treino)."""
         gestures = self.config.gestures
         values = (
+            (self.move_combo, max(self.move_combo.findData(gestures.move), 0)),
             (self.hand_combo, max(self.hand_combo.findData(gestures.control_side), 0)),
             (self.lock_combo, self._lock_index()),
             (self.monitor_combo, max(self.monitor_combo.findData(self.config.desktop.monitor), 0)),
@@ -747,6 +758,10 @@ class ControlPanel(QMainWindow):
 
     def _changed(self) -> None:
         self._debounce.start()
+
+    def _on_move(self) -> None:
+        self.config.gestures.move = self.move_combo.currentData()
+        self._changed()
 
     def _on_hand(self) -> None:
         self.config.gestures.control_side = self.hand_combo.currentData()

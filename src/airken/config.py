@@ -41,7 +41,11 @@ class VisionConfig:
 
 @dataclass(slots=True)
 class GestureConfig:
-    # O cursor é relativo: não há zona. 1.0 = velocidade padrão.
+    # Como se anda pela tela. focus: o foco salta de elemento em elemento e o cursor só aparece
+    # com o polegar na lateral do indicador ou onde não há elementos conhecidos; hand: um
+    # quadro de 20 cm no ar vale a tela; push: empurra o cursor, como num touchpad.
+    move: str = "focus"
+    # 1.0 = velocidade padrão
     pointer_speed: float = 1.0
     control_side: str = "any"  # any | left | right
     arm_seconds: float = 0.5

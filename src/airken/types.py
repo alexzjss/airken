@@ -88,6 +88,7 @@ class EngineState:
     progress: float = 0.0  # 0..1, em ARMING, CLOSING e CHOOSING
     pinch: float = 0.0  # 0 aberto .. 1 pinçado; antecipa o clique visualmente
     fine: bool = False  # mira fina: o cursor anda bem mais devagar
+    step: bool = False  # sem cursor: o foco salta de elemento em elemento
 
 
 class Direction(Enum):

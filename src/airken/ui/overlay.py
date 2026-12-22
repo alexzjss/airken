@@ -240,7 +240,13 @@ class Overlay(QWidget):
             and self._state.mode not in (Mode.IDLE, Mode.ARMING, Mode.CLOSING)
             and not self._state.fine
             and not self._laser
+            and not self._focused
         )
+
+    @property
+    def _focused(self) -> bool:
+        """O foco salta de elemento em elemento: quem mostra onde se está é o contorno."""
+        return self._state.step and self._target is not None
 
     def _throw(self, now: float) -> None:
         """Se a mão abriu em movimento, a janela foi jogada: um risco mostra para onde."""
@@ -508,7 +514,7 @@ class Overlay(QWidget):
         mode = self._state.mode
         highlight = self._highlight_now(now)
         if highlight is not None:
-            _highlight(painter, *highlight)
+            _highlight(painter, *highlight, strong=self._focused)
         for a, b, left in self._trail_lines(now):
             _stroke(painter, lambda a=a, b=b: painter.drawLine(a, b), theme.ACCENT,
                     0.6 + 3.4 * left, round(200 * left))  # fmt: skip
@@ -541,7 +547,8 @@ class Overlay(QWidget):
             if mode not in (Mode.POINTING, Mode.PINCHING):
                 painter.scale(1.18 - 0.18 * eased, 1.18 - 0.18 * eased)
                 painter.setOpacity(0.35 + 0.65 * eased)
-            self._paint_mode(painter)
+            if not self._focused:
+                self._paint_mode(painter)
             painter.restore()
         if self._ripple:
             age = min((now - self._ripple[0]) / RIPPLE, 1.0)
@@ -656,14 +663,15 @@ def _filled(rect: QRectF) -> bool:
     return rect.width() * rect.height() <= HIGHLIGHT_FILL
 
 
-def _highlight(painter: QPainter, rect: QRectF, alpha: float) -> None:
+def _highlight(painter: QPainter, rect: QRectF, alpha: float, strong: bool = False) -> None:
     radius = min(9.0, rect.height() / 2)
     if _filled(rect):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(theme.color(theme.ACCENT, int(44 * alpha)))
         painter.drawRoundedRect(rect, radius, radius)
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    for each in (_pen(holo.HALO, 5, int(130 * alpha)), _pen(theme.ACCENT, 1.4, int(200 * alpha))):
+    width = 2.6 if strong else 1.4
+    for each in (_pen(holo.HALO, 5, int(130 * alpha)), _pen(theme.ACCENT, width, int(200 * alpha))):
         painter.setPen(each)
         painter.drawRoundedRect(rect, radius, radius)
     painter.setOpacity(alpha)

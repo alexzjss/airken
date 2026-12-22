@@ -69,9 +69,9 @@ ação à sua escolha. Se dois fizerem o mesmo ou usarem poses iguais, o cartão
 | Gesto | Ação |
 |---|---|
 | Palma aberta por 0,5 s | Ativa o cursor |
-| Movimento rápido e curto | Pula para o botão seguinte daquele lado; mais longo, vai longe |
-| Mão relaxada, devagar | Empurra o cursor, como o dedo num touchpad: não há zona nem posição certa |
-| Polegar na lateral do indicador, com a mão devagar | Mira fina: cursor bem mais lento, com lupa |
+| Mover a mão uns 2 cm para um lado | O foco, um contorno de luz, salta para o próximo botão; ficar lá segue andando |
+| Movimento longo | O foco vai direto aonde ele aponta |
+| Polegar na lateral do indicador | Chama o cursor, com lupa: 20 cm de mão são a tela inteira. Soltar volta ao foco |
 | Pinça polegar + indicador | Clica e arrasta; na borda de uma janela, redimensiona |
 | Toque de polegar no médio, com os dedos esticados | Botão direito |
 | **Segurar polegar e médio** | Abre o [anel](#anel) em volta do cursor |
@@ -85,6 +85,10 @@ ação à sua escolha. Se dois fizerem o mesmo ou usarem poses iguais, o cartão
 | Palma parada por 1 s | Toca ou pausa |
 | Virar o rosto para fora da tela | Pausa o controle |
 | Baixar a mão para fora da imagem | Desativa; o cursor fica onde estava |
+
+Onde o programa não informa botões, como num vídeo, o cursor aparece sozinho. Em **Ajustes → Mover-se
+pela tela** dá para ficar só com o cursor ou voltar a empurrá-lo como num touchpad. Ligando **Rosto leva o
+foco**, virar o rosto para um lado da tela leva o foco para lá.
 
 Alguns mudam conforme o aplicativo em primeiro plano:
 

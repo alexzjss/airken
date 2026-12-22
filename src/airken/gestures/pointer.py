@@ -28,13 +28,23 @@ LEASH = 0.0009  # m com smoothing = 1; folga que engole o tremor da mão parada
 LEASH_SPEED = 0.08  # m/s; acima disto não há folga
 TREMOR_LEASH = 0.0022  # m a mais com ``steady`` = 1
 HISTORY = 1.4  # s
+# Posição direta: um quadro desta largura, no ar, vale a tela. Devagar o cursor anda menos que
+# o quadro pede, para mirar; a diferença se desfaz nos movimentos grandes, sem salto.
+BOX = 0.20  # m
+BOX_SPEED = 0.17  # m/s no meio da curva
+BOX_PULL = 0.025  # m andados depressa para a mão e a tela voltarem a coincidir
+
+
+def _haste(speed: float, run: float, middle: float) -> float:
+    """0 mirando, 1 atravessando a tela."""
+    far = min(max((run - RUN_FROM) / (RUN_FULL - RUN_FROM), 0.0), 1.0)
+    middle *= 1.0 - (1.0 - RUN_EASE) * far
+    return speed * speed / (speed * speed + middle * middle)
 
 
 def gain(speed: float, run: float = 0.0) -> float:
     """``run``: metros já andados seguidos na mesma direção."""
-    far = min(max((run - RUN_FROM) / (RUN_FULL - RUN_FROM), 0.0), 1.0)
-    middle = GAIN_SPEED * (1.0 - (1.0 - RUN_EASE) * far)
-    s = speed * speed / (speed * speed + middle * middle)
+    s = _haste(speed, run, GAIN_SPEED)
     return GAIN_SLOW + (GAIN_FAST - GAIN_SLOW) * s
 
 
@@ -97,6 +107,7 @@ class Pointer:
         self.xy = np.clip(np.array(start, dtype=float), 0.0, 1.0)
         self._ref: np.ndarray | None = None  # metros; ponto da mão que o cursor já seguiu
         self._history: deque[tuple[float, np.ndarray]] = deque()
+        self._middle: np.ndarray | None = None  # metros; onde a mão vale o centro da tela
 
     def hold(self, pos: np.ndarray, t: float) -> None:
         """A mão anda e o cursor não."""
@@ -105,7 +116,7 @@ class Pointer:
 
     def follow(
         self, motion: Motion, t: float, speed: float, aspect: float, smoothing: float,
-        steady: float = 0.0,
+        steady: float = 0.0, direct: bool = False,
     ) -> None:  # fmt: skip
         if self._ref is None:
             self._ref = motion.pos
@@ -118,10 +129,29 @@ class Pointer:
         if distance > slack:
             step = gap * (1.0 - slack / distance)
             self._ref = self._ref + step
+            if direct:
+                self._direct(motion, step, speed, aspect)
+                self._remember(t)
+                return
             step = step * gain(motion.speed, motion.run) * speed
             # O que passaria da borda é descartado: ao voltar, o cursor responde na hora.
             self.xy = np.clip(self.xy + step / (aspect, 1.0), 0.0, 1.0)
         self._remember(t)
+
+    def _direct(self, motion: Motion, step: np.ndarray, speed: float, aspect: float) -> None:
+        if speed <= 0.0:
+            return
+        size = np.array((BOX, BOX / aspect)) / speed
+        if self._middle is None:
+            self._middle = self._ref - (self.xy - 0.5) * size
+        place = (self._ref - self._middle) / size + 0.5
+        inside = np.clip(place, 0.0, 1.0)
+        self._middle = self._middle + (place - inside) * size  # além da borda, o quadro vem junto
+        s = _haste(motion.speed, motion.run, BOX_SPEED)
+        full = aspect / BOX
+        self.xy = self.xy + step * (GAIN_SLOW + (full - GAIN_SLOW) * s) * speed / (aspect, 1.0)
+        pull = 1.0 - math.exp(-float(np.linalg.norm(step)) / BOX_PULL * s * s)
+        self.xy = np.clip(self.xy + (inside - self.xy) * pull, 0.0, 1.0)
 
     def _remember(self, t: float) -> None:
         self._history.append((t, self.xy))
@@ -143,9 +173,10 @@ class Pointer:
 
     def jump(self, xy: np.ndarray) -> None:
         self.xy = xy
+        self._middle = None
         self._history.clear()
 
     def detach(self) -> None:
         """O movimento recomeça do zero: a referência antiga viraria um salto."""
-        self._ref = None
+        self._ref = self._middle = None
         self._history.clear()

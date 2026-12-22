@@ -642,3 +642,15 @@ def test_every_menu_icon_exists():
     assert not missing
     for name in icons.SHAPES:
         assert icons._drawing(name, "#ffffff").isValid(), name
+
+
+def test_walking_focus_shows_the_outline_instead_of_the_hand(app):
+    overlay = Overlay()
+    points = np.random.default_rng(1).random((21, 2)) * 0.2 + 0.4
+    state = EngineState(Mode.POINTING, (0.5, 0.5), step=True)
+    overlay.update_state(state)
+    overlay.set_hand(points)
+    assert overlay._shows_hand()  # ainda não há elemento: a mão mostra onde se está
+    overlay.update_target(Target(0.45, 0.45, 0.55, 0.55))
+    assert overlay._focused and not overlay._shows_hand()
+    overlay.grab()

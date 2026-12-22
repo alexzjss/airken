@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -17,7 +18,7 @@ from airken.config import GestureConfig
 from airken.gestures import features as ft
 from airken.gestures.features import HandFeatures, Latch
 from airken.gestures.pinch import PinchTracker, Press
-from airken.gestures.pointer import Motion, Pointer
+from airken.gestures.pointer import BOX, Motion, Pointer
 from airken.gestures.scroll import Scroller
 from airken.gestures.twist import Twist
 from airken.types import (
@@ -82,6 +83,15 @@ FLICK_REST, FLICK_AGAIN = 0.20, 0.20  # m/s antes da arrancada; s entre dois pet
 FLICK_SHORTEST, FLICK_LONGEST = 0.018, 0.13  # m
 FLICK_WINDOW, FLICK_LEAD = 0.06, 0.08  # s; quando a velocidade acusa, a mão já saiu
 FLICK_PINCH = 0.45  # dedos fechando: é um clique chegando, não um peteleco
+# Foco que salta: sair desta distância do repouso leva ao elemento vizinho; ficar lá segue
+# andando, mais depressa quanto mais longe; um curso longo vai direto aonde ele aponta.
+STEP, STEP_LONG, STEP_LEASH = 0.022, 0.060, 0.070  # m
+STEP_HOLD, STEP_SLOW, STEP_QUICK = 0.50, 0.30, 0.12  # s até repetir; entre repetições
+STEP_THROW = 0.40  # s; curso longo mais demorado que isto é segurar, não lançar
+STEP_ASIDE = 0.8  # desvio, em relação ao avanço, que já é outra direção
+STEP_REST, STEP_DRIFT = 0.05, 1.0  # m/s, s; parada, o repouso acompanha a mão
+STEP_SETTLE = 0.6  # s
+STEP_STROKE = 0.02  # m; como o vizinho é pedido a quem conhece a tela
 RECOIL, RECOIL_SPEED = 0.45, 0.10  # s, m/s; a mão recolhendo
 # A mão que some por um instante (borda da imagem, movimento rápido) volta sem repetir a palma
 RETURN_WITHIN, RETURN_REACH, RETURN_OPENNESS = 1.5, 0.30, 0.45  # s, m, 0..1
@@ -122,6 +132,20 @@ CORNER_SETTLE = 0.15  # s parado antes de mostrar que vai fechar
 _Vec = np.ndarray
 
 
+@dataclass(slots=True)
+class _Walk:
+    """A mão conduzindo o foco: de onde ela saiu e para que lado foi."""
+
+    home: _Vec
+    t: float
+    way: _Vec | None = None
+    since: float = 0.0
+    next: float = 0.0
+    peak: float = 0.0
+    thrown: bool = False
+    start: _Vec | None = None  # onde o foco estava
+
+
 class GestureEngine:
     """Sem relógio próprio: todo o tempo vem de ``HandFrame.t`` e de ``tick``.
 
@@ -134,6 +158,7 @@ class GestureEngine:
         self.config = config
         self.start: tuple[float, float] = (0.5, 0.5)
         self.can_flick = False  # há elementos conhecidos na tela para onde pular
+        self.can_step = False  # há bastante deles para andar só saltando
         self.anchored = False  # outra coisa move o cursor; a mão só clica, rola e escolhe
         self.screen_aspect = 16 / 9
         self.last_press: tuple[float, float] | None = None  # dedos antes e no fundo do clique
@@ -259,6 +284,7 @@ class GestureEngine:
         self._fine = Latch(0.20, 0.10)
         self._fine_t = -math.inf
         self._flick_t = -math.inf
+        self._walk: _Walk | None = None
         self._flicked = False  # o _return em curso veio de um peteleco
 
     def _reframe(self, out: list[Command]) -> None:
@@ -378,7 +404,8 @@ class GestureEngine:
         if self._mode is Mode.IDLE:
             return EngineState()
         fine = self._mode is Mode.POINTING and self._is_fine(self._t)
-        return EngineState(self._mode, self._xy(), self._progress, self._pinch, fine)
+        step = self._mode is Mode.POINTING and self._stepping(self._t)
+        return EngineState(self._mode, self._xy(), self._progress, self._pinch, fine, step)
 
     def _is_fine(self, t: float) -> bool:
         return self._fine.state or t - self._fine_t < FINE_LINGER
@@ -387,6 +414,10 @@ class GestureEngine:
     def hand(self) -> tuple[float, float, float] | None:
         """Centro da mão que controla, em alturas de imagem, e quantas alturas há num metro."""
         return (*self._last, self._scale) if self._active and self._last is not None else None
+
+    @property
+    def moving(self) -> bool:
+        return self._active and self._motion.speed > 0.12
 
     @property
     def travelled(self) -> tuple[float, float]:
@@ -629,9 +660,14 @@ class GestureEngine:
                 self._fine_t = t
             elif not calm:
                 self._fine_t = -math.inf  # saiu andando: a velocidade normal volta na hora
-        self._follow(t)
-        if self._flicks(t, out):
-            return
+        if self._stepping(t):
+            if self._steps(t, out):
+                return
+        else:
+            self._walk = None
+            self._follow(t)
+            if self._flicks(t, out):
+                return
         if self._must_open:
             self._emit_move(out)
             return
@@ -745,7 +781,8 @@ class GestureEngine:
             return
         closing = _ramp(self._index.score, 0.45, 0.95) if t >= self._no_pinch_until else 0.0
         closing *= 1.0 - _ramp(self._motion.speed, 0.5 * PINCH_FREEZE_SPEED, PINCH_FREEZE_SPEED)
-        fine = FINE_GAIN if self._is_fine(t) else 1.0
+        # Saltando de foco em foco, essa mesma pose chama o cursor: ele precisa andar
+        fine = FINE_GAIN if self._is_fine(t) and not self._hops else 1.0
         self._advance(t, fine * (1.0 - 0.8 * closing))
 
     def _advance(self, t: float, factor: float = 1.0) -> None:
@@ -753,7 +790,79 @@ class GestureEngine:
         if self.anchored:
             speed = 0.0
         aspect = max(self.screen_aspect, 0.1)
-        self._pointer.follow(self._motion, t, speed, aspect, self._smoothing, self._steady)
+        direct = self.config.move != "push"
+        self._pointer.follow(self._motion, t, speed, aspect, self._smoothing, self._steady, direct)
+
+    @property
+    def _hops(self) -> bool:
+        return self.can_step and self.config.move == "focus" and not self.anchored
+
+    def _stepping(self, t: float) -> bool:
+        return self._hops and not self._is_fine(t)
+
+    def _steps(self, t: float, out: list[Command]) -> bool:
+        """O foco anda por direções, não por distância: a mão quase não sai do lugar."""
+        pos, speed = self._motion.pos, self._motion.speed
+        self._pointer.hold(pos, t)
+        if self._gate is not None and t >= self._gate[1]:
+            self._gate = None
+        walk = self._walk
+        closing = self._index.score > FLICK_PINCH or self._middle.closed
+        if walk is None or closing or self._gate is not None or self._must_open:
+            self._walk = _Walk(pos, t)
+            return False
+        dt, walk.t = t - walk.t, t
+        away = pos - walk.home
+        far = _dist(away, np.zeros(2))
+        step = STEP * self._loose
+        if walk.way is None:
+            if far <= step:
+                if speed < STEP_REST:
+                    walk.home = walk.home + away * (1.0 - math.exp(-dt / STEP_DRIFT))
+                return False
+            return self._set_off(walk, away / far, t, out)
+        along = float(away @ walk.way)
+        if along < 0.5 * step:
+            walk.way = None  # voltou ao repouso
+            if far > step:
+                walk.home = pos - away / far * step * 0.9
+            return False
+        if walk.thrown:
+            # Quem lança costuma recolher a mão logo depois; só ficando por ali muda o repouso
+            if speed > STEP_REST:
+                walk.next = t + STEP_SETTLE
+            elif t >= walk.next:
+                self._walk = _Walk(pos, t)
+            return False
+        walk.peak = max(walk.peak, speed)
+        if along > STEP_LONG and t - walk.since < STEP_THROW:
+            if speed > 0.5 * walk.peak:
+                return False  # ainda vai: o destino só se sabe quando a mão freia
+            walk.thrown, walk.next = True, t + STEP_SETTLE
+            self._hop(walk.start, away, out)
+            return True
+        if far > STEP_LEASH:
+            walk.home = pos - away / far * STEP_LEASH
+        if _dist(away, walk.way * along) > STEP_ASIDE * along:
+            walk.home = pos - away / far * step
+            return self._set_off(walk, away / far, t, out)
+        if t < walk.next:
+            return False
+        hurry = _ramp(along, step, STEP_LEASH)
+        walk.next = t + STEP_SLOW + (STEP_QUICK - STEP_SLOW) * hurry
+        self._hop(self._pointer.xy, walk.way * STEP_STROKE, out)
+        return True
+
+    def _set_off(self, walk: _Walk, way: _Vec, t: float, out: list[Command]) -> bool:
+        walk.way, walk.since, walk.next = way, t, t + STEP_HOLD
+        walk.peak, walk.thrown, walk.start = self._motion.speed, False, self._pointer.xy.copy()
+        self._hop(walk.start, way * STEP_STROKE, out)
+        return True
+
+    def _hop(self, start: _Vec, stroke: _Vec, out: list[Command]) -> None:
+        aspect = max(self.screen_aspect, 0.1)
+        end = np.clip(start + stroke * (aspect / BOX) / (aspect, 1.0), 0.0, 1.0)
+        out.append(Flick(*(float(v) for v in (*start, *stroke, *end))))
 
     def _is_returning(self, t: float) -> bool:
         """A mão volta ao começo do curso para rolar de novo; o cursor não vai junto."""

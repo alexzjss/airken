@@ -533,3 +533,38 @@ def test_emergency_stop_wipes_the_drawing():
     rig.do(ButtonDown(0.2, 0.2), MoveTo(0.3, 0.3))
     rig.stage.reset()
     assert rig.stage.ink.empty and rig.view.kind == ""
+
+
+# --- foco que salta ---
+
+
+def grid():
+    return [button(x / 6, y / 4) for x in range(1, 6) for y in range(1, 4)]
+
+
+def test_the_focus_walks_only_where_the_content_is_known():
+    rig = Rig(*grid())
+    rig.do()
+    assert rig.stage.can_step
+    bar = Rig(*[button(x / 20, 0.98, h=0.02) for x in range(1, 15)])
+    bar.do()
+    assert not bar.stage.can_step  # só a barra de tarefas: aparece o cursor
+
+
+def test_after_a_click_the_focus_still_walks_while_the_screen_is_read():
+    rig = Rig(*grid())
+    rig.do()
+    assert rig.stage.can_step
+    rig.do(ButtonUp(2 / 6, 0.5))
+    assert rig.stage.can_step
+    rig.do(Flick(2 / 6, 0.5, 0.02, 0.0, 0.4, 0.5))
+    assert rig.stage.moved_to == pytest.approx((3 / 6, 0.5))
+    rig.hold(2.0)
+    assert not rig.stage.can_step
+
+
+def test_near_finds_the_element_where_the_face_points():
+    rig = Rig(*grid())
+    rig.do()
+    assert rig.stage.near((0.8, 0.3)) == pytest.approx((5 / 6, 0.25))
+    assert Rig().stage.near((0.8, 0.3)) == (0.8, 0.3)
