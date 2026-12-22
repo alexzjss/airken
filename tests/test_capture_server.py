@@ -273,7 +273,9 @@ async def test_pairing_survives_restart_and_can_be_forgotten(capture, tmp_path):
         assert not capture.paired
         pc, _, _ = await _connect(capture, http)
         try:
-            await _until(lambda: capture.paired)
+            # O disco vem um instante depois da memória, em outra thread
+            await _until(lambda: Pairing(tmp_path / "pairing.json").paired)
+            assert capture.paired
             url = capture.url
             again = _server()
             assert again.paired and again._pairing.token == headers["X-Airken-Token"]
