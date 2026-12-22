@@ -129,12 +129,13 @@ def with_borders(frame: Rect, info: WindowInfo, *, measured: bool) -> Rect:
     as do Windows 10/11 (7 px a 96 dpi nos lados e embaixo).
     """
     if measured:
-        left, top = info.frame.left - info.rect.left, info.frame.top - info.rect.top
-        right, bottom = info.rect.right - info.frame.right, info.rect.bottom - info.frame.bottom
+        # Só os tamanhos: numa janela em movimento, as posições vêm de instantes diferentes
+        sides = info.rect.width - info.frame.width
+        left, bottom = sides // 2, info.rect.height - info.frame.height
+        right = sides - left
     else:
         left = right = bottom = round(7 * info.dpi / 96)
-        top = 0
-    return Rect(frame.left - left, frame.top - top, frame.right + right, frame.bottom + bottom)
+    return Rect(frame.left - left, frame.top, frame.right + right, frame.bottom + bottom)
 
 
 def fit_into(rect: Rect, source: Rect, target: Rect) -> Rect:

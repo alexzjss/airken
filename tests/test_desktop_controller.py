@@ -14,6 +14,7 @@ from airken.desktop import (
     NullDesktop,
     _structs,
     api,
+    controller,
     create_desktop,
     cursor_position,
     list_monitors,
@@ -965,3 +966,12 @@ def test_everything_is_inert_off_windows():
     hotkey.stop()
     with pytest.raises(ImportError):
         import airken.desktop.win32  # noqa: F401
+
+
+def test_borders_ignore_a_window_caught_in_motion():
+    still = window(frame=Rect(100, 100, 500, 400), rect=Rect(93, 100, 507, 407))
+    moving = window(frame=Rect(140, 130, 540, 430), rect=Rect(93, 100, 507, 407))
+    half = Rect(0, 0, 512, 720)
+    expected = Rect(-7, 0, 519, 727)
+    assert controller.with_borders(half, still, measured=True) == expected
+    assert controller.with_borders(half, moving, measured=True) == expected
