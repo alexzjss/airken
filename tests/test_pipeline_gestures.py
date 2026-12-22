@@ -2,6 +2,7 @@
 
 import pytest
 
+from airken.big import BigOutput
 from airken.config import BigConfig, GestureConfig, StageConfig
 from airken.desktop.shell import NullShell
 from airken.pipeline import Pipeline
@@ -10,6 +11,7 @@ from airken.types import (
     Action,
     BodyFrame,
     ButtonDown,
+    Context,
     EngineState,
     Face,
     GrabStart,
@@ -17,6 +19,7 @@ from airken.types import (
     Mode,
     MoveTo,
     ReleaseAll,
+    Scene,
     ScrollStart,
     Shortcut,
 )
@@ -234,3 +237,27 @@ def test_o_rosto_leva_o_foco_so_quando_para_e_a_mao_esta_quieta():
     assert look(0.0, 1.0) == []
     (move,) = look(16.0, 1.0)
     assert move.x > 0.7 and move.exact
+
+
+def test_no_navegador_empurrar_avanca_puxar_fecha_e_a_volta_nao_conta():
+    pipe, *_ = staged()
+    pipe._scene = lambda: Context(Scene.BROWSER)
+    said, t = [], 1.0
+
+    def go(*sizes):
+        nonlocal t
+        for size, secs in sizes:
+            start, steps = go.size, round(secs * 30)
+            for i in range(1, steps + 1):
+                view = View(scale=start + (size - start) * i / steps)
+                t += 1 / 30
+                hands = HandFrame(0, t, view.aspect, (render(joints(OPEN), (0.5, 0.5), view),))
+                big = pipe._depth(BigOutput(), hands, EngineState(Mode.POINTING, (0.5, 0.5)))
+                said.extend(c.action for c in big.commands)
+            go.size = size
+
+    go.size = 1.6
+    go((1.6, 1.0), (2.4, 0.3), (2.4, 0.6), (1.6, 0.3), (1.6, 0.5))
+    assert said == [Action.NEXT_SLIDE]
+    go((1.6, 2.5), (1.1, 0.3), (1.1, 0.3))
+    assert said == [Action.NEXT_SLIDE, Action.CLOSE_TAB]

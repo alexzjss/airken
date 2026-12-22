@@ -38,6 +38,14 @@ PLAYERS = frozenset(
         "disneyplus primevideo hbomax"
     ).split()
 )
+PHOTOS = frozenset(
+    f"{name}.exe"
+    for name in (
+        "photos microsoft.photos photoviewer dllhost i_view32 i_view64 imageglass xnview xnviewmp "
+        "honeyview nomacs jpegview faststone fsviewer picasaphotoviewer qview"
+    ).split()
+    if name != "dllhost"  # o visualizador antigo do Windows divide o processo com outras coisas
+)
 OFFICE = frozenset({"soffice.exe", "soffice.bin"})
 SLIDESHOW_CLASS = "screenclass"  # PowerPoint apresentando
 FRAME_CLASS = "ApplicationFrameWindow"
@@ -77,6 +85,8 @@ def classify(front: Front) -> Scene:
         return Scene.SLIDES
     if front.fullscreen and (exe in BROWSERS or exe in PLAYERS or exe == FRAME_HOST):
         return Scene.VIDEO
+    if exe in PHOTOS:
+        return Scene.PHOTOS
     return Scene.BROWSER if exe in BROWSERS else Scene.GENERAL
 
 

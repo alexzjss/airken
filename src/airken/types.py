@@ -221,6 +221,11 @@ class Action(Enum):
     PREV_SLIDE = "prev_slide"  # Page Up
     NEXT_SLIDE = "next_slide"
     DICTATE = "dictate"  # Win + H, ditado do Windows
+    NEXT_TAB = "next_tab"  # Ctrl + Tab
+    PREV_TAB = "prev_tab"
+    CLOSE_TAB = "close_tab"  # Ctrl + W
+    REOPEN_TAB = "reopen_tab"  # Ctrl + Shift + T
+    UNDO_WINDOW = "undo_window"  # a janela volta para onde estava antes de ser agarrada
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,6 +328,7 @@ class Scene(Enum):
     BROWSER = "browser"
     VIDEO = "video"  # tela cheia com mídia
     SLIDES = "slides"
+    PHOTOS = "photos"  # visualizador de fotos ou PDF em que as setas passam de item
 
 
 @dataclass(frozen=True, slots=True)

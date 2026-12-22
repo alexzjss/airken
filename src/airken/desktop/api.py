@@ -42,6 +42,7 @@ WHEEL_DELTA = 120
 
 # Códigos virtuais de tecla
 VK_TAB = 0x09
+VK_SHIFT = 0x10
 VK_CONTROL = 0x11
 VK_MENU = 0x12  # Alt
 VK_PRIOR = 0x21  # Page Up
@@ -50,6 +51,8 @@ VK_LEFT = 0x25
 VK_RIGHT = 0x27
 VK_D = 0x44
 VK_H = 0x48
+VK_T = 0x54
+VK_W = 0x57
 VK_LWIN = 0x5B
 VK_VOLUME_DOWN = 0xAE
 VK_VOLUME_UP = 0xAF

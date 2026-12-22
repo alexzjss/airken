@@ -773,17 +773,18 @@ def test_zoom_accumulates_inside_ctrl():
     ]
 
 
+NO_KEYS = {Action.NEXT_WINDOW, Action.PREV_WINDOW, Action.UNDO_WINDOW}
+
+
 def test_every_action_does_something():
-    for action in Action:
+    for action in set(Action) - {Action.UNDO_WINDOW}:  # sem janela movida, nada a desfazer
         fake, desktop = make(window(hwnd=10), window(hwnd=11))
         fake.front = 10
         desktop.execute(Shortcut(action))
         assert fake.activated or held_keys(fake.events[: len(fake.events) // 2]), action
 
 
-@pytest.mark.parametrize(
-    "action", [a for a in Action if a not in (Action.NEXT_WINDOW, Action.PREV_WINDOW)]
-)
+@pytest.mark.parametrize("action", sorted(set(Action) - NO_KEYS, key=lambda action: action.value))
 def test_shortcut_keys_are_released_in_reverse(action):
     fake, desktop = make()
     desktop.execute(ButtonDown(0.5, 0.5))
@@ -1005,3 +1006,15 @@ def test_zone_of_the_other_screen():
     grab(desktop, 700, 400)
     desktop.execute(GrabEnd(*norm(10, 400), zone="screen-left"))
     assert fake.placements[-1][1].right <= 0
+
+
+@pytest.mark.parametrize("way", [Direction.LEFT, Direction.UP, Direction.DOWN, None])
+def test_undo_brings_the_window_back_once(way):
+    fake, desktop = make(window())
+    before = fake.windows[0].rect
+    throw(desktop, (700, 400), (900, 300), way)
+    desktop.execute(Shortcut(Action.UNDO_WINDOW))
+    assert fake.placements[-1] == (Show.RESTORE, before, False)
+    count = len(fake.placements)
+    desktop.execute(Shortcut(Action.UNDO_WINDOW))
+    assert len(fake.placements) == count

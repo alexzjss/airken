@@ -2,6 +2,12 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.8.0
+
+- **Navegador com a palma aberta.** Varrer para os lados troca de aba, empurrar avança uma tela e puxar fecha a aba. Para trocar de janela ali, use o anel.
+- **Fotos.** No visualizador de fotos, varrer para os lados passa as imagens.
+- **Balance a mão para desfazer.** Três vaivéns rápidos, em até 8 segundos, reabrem a aba fechada, voltam a janela para o lugar ou desfazem a última troca.
+
 ## 0.7.0
 
 - **O foco salta.** Mova a mão uns 2 cm para um lado e o contorno de luz vai ao próximo botão. Ficar lá segue andando; um movimento longo vai direto aonde aponta.

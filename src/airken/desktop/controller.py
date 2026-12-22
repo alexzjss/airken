@@ -81,6 +81,10 @@ _KEYS = {
     Action.PREV_SLIDE: (w.VK_PRIOR,),
     Action.NEXT_SLIDE: (w.VK_NEXT,),
     Action.DICTATE: (w.VK_LWIN, w.VK_H),
+    Action.NEXT_TAB: (w.VK_CONTROL, w.VK_TAB),
+    Action.PREV_TAB: (w.VK_CONTROL, w.VK_SHIFT, w.VK_TAB),
+    Action.CLOSE_TAB: (w.VK_CONTROL, w.VK_W),
+    Action.REOPEN_TAB: (w.VK_CONTROL, w.VK_SHIFT, w.VK_T),
 }
 
 
@@ -254,6 +258,7 @@ class DesktopController:
         self._zoom = 0.0
         self._keys: set[int] = set()  # apertadas por nós e ainda sem soltura confirmada
         self._grab: _Grab | None = None
+        self._dropped: _Grab | None = None  # a última solta, para desfazer
         self._resize: _Resize | None = None
         self._ring: list[int] = []  # ordem fixa das janelas, para ir e voltar entre elas
         self._snaps: dict[int, _Snap] = {}
@@ -463,8 +468,25 @@ class DesktopController:
             self._switch(1)
         elif action is Action.PREV_WINDOW:
             self._switch(-1)
+        elif action is Action.UNDO_WINDOW:
+            self._undo_window()
         else:
             self._send_held(_KEYS[action])
+
+    def _undo_window(self) -> None:
+        """A última janela solta volta ao lugar, tamanho e encaixe de antes."""
+        grab, self._dropped = self._dropped, None
+        if grab is None:
+            return
+        info = self._api.window(grab.hwnd)
+        if info is None or info.pid != grab.pid or self._api.is_hung(grab.hwnd):
+            return
+        self._snaps.pop(grab.hwnd, None)
+        if grab.maximized:
+            self._api.set_placement(grab.hwnd, Show.MAXIMIZE, grab.normal)
+        elif self._api.set_placement(grab.hwnd, Show.RESTORE, grab.start_rect):
+            if grab.normal != grab.start_rect:  # estava encaixada: lembra o tamanho solto
+                self._remember_snap(grab, grab.start_rect, grab.normal)
 
     def _switch(self, step: int) -> None:
         """Vai à janela vizinha numa ordem fixa, para que "anterior" desfaça "próxima".
@@ -717,7 +739,7 @@ class DesktopController:
             self._minimize(grab)
         else:
             self._snap(grab, info, half_of(self._monitor().work, throw))
-        self._grab = None
+        self._grab, self._dropped = None, grab
 
     def _grab_zone(self, grab: _Grab, info: WindowInfo, zone: str) -> bool:
         """Solta a janela no encaixe mostrado; falso se ela não aceita aquele tamanho."""

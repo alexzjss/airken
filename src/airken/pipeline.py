@@ -14,8 +14,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
-from airken.big import BigGestures, HeadPointer, People
+from airken.big import BigGestures, BigOutput, HeadPointer, People
 from airken.big.gaze import Gaze
+from airken.big.hands import look
 from airken.config import BigConfig, ComfortConfig, GestureConfig
 from airken.context import ContextMapper
 from airken.gestures.comfort import ComfortTest
@@ -31,6 +32,7 @@ from airken.session import SessionRecorder
 from airken.stage import Stage
 from airken.stage.reach import Reach
 from airken.types import (
+    Action,
     BodyFrame,
     Command,
     Context,
@@ -50,6 +52,7 @@ from airken.types import (
     Shortcut,
     StageView,
 )
+from airken.undo import Undo
 from airken.usage import Usage
 from airken.vision.stats import RollingStats
 
@@ -63,6 +66,14 @@ BODY_MAX_AGE = 1.0  # s
 DICTATION_LABELS = {"Tocar/pausar": "Ditado", "Segure para tocar ou pausar": "Segure para ditar"}
 GLANCE = (45.0, 32.0)  # graus de rosto que cobrem a tela, na horizontal e na vertical
 GLANCE_FAR = 0.3
+SWEEP_LABELS = {
+    (Scene.BROWSER, "Próxima janela"): "Próxima aba",
+    (Scene.BROWSER, "Janela anterior"): "Aba anterior",
+    (Scene.PHOTOS, "Próxima janela"): "Próxima foto",
+    (Scene.PHOTOS, "Janela anterior"): "Foto anterior",
+}
+GOING_BACK = 2.5  # s em que o movimento contrário é só a mão voltando
+OPEN_SECONDS = 0.6  # de palma aberta antes de empurrar ou puxar; nas gravações, puxar nunca enganou
 FACE_TURN, FACE_STILL, FACE_SECONDS = 9.0, 4.0, 0.30  # graus desde a última vez; graus; s parado
 TAPS = ("tap_index", "tap_middle", "tap_ring", "tap_pinky")
 LOOK_PAUSE, LOOK_WAIT = 0.35, 1.5  # s sem tecla para mudar o foco; s que o olhar espera por isso
@@ -174,6 +185,10 @@ class Pipeline:
         self._habit = habit
         self._desk = Desk()
         self._support = Support()
+        self._undo = Undo()
+        self._pushes = Reach()
+        self._open_t = math.inf  # desde quando a palma está aberta
+        self._pushed = ("", -math.inf)  # o último empurrão ou puxão aceito
         # Rosto na última vez em que levou o foco, o de agora e desde quando está assim
         self._faced: tuple[tuple[float, float], tuple[float, float], float] | None = None
         self._gaze = Gaze()
@@ -491,7 +506,10 @@ class Pipeline:
     def _in_context(self, output: EngineOutput) -> EngineOutput:
         """Os mesmos gestos fazem o que cabe no aplicativo em primeiro plano."""
         # Sempre passa pelo mapa, mesmo sem comandos: passos e petelecos dependem do tempo.
-        mapped = self._mapper.map(tuple(output.commands), self._scene(), time.perf_counter())
+        now = time.perf_counter()
+        mapped = self._mapper.map(tuple(output.commands), self._scene(), now)
+        self._undo.note(mapped, now)
+        mapped += self._undo.take()
         return EngineOutput(output.state, mapped)
 
     def _on_stage(self, output: EngineOutput) -> EngineOutput:
@@ -532,7 +550,7 @@ class Pipeline:
         scene = self._scene()
         if scene.editing and scene.scene is not Scene.VIDEO:
             return DICTATION_LABELS.get(label, label)
-        return label
+        return SWEEP_LABELS.get((scene.scene, label), label)
 
     def _advance(self, hands: HandFrame) -> EngineOutput:
         return self._with_head(self._by_hand(hands), hands)
@@ -562,6 +580,7 @@ class Pipeline:
         if stage is not None and stage.desk and state.mode is Mode.IDLE:
             if (finger := self._desk.update(hands)) >= 0:
                 self._on_pose(self._action(TAPS[finger]))
+        self._undo.see(hands)
         support = self._support
         support.update(hands, self._engine.hand if stage is not None and stage.support else None)
         swap: tuple[Command, ...] = ()
@@ -572,7 +591,7 @@ class Pipeline:
         # O cursor exibido difere do calculado depois de um clique corrigido pelo ímã.
         cursor = getattr(self._desktop, "cursor", None) or state.cursor
         big = self._big.update(hands, body, state.mode, cursor, support.hand)
-        label = self._label(big.label) or support.label
+        label = self._label(big.label) or support.label or self._undo.label(hands.t)
         self._publish(paused=big.paused, side=big.side, label=label)
         if self._usage is not None and any(isinstance(c, Shortcut) for c in big.commands):
             self._usage.count("palm")
@@ -580,6 +599,7 @@ class Pipeline:
             gesture = self._reach.update(hands) if self._stage.open else self._reach.forget()
             if gesture:
                 self._stage.gesture(gesture)
+        big = self._depth(big, hands, state)
         since, posing = self._big.since, False
         if not (big.capture or big.paused):
             posing = self._pose(hands, state)
@@ -760,6 +780,31 @@ class Pipeline:
         place = self._stage.near(place)
         self._engine.jump(*place)
         return (MoveTo(*place, exact=True),)
+
+    def _depth(self, big: BigOutput, hands: HandFrame, state: EngineState) -> BigOutput:
+        """No navegador, a palma aberta empurra a página e puxa a aba para fora."""
+        reach = self._pushes
+        free = state.mode is Mode.POINTING and not (big.capture or big.paused or big.commands)
+        here = self._big.config.context and self._scene().scene is Scene.BROWSER
+        if not free or not here or self._stage_kind:
+            reach.forget()
+            self._open_t = math.inf
+            return big
+        seen = look(hands)
+        if len(seen) != 1 or not seen[0].flat(True):
+            self._open_t = math.inf
+        elif math.isinf(self._open_t):
+            self._open_t = hands.t
+        way = reach.update(hands)
+        if not way or hands.t - self._open_t < OPEN_SECONDS:
+            return big
+        last, when = self._pushed
+        if way != last and hands.t - when < GOING_BACK:
+            return big
+        self._pushed = (way, hands.t)
+        action = Action.NEXT_SLIDE if way == "push" else Action.CLOSE_TAB  # Page Down
+        self._big.say(hands.t, "Avançou uma tela" if way == "push" else "Aba fechada")
+        return replace(big, commands=(Shortcut(action),))
 
     def _faces(self, turn: tuple[float, float]) -> bool:
         """O rosto virou de vez, parou, e a mão não está levando o foco a outro lugar."""

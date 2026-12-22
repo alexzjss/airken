@@ -83,6 +83,7 @@ ação à sua escolha. Se dois fizerem o mesmo ou usarem poses iguais, o cartão
 | Segurar no canto superior direito por 1 s | Fecha a janela (o app ainda pode pedir para salvar) |
 | Palma varrendo para os lados / cima / baixo | Troca de janela / todas as janelas / área de trabalho |
 | Palma parada por 1 s | Toca ou pausa |
+| Balançar a mão três vezes, em até 8 s | Desfaz a última troca de aba ou janela, a aba fechada ou a janela movida |
 | Virar o rosto para fora da tela | Pausa o controle |
 | Baixar a mão para fora da imagem | Desativa; o cursor fica onde estava |
 
@@ -97,6 +98,9 @@ Alguns mudam conforme o aplicativo em primeiro plano:
 | Vídeo em tela cheia | Dois dedos para cima / baixo | Volume |
 | Vídeo em tela cheia | Dois dedos para os lados | Avança ou volta |
 | Navegador | Peteleco de dois dedos para os lados | Página anterior ou seguinte |
+| Navegador | Palma aberta varrendo para os lados | Troca de aba |
+| Navegador | Palma aberta empurrando / puxando | Avança uma tela / fecha a aba |
+| Visualizador de fotos | Palma aberta varrendo para os lados | Passa as fotos |
 | Apresentação | Peteleco de dois dedos para os lados | Troca de slide |
 | Campo de texto | Palma parada por 1 s | Ditado do Windows (precisa de microfone no PC) |
 

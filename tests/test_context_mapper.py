@@ -110,7 +110,7 @@ def test_other_commands_always_pass(scene):
         ButtonDown(0.5, 0.5),
         ButtonUp(0.5, 0.5),
         GrabStart(0.1, 0.1),
-        Shortcut(Action.NEXT_WINDOW),
+        Shortcut(Action.TASK_VIEW),
         Shortcut(Action.PLAY_PAUSE),
         ReleaseAll(),
     )
@@ -302,3 +302,16 @@ def test_hints_are_one_line_and_mention_dictation():
             hint = mapper.hint(Context(scene, editing))
             assert "\n" not in hint and len(hint) < 110
             assert ("dita" in hint) == (editing and scene is not Scene.VIDEO)
+
+
+@pytest.mark.parametrize(
+    ("scene", "action"),
+    [
+        (Scene.BROWSER, Action.NEXT_TAB),
+        (Scene.PHOTOS, Action.SEEK_FORWARD),
+        (Scene.GENERAL, Action.NEXT_WINDOW),
+    ],
+)
+def test_sweeping_changes_what_is_side_by_side_there(scene, action):
+    sweep = (Shortcut(Action.NEXT_WINDOW),)
+    assert ContextMapper().map(sweep, Context(scene), 1.0) == (Shortcut(action),)

@@ -49,10 +49,19 @@ FLICKS = {
     Scene.SLIDES: (Action.NEXT_SLIDE, Action.PREV_SLIDE),
 }
 
+# O que a palma varrendo para os lados faz ali, em vez de trocar de janela
+SWEEPS = {
+    (Scene.BROWSER, Action.NEXT_WINDOW): Action.NEXT_TAB,
+    (Scene.BROWSER, Action.PREV_WINDOW): Action.PREV_TAB,
+    (Scene.PHOTOS, Action.NEXT_WINDOW): Action.SEEK_FORWARD,
+    (Scene.PHOTOS, Action.PREV_WINDOW): Action.SEEK_BACK,
+}
+
 HINTS = {
     Scene.GENERAL: "Dois dedos rolam a página",
     Scene.BROWSER: "Dois dedos rolam; impulso para a direita volta, para a esquerda avança",
     Scene.VIDEO: "Dois dedos: sobe e desce o volume, para os lados avança ou volta o vídeo",
+    Scene.PHOTOS: "Palma para os lados passa as fotos",
     Scene.SLIDES: "Impulso com dois dedos: esquerda avança o slide, direita volta",
 }
 
@@ -101,6 +110,8 @@ class ContextMapper:
                     out += self._end(command, context, t)
                 case Shortcut(Action.PLAY_PAUSE) if self._dictates(context):
                     out.append(Shortcut(Action.DICTATE))
+                case Shortcut(action) if (context.scene, action) in SWEEPS:
+                    out.append(Shortcut(SWEEPS[context.scene, action]))
                 case ReleaseAll():
                     self._clear()
                     out.append(command)

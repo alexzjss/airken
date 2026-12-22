@@ -110,7 +110,7 @@ class BigGestures:
             recent = t - self._shortcut_t < SHORTCUT_GAP
             extra, label = self._body.update(fresh, mode, busy, self._head.paused, recent)
             commands += extra
-            self._say(t, label)
+            self.say(t, label)
 
         if self._body.paused or self._head.paused:
             commands += self._two.stop()
@@ -137,7 +137,7 @@ class BigGestures:
             live = live or hint
             if action is not None:
                 commands.append(Shortcut(action))
-                self._say(t, LABELS[action])
+                self.say(t, LABELS[action])
         else:
             self._palm.reset()
 
@@ -159,7 +159,7 @@ class BigGestures:
         self._body.forget()
         return ended
 
-    def _say(self, t: float, label: str) -> None:
+    def say(self, t: float, label: str) -> None:
         if label:
             self._label, self._label_until = label, t + LABEL_SECONDS
 

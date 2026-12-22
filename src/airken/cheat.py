@@ -22,6 +22,7 @@ TITLES = {
     Scene.BROWSER: "No navegador",
     Scene.VIDEO: "No vídeo",
     Scene.SLIDES: "Nos slides",
+    Scene.PHOTOS: "Nas fotos",
 }
 # O que muda de sentido em cada lugar, do mais útil ao menos
 HERE = {
@@ -33,12 +34,19 @@ HERE = {
     ),
     Scene.BROWSER: (
         ("scroll", "Rola. Impulso para os lados: volta ou avança a página"),
+        ("palm", "Para os lados: troca de aba", "Palma aberta varrendo"),
+        ("palm", "Empurrar avança uma tela; puxar fecha a aba", "Palma aberta para a frente"),
         ("flick", "Pula para o próximo link daquele lado"),
         ("ring", "Para baixo: nova aba, fechar aba, botões"),
     ),
     Scene.SLIDES: (
         ("scroll", "Impulso para os lados: troca de slide"),
         ("ring", "Para baixo: ações. Solte para escolher"),
+    ),
+    Scene.PHOTOS: (
+        ("palm", "Para os lados: passa as fotos", "Palma aberta varrendo"),
+        ("scroll", "Rola a foto ou a página"),
+        ("ring", "Programas, janelas e ações"),
     ),
     Scene.GENERAL: (
         ("scroll", "Rola a página"),
