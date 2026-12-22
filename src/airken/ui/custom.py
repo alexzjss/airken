@@ -1,4 +1,4 @@
-"""Personalizar: aparência, conforto, lugares do anel e macros."""
+"""Personalizar: aparência, conforto, lugares do anel, macros, jogos e uso."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from .comfort import ComfortPage
 from .gestures import label
 from .look import LookPage
 from .macros import MacrosPage
+from .progress import ProgressPage
 from .ring_editor import RingPage
 
 
@@ -34,12 +35,23 @@ class CustomPage(QWidget):
         self.comfort = ComfortPage(config)
         self.ring = RingPage(mine, shell)
         self.macros = MacrosPage(mine, shell)
+        self.progress = ProgressPage(config)
         self.tabs = QTabWidget()
+        self.tabs.currentChanged.connect(lambda _: self._refresh())
         self.tabs.addTab(self.look, "&Aparência")
         self.tabs.addTab(self.comfort, "&Conforto")
         self.tabs.addTab(self.ring, "A&nel")
         self.tabs.addTab(self.macros, "&Macros")
+        self.tabs.addTab(self.progress, "&Treino e uso")
         column.addWidget(self.tabs, 1)
+
+    def _refresh(self) -> None:
+        if self.tabs.currentWidget() is self.progress:
+            self.progress.reload()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._refresh()
 
     def restyle(self) -> None:
         self.macros.restyle()

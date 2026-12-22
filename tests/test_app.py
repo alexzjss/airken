@@ -399,3 +399,37 @@ def test_o_teste_de_conforto_ajusta_a_mao_sem_esquecer_o_habito(app, monkeypatch
     gestures = app.config.gestures
     assert (gestures.steady, gestures.reach, gestures.control_side) == (0.5, 0.6, "left")
     assert not forgot and app.panel.custom_page.comfort.steady.value() == 50
+
+
+def test_a_cola_usa_os_gestos_da_pessoa(app):
+    from airken.types import Context, Scene
+
+    app.config.stage.three = "key:ctrl+c"
+    title, found = app.stage.cheat(Context(Scene.BROWSER), False)
+    assert title == "No navegador"
+    assert {o.id: o.label for o in found}["three"] == "Copiar"
+    assert app.stage_window.gesture("click").id == "click" and app.stage_window.gesture("?") is None
+
+
+def test_o_jogo_abre_ajusta_guarda_o_recorde_e_sai(app, monkeypatch):
+    from airken.pipeline import Snapshot
+
+    state = {"practice": None}
+    monkeypatch.setattr(app.pipeline, "set_practice", lambda p: state.update(practice=p))
+    monkeypatch.setattr(
+        app.pipeline, "snapshot", lambda: Snapshot(practice=state["practice"] is not None)
+    )
+    app._play("aim")
+    game = app._game.game
+    assert state["practice"] is game and app._game.isVisible()
+    monkeypatch.setattr(game, "tuned", lambda config: ({"pointer_speed": 0.88}, ("Mais lento",)))
+    game._show(phase="done", score=700)
+    app._poll_game(app.pipeline.snapshot())
+    app._poll_game(app.pipeline.snapshot())
+    assert app.usage.best("aim") == 700 and app.config.gestures.pointer_speed == 0.88
+    app._game.again.emit()
+    assert app._game.game is not game
+    app._game.left.emit()
+    assert app._game is None and state["practice"] is None
+    app.panel.custom_page.progress.undo_button.click()
+    assert app.config.gestures.pointer_speed == 1.0

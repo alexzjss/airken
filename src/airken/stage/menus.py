@@ -82,6 +82,7 @@ KNOWN = {
         *(OBJECTS, *OBJECT_MENU, *QUICK_MENU, *ELSEWHERE),
         *(option for pair in BY_SCENE.values() for option in pair),
         Option("do:panel", "Painel rápido", "panel"),
+        Option("do:help", "O que dá para fazer", "help"),
         Option("do:present", "Apresentar", "laser"),
         Option("do:last-window", "Janela anterior", "windows"),
         Option("key:win+shift+s", "Capturar a tela", "camera"),

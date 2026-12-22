@@ -2,6 +2,12 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.6.0
+
+- **Cola na tela.** Segure o anel sem escolher e veja o que dá para fazer naquele programa.
+- **Jogos de treino.** Alvos, Petelecos e Encaixe. O de alvos também ajusta o cursor à sua mão.
+- **Seu uso.** Tempo de controle, gestos mais usados e os que faltam experimentar, só neste PC.
+
 ## 0.5.0
 
 - **Conforto.** Um teste de 15 segundos ajusta o airken a tremor, movimento curto ou mão cansada.

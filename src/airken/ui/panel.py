@@ -85,6 +85,7 @@ SCREEN = (
     ("trail", "stage", "Rastro", "Uma linha curta segue os movimentos rápidos"),
     ("hand", "stage", "Mão luminosa", "Um contorno em volta do cursor reage à pinça e ao agarre"),
     ("hints", "stage", "Dicas", "Lembra um gesto até você já o usar"),
+    ("help", "stage", "Cola na tela", "Segure o anel sem escolher e veja o que dá para fazer ali"),
     ("lens", "stage", "Lupa", "Amplia botões minúsculos quando a mão para neles"),
     ("sounds", "stage", "Sons", "Um toque curto ao escolher ou cancelar"),
 )
@@ -279,6 +280,7 @@ class ControlPanel(QMainWindow):
         self.custom_page.closed.connect(lambda: self.show_custom(False))
         self.custom_page.look.changed.connect(self._on_look)
         self.custom_page.comfort.changed.connect(self._changed)
+        self.custom_page.progress.changed.connect(self._changed)
         self.custom_page.comfort.test_requested.connect(lambda: self._start_training("comfort"))
         self.custom_page.macros.run_requested.connect(self.macro_requested)
         self.custom_page.macros.record_toggled.connect(self.macro_record_toggled)
@@ -901,6 +903,7 @@ class ControlPanel(QMainWindow):
         self.switch.setToolTip("" if ready else "Conecte o celular para ligar o controle")
         self.train_button.setEnabled(ready)
         self.custom_page.comfort.set_ready(ready)
+        self.custom_page.progress.set_ready(ready)
         self.latency_button.setEnabled(ready)
         self.record_button.setEnabled(ready)
         self.recording_box.setVisible(self.dock.record.active and not streaming)

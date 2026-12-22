@@ -77,6 +77,8 @@ FEW = 3  # com menos elementos que isto conhecidos, o cursor comum é melhor
 SWEEP_EVERY, SWEEP_FRESH, SETTLE = 1.0, 3.0, 0.15
 MAX_LABELS = 80
 COLUMNS, MAX_CARDS = 4, 12
+HELP_AFTER = 1.8  # s com o anel aberto e nada escolhido até aparecer a cola
+HELP_CLOSE = 25.0
 SCENES = ("space", "hub", "model")  # ocupam a tela toda
 FIST_CLOSES = 0.5  # s de mão fechada para sair delas
 CARD, CARD_GAP = (0.20, 0.22), 0.02  # frações da tela
@@ -127,6 +129,8 @@ class Stage:
         # Pegar, jogar, escanear: "take", "scan", "left"… ou o número de um item da bandeja
         self.on_object: Callable[[str], None] = lambda what: None
         self.tray: Callable[[], Sequence[Option]] = lambda: ()
+        # Os gestos que servem agora: título e um por opção (``airken.cheat``)
+        self.cheat: Callable[[Context, bool], tuple[str, Sequence[Option]]] = lambda *_: ("", ())
         self.carrying = False  # há algo na mão: o peteleco o joga
         self.ink = Ink()
         self.keyboard: AirKeyboard | None = None
@@ -225,7 +229,7 @@ class Stage:
                 self._present(not self.presenting)
                 return
             if self._ask is None:
-                same = self._menu == menu and menu in ("draw", "keys", *SCENES)
+                same = self._menu == menu and menu in ("draw", "keys", "help", *SCENES)
                 self._close()
                 if same:
                     self.on_sound("cancel")
@@ -715,6 +719,9 @@ class Stage:
             selected = hop.nearest(boxes, *center, self.aspect)
         elif menu == "listen":
             kind, title = "listen", "Ouvindo…"
+        elif menu == "help":
+            kind = "help"
+            title, options = self.cheat(self._context, self.presenting)
         elif menu in SCENES:
             self._open_scene(menu)
             return
@@ -814,7 +821,13 @@ class Stage:
         self._hand = (dx, dy)
         x, y = dx - self._origin[0], dy - self._origin[1]
         view = self._view
-        if view.kind == "ring":
+        if view.kind == "help":
+            if math.hypot(x, y) >= DEAD:  # voltou a escolher: o anel continua de onde estava
+                origin = self._origin
+                self._open("main", view.center)
+                self._origin = origin
+                self._steer(dx, dy)
+        elif view.kind == "ring":
             selected = self._sector(x, y, view)
             hand = (x / HAND_RADIUS, y / HAND_RADIUS)
             self._select(selected, hand)
@@ -1043,8 +1056,15 @@ class Stage:
                 self._cancel()
             return
         if self._sticky:
-            if self._menu not in ("listen", "draw") and t - self._chosen_t > IDLE_CLOSE:
+            wait = HELP_CLOSE if self._menu == "help" else IDLE_CLOSE
+            if self._menu not in ("listen", "draw") and t - self._chosen_t > wait:
                 self._cancel()
+            return
+        if self._menu == "main" and view.kind == "ring" and view.selected < 0 and self.config.help:
+            if t - self._chosen_t >= HELP_AFTER:
+                origin = self._origin
+                self._open("help", view.center)
+                self._origin = origin
             return
         if view.kind != "ring" or view.selected < 0:
             return

@@ -128,6 +128,12 @@ Em **Personalizar → Conforto**. Tudo aqui vem desligado.
 
 A cabeça e as pessoas são lidas só pela posição, dentro do PC: nada de reconhecimento facial, nada gravado. O texto digitado no celular vai direto para o programa em uso e não é guardado. Só celulares pareados pelo QR code conseguem controlar.
 
+### Cola, jogos e uso
+
+- **Cola na tela.** Segure o anel sem escolher e o airken mostra, com mãos animadas, o que dá para fazer naquele programa. Mova a mão para voltar ao anel; solte para fechar. Também sai pela voz ("o que eu posso fazer") ou por uma pose que você escolher.
+- **Jogos de treino.** Alvos, Petelecos e Encaixe, um minuto cada, em **Personalizar → Treino e uso**. Alvos também ajusta velocidade, firmeza e toque do cursor, diz por quê e desfaz com um clique.
+- **Seu uso.** Tempo de controle por dia, os gestos mais usados e os que você ainda não experimentou. São só quantidades, guardadas neste PC por 90 dias: nenhum programa, texto ou horário. Dá para desligar e apagar.
+
 ### Teclado no ar
 
 Com um campo de texto em foco, está em **Ações → Teclado**; também pode ser a ação de uma pose. Pinça

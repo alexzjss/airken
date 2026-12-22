@@ -375,7 +375,7 @@ class StageView:
 
     kind: Literal[
         "", "ring", "grid", "labels", "zone", "lens", "ask", "listen", "dial", "draw", "keys",
-        "present", "space", "hub", "model",
+        "present", "space", "hub", "model", "help",
     ] = ""  # fmt: skip
     title: str = ""
     center: tuple[float, float] = (0.5, 0.5)  # tela normalizada

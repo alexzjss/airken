@@ -32,11 +32,14 @@ from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal  # 
 from PySide6.QtGui import QDesktopServices, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from airken import cheat  # noqa: E402
 from airken.assistant import Assistant  # noqa: E402
 from airken.capture import CaptureServer  # noqa: E402
+from airken.catalog import BY_ID, Gesture  # noqa: E402
 from airken.context.watcher import create_context_watcher  # noqa: E402
 from airken.desktop.hotkey import EmergencyHotkey  # noqa: E402
 from airken.desktop.keys import KeyWatcher  # noqa: E402
+from airken.games import GAMES  # noqa: E402
 from airken.gestures.habit import Habit  # noqa: E402
 from airken.gestures.training import TrainingStatus  # noqa: E402
 from airken.hints import Hints  # noqa: E402
@@ -58,6 +61,7 @@ from airken.startup import set_start_with_windows, wants_tray  # noqa: E402
 from airken.tutorial import Tutorial  # noqa: E402
 from airken.types import (  # noqa: E402
     CaptureStatus,
+    Context,
     EngineState,
     FrameSlot,
     Mode,
@@ -67,9 +71,12 @@ from airken.types import (  # noqa: E402
     Target,
 )
 from airken.ui import theme  # noqa: E402
+from airken.ui.actions import name_of  # noqa: E402
 from airken.ui.card import CardWindow  # noqa: E402
 from airken.ui.carrier import Carrier  # noqa: E402
 from airken.ui.flash import FlashWindow  # noqa: E402
+from airken.ui.game import GameWindow  # noqa: E402
+from airken.ui.gestures import as_card  # noqa: E402
 from airken.ui.objects import ScanWindow, TrayWindow  # noqa: E402
 from airken.ui.overlay import Overlay  # noqa: E402
 from airken.ui.panel import ControlPanel  # noqa: E402
@@ -79,6 +86,7 @@ from airken.ui.sounds import Sounds  # noqa: E402
 from airken.ui.stage import Lens, StageWindow  # noqa: E402
 from airken.ui.tray import Tray, make_icon  # noqa: E402
 from airken.update import PAGE, Release, Updater  # noqa: E402
+from airken.usage import Usage  # noqa: E402
 from airken.vision.body import BodyTracker  # noqa: E402
 from airken.vision.latency import FlashLatencyMeter  # noqa: E402
 from airken.vision.model import ensure_model  # noqa: E402
@@ -104,6 +112,7 @@ PICTURES = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif")
 PICTURE_SIDE = 1600  # px; maior que isto só gastaria memória no visualizador
 CHECK_SECONDS = 180.0
 MOST_PEOPLE = 3
+USAGE_SECONDS = 60.0
 LATENCY_FLASHES = 24
 LATENCY_MAX_SECONDS = 45
 
@@ -184,6 +193,9 @@ class App(QObject):
         self.keys = KeyWatcher(self._on_key)
         self.hints = Hints(data_dir() / "hints.json")
         self.hints.enabled = config.stage.hints
+        self.usage = Usage(data_dir() / "usage.json")
+        self.usage.enabled = config.stage.usage
+        self.stage.cheat = self._cheat
         self.pipeline = Pipeline(
             self.slot,
             self._make_tracker,
@@ -204,6 +216,7 @@ class App(QObject):
             lambda resting: self.capture.rest(resting),
             lambda: self.config.vision.economy,
             config.comfort,
+            self.usage,
         )
         self.remote = create_remote()
         self.updater = Updater(
@@ -278,8 +291,13 @@ class App(QObject):
         self._lens_since = self._lens_at = 0.0
         self.tray = Tray(self.panel)
         self._tutorial: Tutorial | None = None
+        self._game: GameWindow | None = None
+        self.panel.custom_page.progress.usage = self.usage
+        self.panel.custom_page.progress.play_requested.connect(self._play)
+        self.stage_window.gesture = self._gesture
         self._practising = False
         self._record_at = 0.0
+        self._used_at = time.perf_counter()
         self._overlay_state = EngineState()
         self._overlay_target: Target | None = None
         self._streaming = False
@@ -384,6 +402,7 @@ class App(QObject):
         self.tray_window.close()
         self.scan_window.close()
         self.hints.save()
+        self.usage.save()
         self.habit.save()
         self.places.save()
         self.config.save()
@@ -459,6 +478,7 @@ class App(QObject):
         stage = self.config.stage
         self.sounds.enabled = stage.sounds
         self.hints.enabled = stage.hints
+        self.usage.enabled = stage.usage
         self.places.enabled = self.config.assist.usual
         self.overlay.show_trail = stage.trail
         self.body.set_enabled(self._needs_face(), self._needs_pose())
@@ -868,6 +888,86 @@ class App(QObject):
             return
         self.panel.setup.set_lesson(self._tutorial.view)
 
+    # --- cola e jogos ---
+
+    def _cheat(self, context: Context, presenting: bool) -> tuple[str, tuple[Option, ...]]:
+        """Da thread dos gestos: o que dá para fazer agora, neste programa."""
+        mine, stage = self.mine, self.config.stage
+
+        def action(gesture: str) -> str:
+            if gesture.startswith("own:"):
+                return mine.own_action(gesture)
+            return mine.action(gesture, getattr(stage, gesture))
+
+        found = cheat.cheat(
+            context,
+            self.config,
+            action,
+            lambda which: name_of(which, mine),
+            mine.gestures,
+            presenting,
+        )
+        return cheat.title(context, presenting), found
+
+    def _gesture(self, which: str) -> Gesture | None:
+        if which in BY_ID:
+            return BY_ID[which]
+        return next((as_card(own) for own in self.mine.gestures if own.id == which), None)
+
+    def _play(self, name: str) -> None:
+        screen = controlled_screen(self.config.desktop.monitor)
+        size = screen.geometry()
+        game = GAMES[name](size.width() / max(size.height(), 1))
+        self.pipeline.set_practice(game)
+        if not self.pipeline.snapshot().practice:
+            self.overlay.flash("Espere o vídeo do celular começar")
+            self._end_game()
+            return
+        self._show_control(False)
+        self._scored = False
+        if self._game is None:
+            window = self._game = GameWindow()
+            window.again.connect(lambda: self._play(self._game.game.name))
+            window.left.connect(self._end_game)
+            window.setScreen(screen)
+            window.setGeometry(size)
+            window.showFullScreen()
+            window.activateWindow()
+        self._game.play(game, self.usage.best(name))
+
+    def _poll_game(self, snap: Snapshot) -> None:
+        if self._game is None:
+            return
+        if not snap.practice:  # F8, ou a pessoa ligou o controle
+            self._end_game()
+            return
+        game = self._game.game
+        if game.view.phase != "done" or self._scored:
+            return
+        self._scored = True
+        self.usage.set_best(game.name, game.view.score)
+        gestures = self.config.gestures
+        changes, why = game.tuned(gestures)
+        if not changes:
+            return
+        before = {name: getattr(gestures, name) for name in changes}
+        for name, value in changes.items():
+            setattr(gestures, name, value)
+        self._game.tuned = why
+        self.panel.custom_page.progress.set_tuned(before, why)
+        self._on_config()
+
+    def _end_game(self) -> None:
+        window, self._game = self._game, None
+        if window is None:
+            return
+        if self.pipeline.snapshot().practice:
+            self.pipeline.set_practice(None)
+        window.close()
+        window.deleteLater()
+        self.panel.reload_config()
+        self.panel.custom_page.progress.reload()
+
     # --- gravação ---
 
     def _set_recording(self, active: bool) -> None:
@@ -935,6 +1035,10 @@ class App(QObject):
             self._presence_at = now
             self._poll_presence(now)
         self._poll_practice(self.pipeline.snapshot())
+        self._poll_game(self.pipeline.snapshot())
+        if now - self._used_at >= USAGE_SECONDS:
+            self._used_at = now
+            self.usage.save()
         if self._recorded is not None:
             self._inside = QApplication.activeWindow() is not None
             if not self._inside:

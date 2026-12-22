@@ -34,6 +34,7 @@ ACTIONS = (
     ("Teclado no ar", "do:keys"),
     ("Modo apresentação", "do:present"),
     ("Mostrar o painel rápido", "do:panel"),
+    ("Mostrar o que dá para fazer", "do:help"),
     ("Pegar ou soltar", "obj:take"),
     ("Desenhar na tela", "do:draw"),
     ("Central completa", "do:hub"),

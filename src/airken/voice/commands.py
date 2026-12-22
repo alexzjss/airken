@@ -48,6 +48,8 @@ _RULES: tuple[tuple[str, str, str], ...] = (
     (r"(?:botao direito|menu)(?: (?:nisso|aqui))?", "click", "right"),
     (rf"{_SHOW}(?:botoes|etiquetas|numeros)", "show", "labels"),
     (rf"{_SHOW}(?:janelas)(?: abertas)?", "show", "windows"),
+    (r"(?:ajuda|me ajuda|o que (?:eu )?posso fazer|o que da (?:para|pra) fazer)(?: aqui)?", "show",
+     "help"),
     (r"(?:mudo|silencio|sem som|tira o som|tire o som)", "key", "mute"),
     (r"(?:mais volume|aumenta o (?:volume|som)|aumente o (?:volume|som)|mais alto)", "volume", "+"),
     (rf"(?:menos volume|{_LESS} o (?:volume|som)|mais baixo)", "volume", "-"),

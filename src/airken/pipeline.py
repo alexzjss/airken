@@ -47,8 +47,10 @@ from airken.types import (
     PipelineStats,
     ReleaseAll,
     Scene,
+    Shortcut,
     StageView,
 )
+from airken.usage import Usage
 from airken.vision.stats import RollingStats
 
 log = logging.getLogger(__name__)
@@ -142,6 +144,7 @@ class Pipeline:
         on_rest: Callable[[bool], None] = lambda resting: None,
         economy: Callable[[], bool] = lambda: False,
         comfort: ComfortConfig | None = None,
+        usage: Usage | None = None,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
@@ -166,6 +169,7 @@ class Pipeline:
         self._poses = Poses()
         self._on_pose = on_pose
         self._hints = hints
+        self._usage = usage
         self._habit = habit
         self._desk = Desk()
         self._support = Support()
@@ -432,7 +436,7 @@ class Pipeline:
             if not self._enabled:
                 output = EngineOutput(EngineState())
             elif self._practice is not None:
-                self._engine.can_flick = True
+                self._engine.can_flick = getattr(self._practice, "flicks", True)
                 output = advance()
                 self._practice.feed(output.commands, output.state, time.perf_counter())
             else:
@@ -502,6 +506,8 @@ class Pipeline:
         hint = ""
         if self._hints is not None:
             hint = self._hints.update(commands, output.state, stage.view, time.perf_counter())
+        if self._usage is not None:
+            self._usage.update(commands, output.state, kind, time.perf_counter())
         self._publish(stage=stage.view, hint=hint)
         return EngineOutput(output.state, mapped)
 
@@ -559,6 +565,8 @@ class Pipeline:
         big = self._big.update(hands, body, state.mode, cursor, support.hand)
         label = self._label(big.label) or support.label
         self._publish(paused=big.paused, side=big.side, label=label)
+        if self._usage is not None and any(isinstance(c, Shortcut) for c in big.commands):
+            self._usage.count("palm")
         if self._stage is not None:
             gesture = self._reach.update(hands) if self._stage.open else self._reach.forget()
             if gesture:
@@ -713,6 +721,8 @@ class Pipeline:
             self._on_pose(self._mine.own_action(name))
         elif name:
             self._on_pose(self._action(name))
+        if name and self._practice is None and self._usage is not None:
+            self._usage.count(name)
         return mine
 
     def _glance(self, before: EngineState, after: EngineState) -> tuple[Command, ...]:

@@ -346,7 +346,7 @@ class GesturesPage(QWidget):
             card.hide()
             card.deleteLater()
         cards.clear()
-        self.own_cards = {g.id: self._card(_as_card(g)) for g in self.mine.gestures}
+        self.own_cards = {g.id: self._card(as_card(g)) for g in self.mine.gestures}
         cards += self.own_cards.values()
         self._arrange(force=True)
 
@@ -366,7 +366,7 @@ class GesturesPage(QWidget):
         self._fill_own()
         self._arrange(force=True)
         self._fill_apps()
-        own = [(_as_card(g), g.action) for g in self.mine.gestures]
+        own = [(as_card(g), g.action) for g in self.mine.gestures]
         used = {action for _, action in own} | {
             getattr(self.config.stage, name) for g in catalog.GESTURES for name, _ in g.actions
         }
@@ -467,5 +467,5 @@ class GesturesPage(QWidget):
             self.teach.set_hands(frame)
 
 
-def _as_card(own: OwnGesture) -> Gesture:
+def as_card(own: OwnGesture) -> Gesture:
     return Gesture(own.id, "Seus", own.name, "", points=own.points, actions=((own.id, "Ação"),))

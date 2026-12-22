@@ -7,6 +7,8 @@ custo de composição só pagam por ela enquanto está aberta. Nunca recebe cliq
 from __future__ import annotations
 
 import sys
+import time
+from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
@@ -21,10 +23,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from airken.catalog import BY_ID, Gesture
 from airken.objects.ink import Ink
 from airken.types import Option, StageView, Target
 
 from . import holo, icons, theme
+from .hands import draw_gesture, still
 from .overlay import apply_win32_styles
 from .ring import Ring, text_in
 from .scenes import Scenes
@@ -32,7 +36,9 @@ from .scenes import Scenes
 LENS_SIZE, LENS_ZOOM = 220, 3.0
 LENS_GAP = 70
 FRAME_MS, HUB_MS = 16, 500  # o que se move; o relógio e o processador
-WIDE = ("space", "model", "hub")
+WIDE = ("space", "model", "hub", "help")
+PACE = {"hub": HUB_MS, "help": 33}
+HELP_COLUMNS = 4
 
 
 def _window(widget: QWidget) -> None:
@@ -66,6 +72,8 @@ class StageWindow(QWidget):
         self.ring = Ring()
         self._thumbs: dict[int, QPixmap] = {}
         self.scenes = Scenes(self.ring.icon, self._thumbs)
+        # O gesto de cada item da cola, para animar a mão; a pessoa pode ter ensinado alguns
+        self.gesture: Callable[[str], Gesture | None] = BY_ID.get
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self.set_screen(screen)
@@ -89,7 +97,7 @@ class StageWindow(QWidget):
         self._view = view
         if view.kind in WIDE:
             self.scenes.follow(view)
-            self._timer.start(HUB_MS if view.kind == "hub" else FRAME_MS)
+            self._timer.start(PACE.get(view.kind, FRAME_MS))
         else:
             self._timer.stop()
         empty = view.kind == "present" and self.ink.empty and not (view.progress or view.title)
@@ -107,7 +115,7 @@ class StageWindow(QWidget):
             apply_win32_styles(int(self.winId()))
 
     def _tick(self) -> None:
-        if not self.scenes.follow(self._view) and self._view.kind != "hub":
+        if not self.scenes.follow(self._view) and self._view.kind not in PACE:
             self._timer.stop()
         self.update()
 
@@ -141,8 +149,47 @@ class StageWindow(QWidget):
                 self._keys(painter, view)
             case "present":
                 self._present(painter, view)
+            case "help":
+                self._help(painter, view)
             case "space" | "model" | "hub":
                 self.scenes.paint(painter, view, QRectF(self.rect()))
+
+    def _help(self, painter: QPainter, view: StageView) -> None:
+        painter.fillRect(self.rect(), theme.color(theme.BG, theme.glass(190)))
+        found = [(self.gesture(option.id), option) for option in view.options]
+        shown = [(gesture, option) for gesture, option in found if gesture is not None]
+        if not shown:
+            return
+        columns = min(HELP_COLUMNS, len(shown))
+        rows = (len(shown) + columns - 1) // columns
+        size = self.height() * theme.SCALE
+        high = min(size * 0.33, self.height() * 0.40)
+        wide = min(high * 1.12, self.width() * 0.94 / columns)
+        gap = high * 0.05
+        left = (self.width() - columns * wide - (columns - 1) * gap) / 2
+        top = (self.height() - rows * high - (rows - 1) * gap) / 2 + high * 0.08
+        unit = high / 100
+        head = QRectF(0, top - unit * 22, self.width(), unit * 16)
+        holo.write(painter, head, view.title, unit * 9)
+        seconds = time.monotonic()
+        for index, (gesture, option) in enumerate(shown):
+            row, column = divmod(index, columns)
+            card = QRectF(left + column * (wide + gap), top + row * (high + gap), wide, high)
+            holo.glass(painter, card, radius=unit * 5, alpha=240, on=False)
+            hand = QRectF(card.x(), card.y() + unit * 4, wide, unit * 50)
+            still_ = theme.MOTION == "none" and gesture.clip
+            draw_gesture(painter, gesture, hand, still(gesture.clip) if still_ else seconds)
+            inner = card.adjusted(unit * 6, unit * 56, -unit * 6, -unit * 4)
+            wrap = int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignHCenter)
+            painter.setFont(theme.font(round(unit * 7.2), QFont.Weight.DemiBold))
+            painter.setPen(theme.color(theme.TEXT))
+            how = option.path or gesture.title
+            used = painter.boundingRect(inner, wrap, how)
+            painter.drawText(inner, wrap, how)
+            painter.setFont(theme.font(round(unit * 6.4)))
+            painter.setPen(theme.color(theme.ACCENT))
+            rest = inner.adjusted(0, used.height() + unit * 1.5, 0, 0)
+            painter.drawText(rest, wrap, option.label)
 
     def _present(self, painter: QPainter, view: StageView) -> None:
         if self._zoomed is not None and view.progress:

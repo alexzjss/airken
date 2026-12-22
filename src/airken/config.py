@@ -104,6 +104,8 @@ class StageConfig:
     trail: bool = True  # rastro nos movimentos rápidos
     hand: bool = True  # contorno da mão em volta do cursor
     hints: bool = True  # dicas até a pessoa aprender
+    help: bool = True  # o anel segurado sem escolher mostra o que dá para fazer ali
+    usage: bool = True  # conta gestos e minutos por dia, só neste PC
     dial: bool = True  # girar a mão com o anel aberto: volume, brilho, zoom, tempo
     support: bool = True  # a outra mão parada muda o que esta faz
     gaze: bool = True  # virar o rosto leva o teclado para a janela de lá

@@ -474,13 +474,14 @@ def dialled(server, *messages, token=None, origin=None, then=lambda: None):
                 await socket.send_str(real if token is None else token)
                 first = await socket.receive(timeout=5)
                 if first.type is not aiohttp.WSMsgType.TEXT:
-                    return "", socket.close_code
+                    return "", first.data
                 for message in messages:
                     await socket.send_str(message)
                 await asyncio.sleep(0.2)
                 await asyncio.to_thread(then)
                 last = await socket.receive(timeout=5) if messages else None
-                return first.data, socket.close_code if last else None
+                # O código que veio no aviso: ``close_code`` vira 1006 se a resposta a ele falhar
+                return first.data, last.data if last else None
 
     return asyncio.run(go())
 
