@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from airken.big.hands import Seen, gap
+from airken.big.hands import Seen, gap, raised
 from airken.types import Command, Hand, Mode, Split, Target
 
 LOST = 0.2  # s
@@ -102,7 +102,7 @@ class Pair:
 
     def _spreading(self, t: float, two: list[Seen] | None) -> PairOutput | None:
         trail = self._palms
-        if two is None or not all(s.flat(True) and s.f.upright > 0.3 for s in two):
+        if two is None or not all(s.flat(True) and raised(s) for s in two):
             if trail and t - trail[-1][0] > LOST:
                 trail.clear()
             return None

@@ -134,7 +134,8 @@ class BigGestures:
             blocked = capture or pair or t - self._body.arm_t < ARM_TAIL
             action, sweeping, hint = self._palm.update(t, alone, mode, blocked)
             capture = capture or sweeping
-            live = live or hint
+            ahead = self._palm.ahead
+            live = live or hint or (LABELS[ahead] if ahead else "")
             if action is not None:
                 commands.append(Shortcut(action))
                 self.say(t, LABELS[action])

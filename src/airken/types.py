@@ -225,6 +225,8 @@ class Action(Enum):
     PREV_TAB = "prev_tab"
     CLOSE_TAB = "close_tab"  # Ctrl + W
     REOPEN_TAB = "reopen_tab"  # Ctrl + Shift + T
+    CONFIRM = "confirm"  # Enter
+    CANCEL = "cancel"  # Esc
     UNDO_WINDOW = "undo_window"  # a janela volta para onde estava antes de ser agarrada
 
 
@@ -346,6 +348,7 @@ class Context:
     scene: Scene = Scene.GENERAL
     editing: bool = False  # o foco está em um campo de texto
     secret: bool = False  # e é um campo de senha
+    dialog: bool = False  # uma caixa do Windows espera OK ou Cancelar
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,7 +395,7 @@ class StageView:
 
     kind: Literal[
         "", "ring", "grid", "labels", "zone", "lens", "ask", "listen", "dial", "draw", "keys",
-        "present", "space", "hub", "model", "help",
+        "present", "space", "hub", "model", "help", "offer",
     ] = ""  # fmt: skip
     title: str = ""
     center: tuple[float, float] = (0.5, 0.5)  # tela normalizada

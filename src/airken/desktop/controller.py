@@ -82,6 +82,8 @@ _KEYS = {
     Action.PREV_SLIDE: (w.VK_PRIOR,),
     Action.NEXT_SLIDE: (w.VK_NEXT,),
     Action.DICTATE: (w.VK_LWIN, w.VK_H),
+    Action.CONFIRM: (w.VK_RETURN,),
+    Action.CANCEL: (w.VK_ESCAPE,),
     Action.NEXT_TAB: (w.VK_CONTROL, w.VK_TAB),
     Action.PREV_TAB: (w.VK_CONTROL, w.VK_SHIFT, w.VK_TAB),
     Action.CLOSE_TAB: (w.VK_CONTROL, w.VK_W),

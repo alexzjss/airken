@@ -14,6 +14,7 @@ from airken.handmodel import CORNER, FIST, LOOSE, MIDDLE_PINCH, OPEN, PINCH, TWO
 
 HORNS = Pose((0.0, 0.92, 0.95, 0.0), (0.0, 0.0, -0.014), 14)
 THREE = Pose((0.0, 0.0, 0.0, 0.92), (0.0, 0.0, -0.014), 18)
+THUMB = Pose((1.0, 1.0, 1.0, 1.0), (-0.075, -0.120, -0.015))
 PINKY = Pose((0.92, 0.95, 0.95, 0.0), (0.0, 0.0, -0.014), 10)
 SIDE = Pose((0.05, 0.62, 0.70, 0.70), (-0.006, 0.0, -0.012), 6)  # polegar ao lado do indicador
 REST = Pose((0.40, 0.42, 0.45, 0.48), (-0.030, 0.0, -0.014), 6)  # apoiada na mesa
@@ -130,6 +131,11 @@ GESTURES = (
                   ("No navegador, empurrar", "Avança uma tela"),
                   ("No navegador, puxar", "Fecha a aba"),
                   ("Nas fotos, para os lados", "Passa as fotos"))),
+    Gesture("thumb", "Mão inteira", "Polegar para cima ou para baixo",
+            "Responde sim ou não: perguntas do airken, caixas do Windows e sugestões",
+            (Key(LOOSE, secs=0.4), Key(THUMB, secs=1.2)), switch="stage.answers",
+            more=(("Acenar com a cabeça", "Também responde às perguntas do airken"),
+                  ("Varrer com a palma", "Dispensa uma sugestão"))),
     Gesture("undo", "Mão inteira", "Balançar a mão três vezes",
             "Desfaz a última troca de aba ou de janela, aba fechada ou janela movida",
             (Key(LOOSE, 0.05, 0, 0.18), Key(LOOSE, -0.05, 0, 0.18), Key(LOOSE, 0.05, 0, 0.18),

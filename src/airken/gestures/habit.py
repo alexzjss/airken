@@ -147,6 +147,12 @@ class Habit:
         self.learnt.fixed = tuple({*self.learnt.fixed, part})
         self.save()
 
+    def harden(self, name: str) -> None:
+        """A pessoa pediu: ``flick`` ou ``ring`` mais difíceis de sair sem querer."""
+        step, most = {"flick": (0.15, FLICK_MOST), "ring": (0.2, RING_MOST)}[name]
+        setattr(self.learnt, name, min(getattr(self.learnt, name) + step, most))
+        self.save()
+
     def learn_again(self) -> None:
         """O que foi desfeito volta a poder mudar."""
         self.learnt.fixed = ()

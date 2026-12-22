@@ -154,6 +154,7 @@ class Stage:
         self._t = 0.0
         self._view = StageView()
         self._lent: StageView | None = None
+        self._offered: StageView | None = None
         # Cliques pedidos por escolha ou por voz: onde (None = no cursor), botão e quantos
         self._clicks: list[tuple[tuple[float, float] | None, str, int]] = []
         self._pointer = (0.5, 0.5)
@@ -164,11 +165,21 @@ class Stage:
 
     @property
     def view(self) -> StageView:
-        return self._view if self._view.kind or self._lent is None else self._lent
+        if self._view.kind:
+            return self._view
+        return self._lent or self._offered or self._view
 
     def lend(self, view: StageView | None) -> None:
         """Mostra algo que não é menu daqui; qualquer menu ou pergunta tem a vez."""
         self._lent = view
+
+    def offer(self, view: StageView | None) -> None:
+        """O cartão de sugestão: só aparece se nada mais ocupa a tela."""
+        self._offered = view
+
+    @property
+    def asking(self) -> bool:
+        return self._ask is not None
 
     def pick(self, option: Option) -> None:
         """Faz o que a opção diz, escolhida fora de um menu."""

@@ -487,3 +487,18 @@ def test_the_game_screen_paints_every_moment(kind):
 
 def test_difficulty_is_worth_points():
     assert SIZES[0] > SIZES[-1] and math.isclose(SIZES[-1], 0.02)
+
+
+def test_the_diary_shows_what_goes_wrong_often_and_offers_a_fix(panel):
+    page, asked = panel.custom_page.progress, []
+    page.usage = usage = Usage()
+    page.fix_requested.connect(asked.append)
+    for _ in range(6):
+        usage.count("slip-click")
+    usage.count("slip-ring")
+    page.reload()
+    line, text, button = page.slip_rows["slip-click"]
+    assert not line.isHidden() and text.text().startswith("6 cliques")
+    assert page.slip_rows["slip-ring"][0].isHidden()
+    button.click()
+    assert asked == ["slip-click"] and not button.isEnabled()

@@ -41,7 +41,7 @@ class Shake:
 
     def update(self, frame: HandFrame) -> bool:
         f = extract(frame.hands[0], frame.aspect) if len(frame.hands) == 1 else None
-        if f is None:
+        if f is None or f.anchor[1] > 0.85:  # largada no colo não desfaz nada
             if frame.t - self._t > LOST:
                 self.reset()
             return False

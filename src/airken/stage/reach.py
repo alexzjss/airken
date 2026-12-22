@@ -15,6 +15,7 @@ from airken.types import Hand, HandFrame
 
 WINDOW = 0.40  # s
 PUSH, PULL = 1.30, 1.25  # quanto a mão cresce ou encolhe na janela
+LEAN = 1.12  # daqui a tela já diz o que vai acontecer
 ASIDE = 0.06  # m; quem anda para o lado está escolhendo, não empurrando
 SETTLE = 0.5  # s de menu aberto antes de valer; abrir já mexe a mão
 AGAIN = 0.8
@@ -25,6 +26,7 @@ class Reach:
         self._trail: deque[tuple[float, float, float, float]] = deque()
         self._since: float | None = None
         self._free = -math.inf
+        self.lean = ""  # para onde a mão começou a ir
 
     def forget(self) -> None:
         self._trail.clear()
@@ -32,7 +34,7 @@ class Reach:
 
     def update(self, frame: HandFrame) -> str:
         """``push``, ``pull`` ou nada."""
-        t = frame.t
+        t, self.lean = frame.t, ""
         if self._since is None:
             self._since = t
         size = _size(frame.hands[0], frame.aspect) if len(frame.hands) == 1 else 0.0
@@ -47,6 +49,7 @@ class Reach:
             return ""
         now = sorted(s for _, s, _, _ in list(self._trail)[-3:])[1]  # um quadro ruim não decide
         start = sorted(s for _, s, _, _ in list(self._trail)[:3])[1]
+        self.lean = "push" if now >= LEAN * start else "pull" if now * LEAN <= start else ""
         name = "push" if now >= PUSH * start else "pull" if now * PULL <= start else ""
         _, _, x0, y0 = self._trail[0]
         if not name or math.hypot(self._trail[-1][2] - x0, y - y0) / now > ASIDE:

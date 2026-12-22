@@ -87,6 +87,10 @@ ação à sua escolha. Se dois fizerem o mesmo ou usarem poses iguais, o cartão
 | Virar o rosto para fora da tela | Pausa o controle |
 | Baixar a mão para fora da imagem | Desativa; o cursor fica onde estava |
 
+**Sim e não.** Polegar para cima ou para baixo, segurado, responde às perguntas do airken, às caixas
+OK/Cancelar do Windows e às sugestões do próximo passo. Com uma pergunta do airken na tela, acenar com a
+cabeça também vale.
+
 Com as duas mãos (com o celular deitado há mais espaço para elas):
 
 | Gesto | Ação |
@@ -150,6 +154,7 @@ A cabeça e as pessoas são lidas só pela posição, dentro do PC: nada de reco
 
 - **Cola na tela.** Segure o anel sem escolher e o airken mostra, com mãos animadas, o que dá para fazer naquele programa. Mova a mão para voltar ao anel; solte para fechar. Também sai pela voz ("o que eu posso fazer") ou por uma pose que você escolher.
 - **Jogos de treino.** Alvos, Petelecos e Encaixe, um minuto cada, em **Personalizar → Treino e uso**. Alvos também ajusta velocidade, firmeza e toque do cursor, diz por quê e desfaz com um clique.
+- **Diário de falhas.** Os gestos que você precisou repetir ou desfazer na semana, com o ajuste ao lado. Também são só quantidades.
 - **Seu uso.** Tempo de controle por dia, os gestos mais usados e os que você ainda não experimentou. São só quantidades, guardadas neste PC por 90 dias: nenhum programa, texto ou horário. Dá para desligar e apagar.
 
 ### Teclado no ar
@@ -282,6 +287,11 @@ gira, duas pinças aproximam, dois punhos se afastando desmontam. Cada peça sol
 - **Rotinas.** Deixe os programas, as janelas e o volume como quer e guarde com um nome em
   **Recursos → Rotinas**. Depois, um toque ali, no anel (Ações → Arranjos) ou a frase "modo estudo" refaz
   tudo: abre o que falta, encaixa cada janela, minimiza o resto e volta o som e o Não perturbe.
+- **Próximo passo.** Quando um download termina ou uma mídia ficou pausada, um cartão no canto oferece
+  abrir ou continuar. O airken olha só os nomes e tamanhos na pasta Downloads. Programas nunca são
+  abertos assim: ele mostra a pasta.
+- **Sequências.** Se você repete as mesmas ações na mesma ordem, ele propõe juntá-las numa macro.
+- **Conversas.** Mãos que não param e não comandam nada pausam o controle; a palma parada retoma.
 - **Descanso.** Um aviso discreto depois de 50 minutos sentado ou de cinco minutos curvado.
 
 <img src="docs/painel.png" width="340" alt="O painel rápido com hora, timer, lembrete, música e bateria">

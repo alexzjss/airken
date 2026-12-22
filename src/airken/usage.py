@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from datetime import date, timedelta
 from pathlib import Path
 
+from airken.slips import SLIPS
 from airken.types import (
     ButtonDown,
     Command,
@@ -146,7 +147,7 @@ class Usage:
             return
         try:
             data = json.loads(self._path.read_text("utf-8"))
-            known = {SECONDS, *GESTURES}
+            known = {SECONDS, *GESTURES, *SLIPS}
             self._days = {
                 date.fromisoformat(day).isoformat(): {
                     name: float(amount) for name, amount in counts.items() if name in known

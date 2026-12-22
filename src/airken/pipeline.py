@@ -16,20 +16,24 @@ from typing import Literal, Protocol
 
 from airken.big import BigGestures, BigOutput, HeadPointer, People
 from airken.big.gaze import Gaze
-from airken.big.hands import look
+from airken.big.hands import look, raised
 from airken.big.pair import Pair, PairOutput
 from airken.config import BigConfig, ComfortConfig, GestureConfig
 from airken.context import ContextMapper
+from airken.gestures.answer import Nod, Thumb
 from airken.gestures.comfort import ComfortTest
 from airken.gestures.desk import Desk
 from airken.gestures.engine import GestureEngine
 from airken.gestures.habit import Habit
 from airken.gestures.poses import Poses
 from airken.gestures.support import Support
+from airken.gestures.talk import Talk
 from airken.gestures.training import TrainingSession, TrainingStatus
 from airken.hints import Hints
 from airken.mine import Mine
+from airken.offers import Offers
 from airken.session import SessionRecorder
+from airken.slips import Slips
 from airken.stage import Stage, fingers
 from airken.stage.menus import palm_menu
 from airken.stage.reach import Reach
@@ -48,6 +52,7 @@ from airken.types import (
     HandFrame,
     Mode,
     MoveTo,
+    Option,
     PipelineStats,
     ReleaseAll,
     Scene,
@@ -74,6 +79,7 @@ SWEEP_LABELS = {
     (Scene.PHOTOS, "Próxima janela"): "Próxima foto",
     (Scene.PHOTOS, "Janela anterior"): "Foto anterior",
 }
+ASIDE = (Action.NEXT_WINDOW, Action.PREV_WINDOW)
 GOING_BACK = 2.5  # s em que o movimento contrário é só a mão voltando
 OPEN_SECONDS = 0.6  # de palma aberta antes de empurrar ou puxar; nas gravações, puxar nunca enganou
 FACE_TURN, FACE_STILL, FACE_SECONDS = 9.0, 4.0, 0.30  # graus desde a última vez; graus; s parado
@@ -188,7 +194,10 @@ class Pipeline:
         self._desk = Desk()
         self._support = Support()
         self._undo = Undo()
+        self._slips = Slips()
         self._pair = Pair()
+        self._thumb, self._nod, self._talk = Thumb(), Nod(), Talk()
+        self.offers: Offers | None = None
         self._pushes = Reach()
         self._open_t = math.inf  # desde quando a palma está aberta
         self._pushed = ("", -math.inf)  # o último empurrão ou puxão aceito
@@ -447,6 +456,9 @@ class Pipeline:
                 self._desk.reset()
                 self._support.reset()
                 self._pair.reset()
+                self._thumb.reset()
+                self._nod.reset()
+                self._talk.reset()
                 self._undo.forget()
                 self._gaze.reset()
                 self._head.reset()
@@ -522,6 +534,7 @@ class Pipeline:
         stage = self._stage
         if stage is None:
             return output
+        self._suggest()
         commands = tuple(self._shown(c) for c in output.commands)
         mapped = stage.map(commands, output.state, time.perf_counter(), self._scene())
         kind = stage.view.kind
@@ -535,7 +548,10 @@ class Pipeline:
         if self._hints is not None:
             hint = self._hints.update(commands, output.state, stage.view, time.perf_counter())
         if self._usage is not None:
-            self._usage.update(commands, output.state, kind, time.perf_counter())
+            now = time.perf_counter()
+            self._usage.update(commands, output.state, kind, now)
+            for slip in self._slips.watch(commands, now, self._engine.screen_aspect):
+                self._usage.count(slip)
         self._publish(stage=stage.view, hint=hint)
         return EngineOutput(output.state, mapped)
 
@@ -558,7 +574,17 @@ class Pipeline:
         return SWEEP_LABELS.get((scene.scene, label), label)
 
     def _advance(self, hands: HandFrame) -> EngineOutput:
-        return self._with_head(self._by_hand(hands), hands)
+        output = self._with_head(self._by_hand(hands), hands)
+        stage = self._stage
+        if stage is None or not stage.config.talk or self._practice is not None or self._head_on:
+            return output
+        if output.state.mode is not Mode.POINTING or stage.view.kind:
+            self._talk.reset()
+        elif self._talk.update(hands, output.commands):
+            self._engine.reset()
+            self._big.say(hands.t, "Conversa: pausei. Palma parada retoma")
+            return EngineOutput(EngineState(), (*output.commands, ReleaseAll()))
+        return output
 
     def _by_hand(self, hands: HandFrame) -> EngineOutput:
         """Gestos grandes têm preferência; sem eles, o quadro segue para o motor fino."""
@@ -571,6 +597,7 @@ class Pipeline:
             self._look(hands.t, body, state)
         if self._people.passed or self._people.passing > 0.25:
             return self._hand_over(hands)
+        self._nodded(body)
         idle = state.mode in (Mode.IDLE, Mode.ARMING)
         # Para o Windows, o cursor que a cabeça move também é alguém usando o mouse
         if idle and not self._head_on and self._idle_seconds() < TYPING_PAUSE:
@@ -604,6 +631,7 @@ class Pipeline:
             gesture = self._reach.update(hands) if self._stage.open else self._reach.forget()
             if gesture:
                 self._stage.gesture(gesture)
+        big = self._replied(big, hands)
         big = self._depth(self._both(big, hands, state), hands, state)
         since, posing = self._big.since, False
         if not (big.capture or big.paused):
@@ -786,6 +814,57 @@ class Pipeline:
         self._engine.jump(*place)
         return (MoveTo(*place, exact=True),)
 
+    def _nodded(self, body: BodyFrame | None) -> None:
+        """Com uma pergunta na tela, a cabeça responde, mesmo com as mãos no teclado."""
+        stage = self._stage
+        if stage is None or not stage.asking or not stage.config.answers:
+            self._nod.reset()
+        elif body is not None and (way := self._nod.update(body.t, body.face)):
+            stage.answer(way == "yes")
+
+    def _replied(self, big: BigOutput, hands: HandFrame) -> BigOutput:
+        """O polegar responde ao que houver para responder; varrer dispensa uma sugestão."""
+        stage = self._stage
+        if stage is None or not stage.config.answers:
+            return big
+        offer = self.offers.current()[0] if self.offers is not None else None
+        dialog = self._scene().dialog
+        if not (offer or dialog or stage.asking) or big.paused:
+            if not self._thumb.done:
+                self._thumb.reset()
+                return big
+        way = self._thumb.update(hands)
+        if way:
+            if stage.asking:
+                stage.answer(way == "yes")
+            elif dialog:
+                action = Action.CONFIRM if way == "yes" else Action.CANCEL
+                return replace(big, commands=(Shortcut(action),), capture=True)
+            elif offer:
+                self.offers.answer(way == "yes")
+        if self._thumb.way:  # também o resto da pose que já respondeu
+            if not self._thumb.done:
+                self._publish(label="Segure: sim" if self._thumb.way == "yes" else "Segure: não")
+            return replace(big, commands=(), capture=True)
+        swept = [c for c in big.commands if isinstance(c, Shortcut) and c.action in ASIDE]
+        if offer and swept and not (dialog or stage.asking):
+            self.offers.answer(False)
+            self._big.say(hands.t, "Dispensado")
+            return replace(big, commands=tuple(c for c in big.commands if c not in swept))
+        return big
+
+    def _suggest(self) -> None:
+        if self.offers is None or self._stage is None:
+            return
+        offer, count = self.offers.current()
+        view = None
+        if offer is not None:
+            more = f"mais {count - 1}" if count > 1 else ""
+            view = StageView(
+                "offer", offer.title, options=(Option("", offer.detail),), reading=more
+            )
+        self._stage.offer(view)
+
     def _both(self, big: BigOutput, hands: HandFrame, state: EngineState) -> BigOutput:
         """Gestos em que as duas mãos dizem uma coisa só."""
         stage, config = self._stage, self._big.config
@@ -842,15 +921,19 @@ class Pipeline:
             self._open_t = math.inf
             return big
         seen = look(hands)
-        if len(seen) != 1 or not seen[0].flat(True):
+        if len(seen) != 1 or not seen[0].flat(True) or not raised(seen[0]):
             self._open_t = math.inf
         elif math.isinf(self._open_t):
             self._open_t = hands.t
         way = reach.update(hands)
-        if not way or hands.t - self._open_t < OPEN_SECONDS:
+        if hands.t - self._open_t < OPEN_SECONDS:
             return big
         last, when = self._pushed
-        if way != last and hands.t - when < GOING_BACK:
+        lean = way or reach.lean
+        if not lean or (lean != last and hands.t - when < GOING_BACK):
+            return big
+        if not way:
+            self._publish(label="Avançar uma tela" if lean == "push" else "Fechar a aba")
             return big
         self._pushed = (way, hands.t)
         action = Action.NEXT_SLIDE if way == "push" else Action.CLOSE_TAB  # Page Down

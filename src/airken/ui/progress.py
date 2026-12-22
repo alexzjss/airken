@@ -9,6 +9,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QLabel,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
 from airken.catalog import BY_ID
 from airken.config import Config
 from airken.games import HOW, NAMES
+from airken.slips import OFTEN, SLIPS
 from airken.usage import GESTURES, SECONDS, Usage
 
 from . import holo, theme
@@ -163,12 +165,14 @@ class GestureBars(QWidget):
 class ProgressPage(QWidget):
     play_requested = Signal(str)
     changed = Signal()
+    fix_requested = Signal(str)
 
     def __init__(self, config: Config) -> None:
         super().__init__()
         self.config = config
         self.usage = Usage()
         self._ready = False
+        self._fixed: set[str] = set()  # já ajustados desde que a janela abriu
         inside = QWidget()
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -241,6 +245,22 @@ class ProgressPage(QWidget):
         self.top = GestureBars()
         column.addWidget(self.top)
         column.addSpacing(8)
+        self.slips_title = label("DIÁRIO DE FALHAS", "section")
+        column.addWidget(self.slips_title)
+        self.slip_rows: dict[str, tuple[QWidget, QLabel, QPushButton]] = {}
+        for name, slip in SLIPS.items():
+            line = QWidget()
+            inner = QHBoxLayout(line)
+            inner.setContentsMargins(0, 0, 0, 0)
+            text = label("", wrap=True)
+            inner.addWidget(text, 1)
+            button = QPushButton(slip.fix)
+            button.setVisible(bool(slip.fix))
+            button.clicked.connect(lambda _=False, n=name: self._fix(n))
+            inner.addWidget(button)
+            column.addWidget(line)
+            self.slip_rows[name] = line, text, button
+        column.addSpacing(8)
         self.tries_title = label("AINDA NÃO USADOS", "section")
         column.addWidget(self.tries_title)
         self.tries = label("", wrap=True)
@@ -278,11 +298,23 @@ class ProgressPage(QWidget):
             ((LABELS[n], total[n]) for n in GESTURES if total.get(n)), key=lambda r: -r[1]
         )
         self.top.set_rows(rows[:MOST])
+        week = self.usage.total(7)
+        for name, (line, text, button) in self.slip_rows.items():
+            count = round(week.get(name, 0))
+            line.setVisible(count >= OFTEN)
+            text.setText(f"{SLIPS[name].title.format(n=count)} nesta semana")
+            button.setEnabled(name not in self._fixed)
+        self.slips_title.setVisible(any(week.get(name, 0) >= OFTEN for name in SLIPS))
         never = [BY_ID[name] for name in self.usage.never()][:TRIES] if seconds else []
         self.tries.setText("\n".join(f"{g.title}: {self._what(g)}" for g in never))
         self.tries.setVisible(bool(never))
         self.tries_title.setVisible(bool(never))
         self.forget_button.setEnabled(bool(seconds or any(map(self.usage.best, NAMES))))
+
+    def _fix(self, name: str) -> None:
+        self._fixed.add(name)
+        self.slip_rows[name][2].setEnabled(False)
+        self.fix_requested.emit(name)
 
     def _what(self, gesture) -> str:
         if gesture.effect:

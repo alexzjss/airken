@@ -440,3 +440,19 @@ def test_the_framed_part_of_the_screen_goes_to_the_tray(app):
     pump(lambda: bool(app.bin.items))
     item = app.bin.items[0]
     assert item.kind == "image" and item.image.startswith(b"\x89PNG")
+
+
+def test_repeating_steps_becomes_a_macro_only_after_a_yes(app):
+    app.shell.on_ran = app._on_ran
+    app._on_repeated(("app:C:/zen.exe", "layout:Leitura"))
+    assert app.mine.macros == () and app.offers.current()[0].title == "Juntar numa macro?"
+    app.offers.answer(True)
+    pump(lambda: bool(app.mine.macros))
+    assert app.mine.macros[0].steps == ("app:C:/zen.exe", "layout:Leitura")
+
+
+def test_the_diary_button_changes_the_setting(app):
+    before = app.config.gestures.steady
+    app._fix_slip("slip-click")
+    app._fix_slip("slip-ring")
+    assert app.config.gestures.steady > before and app.habit.learnt.ring > 1

@@ -247,6 +247,7 @@ class DesktopShell:
         self._saved_at = 0.0
         self.on_message: Callable[[str], None] = lambda text: None
         self.on_macro: Callable[[str], None] = lambda macro: None
+        self.on_ran: Callable[[str], None] = lambda action: None  # tudo o que se pediu
         self._thread = threading.Thread(target=self._run, name="airken-shell", daemon=True)
 
     def start(self) -> None:
@@ -303,6 +304,7 @@ class DesktopShell:
         return self._front_box
 
     def run(self, option_id: str) -> None:
+        self.on_ran(option_id)
         if option_id.startswith("macro:"):
             self.on_macro(option_id)
             return
@@ -826,6 +828,7 @@ class NullShell:
 
     on_message: Callable[[str], None] = staticmethod(lambda text: None)
     on_macro: Callable[[str], None] = staticmethod(lambda macro: None)
+    on_ran: Callable[[str], None] = staticmethod(lambda action: None)
 
     def start(self) -> None: ...
 
@@ -869,6 +872,7 @@ class NullShell:
     def forget_layout(self, name: str) -> None: ...
 
     def run(self, option_id: str) -> None:
+        self.on_ran(option_id)
         if option_id.startswith("macro:"):
             self.on_macro(option_id)
         log.info("%s", option_id.partition(":")[0])

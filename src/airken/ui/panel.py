@@ -76,6 +76,10 @@ ASSISTANT = (
     ("lock", "presence", "Bloquear ao sair", "Avisa 15 s antes; volta com a sua senha"),
     ("resume", "presence", "Retomar ao voltar", "Continua o que ele pausou e mostra o painel"),
     ("rest", "presence", "Lembrar de descansar", "Um aviso discreto, também sobre a postura"),
+    ("answers", "stage", "Sim e não com gestos", "Polegar para cima ou para baixo, ou acenar"),
+    ("offers", "stage", "Sugerir o próximo passo", "Um cartão discreto; varrer a mão dispensa"),
+    ("routines", "stage", "Aprender sequências", "Propõe uma macro para o que você repete"),
+    ("talk", "stage", "Pausar em conversas", "Quando você gesticula sem parar"),
     ("speak", "voice", "Responder falando", "Voz do Windows, curta, para timers e respostas"),
 )
 LOCK_AFTER = (("1 minuto", 1.0), ("2 minutos", 2.0), ("5 minutos", 5.0), ("10 minutos", 10.0))

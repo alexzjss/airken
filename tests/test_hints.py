@@ -1,5 +1,18 @@
-from airken.hints import BETWEEN, HINTS, KNOWN, SHOW, TIRED, Hints
-from airken.types import EngineState, Flick, GrabEnd, Mode, RingStart, StageView
+from airken.catalog import BY_ID
+from airken.hints import (
+    BETWEEN,
+    GHOSTS,
+    HESITATE,
+    HINTS,
+    IDEAS,
+    KNOWN,
+    SETTLED,
+    SHOW,
+    TIRED,
+    Hints,
+    ghost_of,
+)
+from airken.types import EngineState, Flick, GrabEnd, Mode, MoveTo, RingStart, StageView
 
 POINT = EngineState(Mode.POINTING, (0.5, 0.5))
 NOTHING = StageView()
@@ -72,3 +85,19 @@ def test_remembers_between_runs(tmp_path):
     assert Hints(path).learnt("flick")
     path.write_text("[1")
     assert not Hints(path).learnt("flick")
+
+
+def test_hesitating_shows_an_idea_only_after_the_basics():
+    hints = Hints()
+    hints._shown = dict.fromkeys(HINTS, TIRED)
+    assert set(pointing(hints, 0, HESITATE + SETTLED + 1)) - {""} == {IDEAS["shake"]}
+    assert ghost_of(IDEAS["shake"]) == "undo"
+    moving = Hints()
+    moving._shown = dict.fromkeys(HINTS, TIRED)
+    for i in range(300):
+        state = EngineState(Mode.POINTING, (0.2 + (i % 20) * 0.03, 0.5))
+        assert moving.update((MoveTo(*state.cursor),), state, NOTHING, i / 10) == ""
+
+
+def test_every_ghost_is_a_known_gesture():
+    assert set(GHOSTS) <= {*HINTS, *IDEAS} and set(GHOSTS.values()) <= set(BY_ID)

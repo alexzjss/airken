@@ -50,6 +50,7 @@ OFFICE = frozenset({"soffice.exe", "soffice.bin"})
 SLIDESHOW_CLASS = "screenclass"  # PowerPoint apresentando
 FRAME_CLASS = "ApplicationFrameWindow"
 FRAME_HOST = "applicationframehost.exe"
+DIALOG_CLASS = "#32770"  # mensagens, confirmações, abrir e salvar
 SHELL_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
 
 EDIT, COMBOBOX, DOCUMENT = 50004, 50003, 50030
@@ -159,9 +160,10 @@ class ContextWatcher:
         scene = classify(front)
         # A cena sai antes: descobrir o foco pode esperar pelo outro programa
         same, last = front.hwnd == self._hwnd, self._latest
-        self._latest = Context(scene, last.editing and same, last.secret and same)
+        dialog = front.class_name == DIALOG_CLASS
+        self._latest = Context(scene, last.editing and same, last.secret and same, dialog)
         self._hwnd = front.hwnd
-        self._latest = Context(scene, probe.editing(front.hwnd), probe.secret)
+        self._latest = Context(scene, probe.editing(front.hwnd), probe.secret, dialog)
 
 
 def create_context_watcher() -> ContextWatcher | None:

@@ -58,11 +58,13 @@ from airken.mine import Mine  # noqa: E402
 from airken.objects import scan, solid  # noqa: E402
 from airken.objects.tray import Item, files_item, image_item, text_item  # noqa: E402
 from airken.objects.tray import Tray as Bin  # noqa: E402
+from airken.offers import Downloads, Offer, Offers, target_of  # noqa: E402
 from airken.output import OutputDriver  # noqa: E402
 from airken.output.places import Places  # noqa: E402
 from airken.pipeline import Pipeline, Snapshot  # noqa: E402
 from airken.reminders import Reminders  # noqa: E402
 from airken.remote import create_remote  # noqa: E402
+from airken.routines import Routines  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
 from airken.stage import Stage  # noqa: E402
 from airken.stage.menus import option_of  # noqa: E402
@@ -113,6 +115,8 @@ PREVIEW_SECONDS = 1 / 24
 STATS_SECONDS = 0.5
 CLICK_MS = 160  # do clique no campo até colar nele
 SCAN_SECONDS = 0.12
+MEDIA_PAUSED = 60.0  # s
+PLAY = "act:play_pause"
 SHOT_AFTER = 120  # ms até a moldura sair da tela
 PRESENCE_SECONDS = 0.3
 SEEN_FRESH = 3.0  # s; sem notícia mais nova da câmera, não se sabe se há alguém
@@ -138,6 +142,8 @@ class App(QObject):
     thumbed = Signal(int, object)
     noticed = Signal(object)
     object_asked = Signal(str)
+    repeated = Signal(object)
+    macro_wanted = Signal(object)
     received = Signal(str, str, object)
     scanned = Signal(object)
     speak_chosen = Signal(bool)
@@ -229,6 +235,14 @@ class App(QObject):
             config.comfort,
             self.usage,
         )
+        self.offers = self.pipeline.offers = Offers()
+        self.offers.enabled = config.stage.offers
+        self.routines = Routines(data_dir() / "routines.json", self.repeated.emit)
+        self.routines.enabled = config.stage.routines
+        self.shell.on_ran = self._on_ran
+        self.repeated.connect(self._on_repeated, Qt.ConnectionType.QueuedConnection)
+        self.macro_wanted.connect(self._make_macro, Qt.ConnectionType.QueuedConnection)
+        self._paused_since: float | None = None
         self.remote = create_remote()
         self.updater = Updater(
             data_dir() / "update",
@@ -247,6 +261,7 @@ class App(QObject):
             self.remote.handle,
             self.remote.release,
         )
+        self.downloads = Downloads(Path(folder), self._on_download)
         self._allow_pad()
         self.bin = Bin()
         self.stage.tray = self.bin.options
@@ -305,6 +320,7 @@ class App(QObject):
         self._game: GameWindow | None = None
         self.panel.custom_page.progress.usage = self.usage
         self.panel.custom_page.progress.play_requested.connect(self._play)
+        self.panel.custom_page.progress.fix_requested.connect(self._fix_slip)
         self.stage_window.gesture = self._gesture
         self._practising = False
         self._record_at = 0.0
@@ -366,6 +382,7 @@ class App(QObject):
         self.desktop.start()
         self.shell.start()
         self.room.start()
+        self.downloads.start()
         self.body.presence = self._watches()
         if self.config.voice.enabled:
             self._on_voice()
@@ -397,6 +414,7 @@ class App(QObject):
         self.voice.close()
         self.speaker.close()
         self.room.close()
+        self.downloads.close()
         self.shell.close()
         self.desktop.close()
         if self.targets:
@@ -452,6 +470,7 @@ class App(QObject):
         self.remote.release()
         self.capture.drop_pads()
         self.assistant.cancel()
+        self.offers.clear()
         self.emergency.emit()
 
     def _on_emergency(self) -> None:
@@ -490,6 +509,10 @@ class App(QObject):
         self.sounds.enabled = stage.sounds
         self.hints.enabled = stage.hints
         self.usage.enabled = stage.usage
+        self.offers.enabled = stage.offers
+        self.routines.enabled = stage.routines
+        if not stage.offers:
+            self.offers.clear()
         self.places.enabled = self.config.assist.usual
         self.overlay.show_trail = stage.trail
         self.body.set_enabled(self._needs_face(), self._needs_pose())
@@ -568,6 +591,67 @@ class App(QObject):
         names = self.mine.names()
         chosen = self.mine.rings.get(menu, {})
         return {slot: option_of(action, names) for slot, action in chosen.items()}
+
+    def _fix_slip(self, name: str) -> None:
+        """O botão do diário de falhas."""
+        gestures = self.config.gestures
+        if name == "slip-click":
+            gestures.steady = min(gestures.steady + 0.2, 1.0)
+        elif name in ("slip-flick", "slip-ring"):
+            self.habit.harden(name.removeprefix("slip-"))
+        self.panel.reload_config()
+        self._on_config()
+        self.overlay.flash("Ajustado")
+
+    # --- sugestões ---
+
+    def _on_download(self, path: Path) -> None:
+        """Da thread que olha a pasta."""
+        target = target_of(path)
+        detail = "Abrir" if target == str(path) else "Mostrar na pasta"
+        run = self.shell.run
+        self.offers.add(Offer(f"file:{path}", path.name, detail, lambda: run(f"app:{target}")))
+
+    def _on_ran(self, action: str) -> None:
+        if not self.runner.running and self._recorded is None:
+            self.routines.note(action, time.monotonic())
+
+    def _on_repeated(self, steps: tuple[str, ...]) -> None:
+        names = " → ".join(name_of(step, self.mine) for step in steps)
+        make = self.macro_wanted.emit
+        self.offers.add(Offer(f"steps:{steps}", "Juntar numa macro?", names, lambda: make(steps)))
+
+    def _make_macro(self, steps: tuple[str, ...]) -> None:
+        name = " e ".join(name_of(step, self.mine).removeprefix("Abrir ") for step in steps)
+        made = self.mine.add_macro(name, steps)
+        if made is None:
+            self.overlay.flash("Não cabem mais macros")
+            return
+        stage = self.config.stage
+        free = next((pose for pose in ("horns", "three", "pinky") if not getattr(stage, pose)), "")
+        if free:
+            setattr(stage, free, made.id)
+            self.config.save()
+            self.overlay.flash(f"Pronto: {BY_ID[free].title}")
+        else:
+            self.overlay.flash("Macro criada. Escolha o gesto em Meus gestos")
+        self.panel.reload_config()
+
+    def _poll_media(self, now: float) -> None:
+        """A mídia parada há um tempo, quando a pessoa volta a usar a mão."""
+        if not self.offers.enabled or not self._streaming:
+            return
+        track = self.room.track
+        if track is None or track.playing or not track.title:
+            self._paused_since = None
+            return
+        self._paused_since = self._paused_since or now
+        acting = self.pipeline.snapshot().state.mode is not Mode.IDLE
+        if acting and now - self._paused_since > MEDIA_PAUSED:
+            play = self.shell.run
+            self.offers.add(
+                Offer(f"media:{track.title}", track.title, "Continuar", lambda: play(PLAY))
+            )
 
     # --- macros ---
 
@@ -1067,6 +1151,7 @@ class App(QObject):
         if now - self._presence_at >= PRESENCE_SECONDS:
             self._presence_at = now
             self._poll_presence(now)
+            self._poll_media(now)
         self._poll_practice(self.pipeline.snapshot())
         self._poll_game(self.pipeline.snapshot())
         if now - self._used_at >= USAGE_SECONDS:

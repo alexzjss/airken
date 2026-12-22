@@ -109,6 +109,24 @@ class PalmGestures:
         # A velocidade é medida numa janela: a mão saiu um pouco antes de ela acusar
         return self._stroke[0] - 0.1 if self._stroke else None
 
+    @property
+    def ahead(self) -> Action | None:
+        """O que a varredura em curso faria se parasse aqui. Voltar a mão desiste."""
+        if self._pending is not None:
+            return self._pending[0]
+        if self._stroke is None or self._home is None or not self._trail:
+            return None
+        _, x0, y0 = self._home
+        _, x1, y1 = self._trail[-1]
+        dx, dy = (x1 - x0) / self._scale, (y1 - y0) / self._scale
+        if math.hypot(dx, dy) < 0.6 * MIN_DISTANCE:
+            return None
+        if abs(dx) > AXIS_X * abs(dy):
+            return Action.NEXT_WINDOW if dx > 0 else Action.PREV_WINDOW
+        if abs(dy) > AXIS_Y * abs(dx):
+            return Action.TASK_VIEW if dy < 0 else Action.SHOW_DESKTOP
+        return None
+
     def _coming_back(self, t: float, hand: Seen) -> bool:
         """Depois de varrer, a mão volta aberta; essa volta também não é do cursor."""
         if self._fired is None or not hand.flat(True) or t - self._fired > RETURN_BLOCK:

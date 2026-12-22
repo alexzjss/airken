@@ -120,6 +120,10 @@ class StageConfig:
     tap_ring: str = "key:mute"
     tap_pinky: str = "do:panel"
     present: bool = True  # apresentando slides, o cursor vira ponteiro luminoso
+    answers: bool = True  # polegar e cabeça respondem sim e não
+    offers: bool = True  # oferece o próximo passo
+    routines: bool = True  # percebe sequências repetidas e propõe juntá-las
+    talk: bool = True  # pausa quando a pessoa está gesticulando numa conversa
     glance: bool = False  # experimento: o cursor começa do lado para onde o rosto aponta
     # Poses livres e o que cada uma faz (``Option.id`` de ``airken.stage.menus``); vazio = nada
     horns: str = "do:draw"  # indicador e mínimo

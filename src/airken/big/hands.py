@@ -39,6 +39,11 @@ class Seen:
         )
 
 
+def raised(s: Seen) -> bool:
+    """Erguida e de frente: apoiada na mesa ou largada no colo, a mão não comanda nada."""
+    return s.y < 0.85 and s.f.upright > 0.45 and abs(s.facing) > 0.5
+
+
 def look(frame: HandFrame) -> list[Seen]:
     seen = []
     for hand in frame.hands:

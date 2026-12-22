@@ -26,9 +26,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from airken.catalog import BY_ID, Gesture
+from airken.hints import ghost_of
 from airken.types import EngineState, Mode, Target
 
 from . import holo, theme
+from .hands import draw_gesture, still
 from .holo import arc as _arc
 from .holo import pen as _pen
 from .holo import ring as _ring
@@ -63,6 +66,7 @@ BONES = ((0, 1, 2, 3, 4), (0, 5, 6, 7, 8), (5, 9, 10, 11, 12), (9, 13, 14, 15, 1
 BURST, BURST_REACH = 0.34, 150  # s e px do risco de uma janela jogada
 THROWN = 1.0  # alturas de tela por segundo ao abrir a mão
 HINT_Y = 0.9
+GHOST_SIZE = 120  # px
 # O que o sinal diz: cor e se o ponto do meio está aceso
 BEACONS = {
     "ready": ("MUTED", False),  # ligado, sem ver a mão
@@ -117,6 +121,9 @@ class Overlay(QWidget):
         self._recording = False
         self._beacon = ""
         self._hint = ""
+        self._ghost: Gesture | None = None  # a mão transparente que mostra o gesto da dica
+        self._ghost_at = 0.0
+        self.show_ghost = True
         self.show_trail = True
         self._trail: deque[tuple[float, QPointF, bool]] = deque()  # quando, onde, depressa
         self._hand: np.ndarray | None = None  # os 21 pontos em px, com a pinça na origem
@@ -214,7 +221,11 @@ class Overlay(QWidget):
         """Dica de gesto, embaixo; vazia some."""
         if text != self._hint:
             self._hint = text
+            self._ghost = BY_ID.get(ghost_of(text)) if text else None
+            self._ghost_at = time.perf_counter()
             self._invalidate()
+            if self._ghost is not None and self.show_ghost and theme.MOTION == "full":
+                self._timer.start()
 
     def set_hand(self, points: np.ndarray | None, aspect: float = 1.0) -> None:
         """Os 21 pontos da mão que controla, como a câmera os vê; ``None`` esconde."""
@@ -412,6 +423,14 @@ class Overlay(QWidget):
             return None
         return self._pill_rect(self._hint, QPointF(self.width() / 2, self.height() * HINT_Y))
 
+    def _ghost_rect(self) -> QRectF | None:
+        hint = self._hint_rect()
+        if hint is None or self._ghost is None or not self.show_ghost:
+            return None
+        wide = GHOST_SIZE * theme.SCALE * (1.7 if self._ghost.other else 1.0)
+        tall = GHOST_SIZE * theme.SCALE
+        return QRectF(hint.center().x() - wide / 2, hint.top() - tall - 6, wide, tall)
+
     def _flash_rect(self) -> QRectF | None:
         if self._flash is None:
             return None
@@ -456,7 +475,10 @@ class Overlay(QWidget):
             for n in range(pieces):
                 piece = QRectF(a + (b - a) * (n / pieces), a + (b - a) * ((n + 1) / pieces))
                 region += piece.normalized().adjusted(-7, -7, 7, 7).toAlignedRect()
-        rects = (self._label_rect(), self._paused_rect(), self._flash_rect(), self._hint_rect())
+        rects = (
+            self._label_rect(), self._paused_rect(), self._flash_rect(), self._hint_rect(),
+            self._ghost_rect(),
+        )  # fmt: skip
         for rect in rects:
             if rect is not None:
                 region += rect.toAlignedRect().adjusted(-4, -4, 4, 4)
@@ -481,6 +503,7 @@ class Overlay(QWidget):
             or not self._pinch_settled()
             or (self._state.mode is Mode.CHOOSING and now - self._mode_since < CHARGE + 0.05)
             or bool(self._trail_lines(now))
+            or (self._ghost_rect() is not None and theme.MOTION == "full")
         )
 
     def _tick(self) -> None:
@@ -562,6 +585,12 @@ class Overlay(QWidget):
         hint = self._hint_rect()
         if hint is not None:
             _pill(painter, hint, self._hint, theme.ACCENT)
+        ghost = self._ghost_rect()
+        if ghost is not None:
+            seconds = now - self._ghost_at if theme.MOTION == "full" else still(self._ghost.clip)
+            painter.setOpacity(0.75)
+            draw_gesture(painter, self._ghost, ghost, seconds)
+            painter.setOpacity(1)
         flash = self._flash_rect()
         if flash is not None:
             age = now - self._flash[0]

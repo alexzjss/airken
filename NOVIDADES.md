@@ -2,6 +2,17 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.10.0
+
+- **Polegar para cima ou para baixo** responde sim ou não: às perguntas do airken, às caixas OK/Cancelar do Windows e às sugestões. Acenar com a cabeça também responde às perguntas do airken.
+- **Próximo passo.** Quando um download termina ou uma mídia ficou pausada, um cartão discreto oferece abrir ou continuar. Varrer a mão dispensa. Programas baixados nunca são abertos: ele mostra a pasta.
+- **Aprende suas sequências.** Se você repete as mesmas ações em ordem, ele propõe juntá-las numa macro. Nada é criado sem o seu sim.
+- **Modo conversa.** Gesticular sem parar, sem comandar nada, pausa o controle. Palma parada retoma.
+- **Prévia.** Durante uma varredura ou um empurrão, a tela já diz o que vai acontecer; voltar a mão desiste.
+- **Só com a mão erguida.** Gestos de palma valem de frente para a câmera, fora do colo.
+- **Mão fantasma.** Se você hesita, uma mão transparente mostra um movimento possível.
+- **Diário de falhas.** Em **Personalizar → Treino e uso**, o que você precisou repetir ou desfazer na semana, com o ajuste a um clique.
+
 ## 0.9.0
 
 - **Afaste as duas palmas** e todas as janelas abrem no ar; junte-as para guardar.

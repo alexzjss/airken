@@ -136,6 +136,8 @@ class StageWindow(QWidget):
                 self._labels(painter, view)
             case "zone":
                 self._zone(painter, view)
+            case "offer":
+                self._offer(painter, view)
             case "ask":
                 self._ask(painter, view)
             case "listen":
@@ -364,6 +366,33 @@ class StageWindow(QWidget):
         holo.corners(painter, rect, 16, theme.ACCENT, 5)
         text_in(painter, rect, view.title, 22, theme.TEXT, halo=True)
 
+    def _offer(self, painter: QPainter, view: StageView) -> None:
+        """No canto de baixo, onde quase nada importante fica: dá para ignorar."""
+        size = theme.SCALE
+        wide, tall = min(380 * size, self.width() - 40), 92 * size
+        card = QRectF(self.width() - wide - 24, self.height() - tall - 64, wide, tall)
+        holo.glass(painter, card, radius=16, alpha=244)
+        bar = QRectF(card.left() + 12, card.top() + 16, 3, tall - 32)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.color(theme.ACCENT))
+        painter.drawRoundedRect(bar, 1.5, 1.5)
+        left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        how = "Polegar para cima aceita, varrer dispensa"
+        lines = (
+            (view.title, 15, theme.TEXT, 12, 24),
+            (view.options[0].label, 13, theme.MUTED, 37, 20),
+            (f"{how} · {view.reading}" if view.reading else how, 11, theme.MUTED, 62, 18),
+        )
+        for text, px, colour, top, height in lines:
+            font = theme.font(round(px * size))
+            painter.setFont(font)
+            painter.setPen(theme.color(colour))
+            row = QRectF(card.left() + 28, card.top() + top * size, wide - 44, height * size)
+            short = QFontMetrics(font).elidedText(
+                text, Qt.TextElideMode.ElideMiddle, int(row.width())
+            )
+            painter.drawText(row, int(left), short)
+
     def _ask(self, painter: QPainter, view: StageView) -> None:
         self._grow(painter, QPointF(self.width() / 2, self.height() * 0.36))
         width = min(560.0, self.width() - 40)
@@ -387,8 +416,8 @@ class StageWindow(QWidget):
             filled = QRectF(bar.left(), bar.top(), bar.width() * min(view.progress, 1.0), 8)
             painter.drawRoundedRect(filled, 4, 4)
         hint = QRectF(card.left() + 16, bar.bottom() + 12, width - 32, 24)
-        text_in(painter, hint, "Segure a pinça para aprovar · feche a mão para cancelar", 14,
-                   theme.MUTED)  # fmt: skip
+        how = "Segure a pinça ou o polegar para cima · feche a mão para cancelar"
+        text_in(painter, hint, how, 14, theme.MUTED)
 
     def _listen(self, painter: QPainter, view: StageView) -> None:
         hint = "Feche a mão para cancelar" if view.sticky else "Solte os dedos quando terminar"

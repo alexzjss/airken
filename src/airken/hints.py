@@ -19,6 +19,7 @@ from airken.types import (
     Flick,
     GrabEnd,
     Mode,
+    MoveTo,
     RingStart,
     ScrollStart,
     StageView,
@@ -32,7 +33,7 @@ KNOWN = 3  # usos que bastam para não falar mais daquilo
 TIRED = 4  # vezes mostrada sem efeito: não insiste
 SETTLED = 4.0  # s apontando antes de sugerir algo
 
-HINTS = {
+HINTS: dict[str, str] = {
     "scroll": "Dois dedos juntos rolam a página",
     "ring": "Segure polegar e médio: apps, janelas e ações",
     "flick": "Mova a mão um pouco para um lado: o foco pula de botão em botão",
@@ -41,7 +42,31 @@ HINTS = {
     "zone": "Leve a janela até uma borda para encaixar",
     "cancel": "Feche a mão para cancelar",
 }
+# Com tudo aprendido, quem hesita com a mão erguida vê um movimento que talvez não conheça
+IDEAS = {
+    "shake": "Balance a mão três vezes: desfaz a última troca ou janela movida",
+    "spread": "Afaste as duas palmas: todas as janelas no ar",
+    "frame": "Moldura com as duas mãos: captura um pedaço da tela",
+    "fingers": "Aponte para os dedos da outra palma: ações do programa",
+    "palm": "Palma aberta varrendo para os lados: troca de janela ou de aba",
+    "divide": "Janela no punho e feche a outra mão: divide a tela",
+}
+# O gesto que a mão fantasma faz, em ``airken.catalog``
+GHOSTS = {
+    "scroll": "scroll", "ring": "ring", "flick": "step", "right": "right", "fine": "fine",
+    "zone": "zones", "shake": "undo", "spread": "spread", "frame": "frame", "fingers": "fingers",
+    "palm": "palm", "divide": "divide",
+}  # fmt: skip
+KNOWN_NAMES = {*HINTS, *IDEAS}
+HESITATE, STILL = 7.0, 0.015  # s parado, em telas
+IDEAS_BETWEEN, IDEA_TIMES = 150.0, 2
 POINTING = ("ring", "scroll", "flick", "fine", "right")  # nesta ordem de utilidade
+
+
+def ghost_of(text: str) -> str:
+    """O gesto que mostra o que a dica diz; vazio se ela não tem um."""
+    every = {**HINTS, **IDEAS}
+    return next((GHOSTS.get(name, "") for name, said in every.items() if said == text), "")
 
 
 class Hints:
@@ -56,11 +81,12 @@ class Hints:
         self._since: float | None = None  # desde quando só se aponta
         self._mode = Mode.IDLE
         self._fine = False
+        self._place, self._still = (0.0, 0.0), 0.0  # onde o cursor parou e quando
         self._load()
 
     @property
     def text(self) -> str:
-        return HINTS.get(self._now, "")
+        return HINTS.get(self._now) or IDEAS.get(self._now, "")
 
     def learnt(self, name: str) -> bool:
         return self._used.get(name, 0) >= KNOWN or self._shown.get(name, 0) >= TIRED
@@ -80,6 +106,10 @@ class Hints:
             self._end(t)
         pointing = state.mode is Mode.POINTING and not view.kind
         self._since = (self._since if self._since is not None else t) if pointing else None
+        place = state.cursor or (0.0, 0.0)
+        acted = any(not isinstance(command, MoveTo) for command in commands)
+        if acted or not pointing or math.dist(place, self._place) > STILL:
+            self._place, self._still = place, t
         if self.enabled and not self._now and t >= self._next:
             wanted = self._wanted(state, view, t)
             if wanted:
@@ -104,12 +134,13 @@ class Hints:
         try:
             data = json.loads(self._path.read_text("utf-8"))
             self._used = {k: int(v) for k, v in data["used"].items() if k in HINTS}
-            self._shown = {k: int(v) for k, v in data["shown"].items() if k in HINTS}
+            self._shown = {k: int(v) for k, v in data["shown"].items() if k in KNOWN_NAMES}
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             log.warning("Dicas salvas ilegíveis; começando do zero")
 
     def _end(self, t: float) -> None:
-        self._now, self._next = "", t + BETWEEN
+        wait = IDEAS_BETWEEN if self._now in IDEAS else BETWEEN
+        self._now, self._next = "", t + wait
 
     def _watch(self, command: Command) -> None:
         name = ""
@@ -143,4 +174,9 @@ class Hints:
             return "" if self.learnt("zone") else "zone"
         if self._since is None or t - self._since < SETTLED:
             return ""
-        return next((name for name in POINTING if not self.learnt(name)), "")
+        if name := next((name for name in POINTING if not self.learnt(name)), ""):
+            return name
+        if t - self._still < HESITATE:
+            return ""
+        fresh = [name for name in IDEAS if self._shown.get(name, 0) < IDEA_TIMES]
+        return min(fresh, key=lambda name: self._shown.get(name, 0), default="")
