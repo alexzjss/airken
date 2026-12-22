@@ -1,0 +1,105 @@
+"""O aplicativo montado de verdade, com só o modelo de visão trocado por um falso."""
+
+import os
+import sys
+import time
+
+if sys.platform != "win32":
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication
+
+import airken.app as module
+from airken.config import Config
+from airken.types import CaptureStatus, Frame, HandFrame
+
+
+class FakeTracker:
+    delegate = "CPU"
+
+    def process(self, frame):
+        return HandFrame(frame.seq, frame.t_recv, 16 / 9)
+
+    def close(self):
+        pass
+
+
+def pump(condition, timeout=10):
+    end = time.perf_counter() + timeout
+    while not condition():
+        assert time.perf_counter() < end, "tempo esgotado"
+        QApplication.processEvents()
+        time.sleep(0.002)
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRKEN_HOME", str(tmp_path))
+    monkeypatch.setattr(module.App, "_make_tracker", lambda self, busy: FakeTracker())
+    QApplication.instance() or QApplication([])
+    config = Config()
+    config.capture.port = 0
+    config.capture.host = "127.0.0.1"
+    app = module.App(config)
+    app.start()
+    pump(lambda: app.pipeline.snapshot().ready and app.capture.status.phase == "waiting")
+    yield app
+    app.stop()
+
+
+def stream(app, phase="streaming"):
+    app.capture_status.emit(CaptureStatus(phase, app.capture.url, "", 64, 36, 30.0))
+    pump(lambda: app._streaming == (phase == "streaming"))
+
+
+def test_controle_exige_celular_e_cai_com_ele(app):
+    app._toggle()
+    assert not app.pipeline.snapshot().enabled
+    stream(app)
+    app._toggle()
+    assert app.pipeline.snapshot().enabled
+    stream(app, "waiting")
+    assert not app.pipeline.snapshot().enabled
+
+
+def test_emergencia_desliga(app):
+    stream(app)
+    app._toggle()
+    app._on_hotkey()
+    assert not app.pipeline.snapshot().enabled
+
+
+def test_teste_de_latencia_completo(app, monkeypatch):
+    monkeypatch.setattr(module, "LATENCY_FLASHES", 12)
+    monkeypatch.setattr(app._meter, "next_interval", lambda: 0.45)
+    messages = []
+    show = app.panel.set_latency_result
+    monkeypatch.setattr(
+        app.panel, "set_latency_result", lambda text: (messages.append(text), show(text))
+    )
+    stream(app)
+    app._start_latency()
+    history = [(0.0, False)]
+    app._flash.painted.connect(lambda bright, t: history.append((t, bright)))
+    app._flash._start()
+    seq = 0
+
+    def camera():
+        """Filma o que a tela mostrava 80 ms atrás."""
+        nonlocal seq
+        seq += 1
+        now = time.perf_counter()
+        bright = [value for t, value in history if t <= now - 0.08][-1]
+        image = np.full((36, 64, 3), 40, np.uint8)
+        image[8:28, 16:48] = 220 if bright else 20
+        app.slot.put(Frame(image, seq, now))
+        time.sleep(0.008)
+        return bool(messages)
+
+    pump(camera, timeout=20)
+    assert "ms" in messages[0], messages
+    measured = float(messages[0].split("PC: ")[1].split(" ms")[0])
+    assert 75 <= measured <= 125
+    assert app._flash is None
