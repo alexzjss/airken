@@ -464,7 +464,14 @@ def look(form, source, ready, radius=0.5):
     def attempt():
         source.look_at(*point, radius)
         time.sleep(0.05)
-        targets = source.latest().targets
+        # A sessão pode ter outras janelas por perto, com botões próprios
+        x0, y0 = form.norm(*form.info().frame[:2])
+        x1, y1 = form.norm(*form.info().frame[2:])
+        targets = tuple(
+            t
+            for t in source.latest().targets
+            if t.x0 >= x0 and t.y0 >= y0 and t.x1 <= x1 and t.y1 <= y1
+        )
         return targets if ready(targets) else None
 
     found = until(attempt, 10)
@@ -486,7 +493,7 @@ def test_scan_finds_real_controls_and_caption_buttons(form, source):
     check_controls(form, targets)
     top = form.norm(0, form.info().frame.top + 45)[1]
     caption = [t for t in targets if t.kind == "button" and t.y0 < top and t.y1 < top]
-    assert len(caption) == 3
+    assert len(caption) == 3, caption
     assert source.strategy == "scan"
     print(f"scan: {source.read_ms:.1f} ms")
 

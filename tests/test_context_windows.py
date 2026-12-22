@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -74,9 +75,11 @@ def window(request):
 
 @pytest.fixture
 def probe():
-    probe = Win32Probe()
-    yield probe
-    probe.close()
+    # Como no app: numa thread só dela. A principal pode já ter a COM em modo STA.
+    with ThreadPoolExecutor(1) as thread:
+        probe = Win32Probe()
+        yield lambda name, *args: thread.submit(getattr(probe, name), *args).result(20)
+        thread.submit(probe.close).result(20)
 
 
 def test_own_process_name():
@@ -97,12 +100,13 @@ def test_foreground_and_edit_field(window, probe):
         if time.monotonic() > deadline:
             pytest.skip("a sessão não deixou a janela vir para a frente")
         time.sleep(0.05)
-    front = probe.front()
+    front = probe("front")
     assert front.hwnd == window and not front.own and not front.fullscreen
     assert front.exe.startswith("python") and front.class_name == "Static"
-    assert probe._caret(window)
-    assert probe.editing(window)
-    assert probe._uia is not None, "a UIA não iniciou"
+    assert probe("_caret", window)
+    probe("_connect")  # um erro aqui aparece inteiro; em ``editing`` ele é engolido
+    assert probe("_focus") is not None
+    assert probe("editing", window)
 
 
 def test_watcher_runs_and_closes():
