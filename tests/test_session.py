@@ -189,6 +189,18 @@ def test_replay_resets_on_toggle_and_ticks_gaps(tmp_path):
     assert outputs[35].state.mode is Mode.IDLE and outputs[35].commands == ()
 
 
+def test_report_counts_the_magnet(tmp_path):
+    recorder = SessionRecorder(tmp_path)
+    path = recorder.start(Config(), {})
+    record(recorder, 5)
+    for magnet in ("snapped", "none", "none"):
+        recorder.event("click", {"magnet": magnet})
+    recorder.stop()
+    session = load_session(path)
+    text = rp.report(session, rp.replay(session, Config(), FakeEngine))
+    assert "Ímã em 3 cliques: corrigidos 1, sem alvo ao alcance 2" in text
+
+
 def test_report_and_cli(tmp_path, capsys, monkeypatch):
     path = make_session(tmp_path, mark_at=45)
     monkeypatch.setattr("airken.gestures.engine.GestureEngine", FakeEngine)

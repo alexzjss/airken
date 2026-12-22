@@ -66,7 +66,12 @@ class App(QObject):
         # Nesta ordem: na primeira vez os dois geram os mesmos módulos do UI Automation.
         self.targets = create_target_source(config.desktop)
         self.context = create_context_watcher()
-        self.desktop = OutputDriver(create_desktop(config.desktop), config.assist, self.targets)
+        self.desktop = OutputDriver(
+            create_desktop(config.desktop),
+            config.assist,
+            self.targets,
+            on_click=lambda data: self.recorder.event("click", data),
+        )
         self.pipeline = Pipeline(
             self.slot,
             self._make_tracker,

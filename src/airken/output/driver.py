@@ -11,6 +11,7 @@ import math
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 
 from airken.config import AssistConfig
 from airken.output.aim import FRESH_SECONDS, STILL, AimAssist
@@ -65,11 +66,16 @@ def _clamp(value: float) -> float:
 
 class OutputDriver:
     def __init__(
-        self, desktop: Desktop, config: AssistConfig, targets: TargetSource | None = None
+        self,
+        desktop: Desktop,
+        config: AssistConfig,
+        targets: TargetSource | None = None,
+        on_click: Callable[[dict], None] | None = None,
     ) -> None:
         self._inner = desktop
         self._config = config
         self._source = targets
+        self._on_click = on_click  # diagnóstico: o que o ímã fez em cada clique
         self.screen_aspect = 16 / 9
 
         # Compartilhado entre threads, sob _lock
@@ -474,7 +480,8 @@ class OutputDriver:
         self._scroll.stop()
         spot = self._place(point)
         snapped = spot
-        if not self._pressed and (targets := self._targets(now)) is not None:
+        targets = None if self._pressed else self._targets(now)
+        if targets is not None:
             self._aim.aspect = self.screen_aspect
             snapped = self._aim.snap(*spot, targets, self._config.magnet)
             if snapped != spot:
@@ -483,6 +490,28 @@ class OutputDriver:
         self._pressed[button] = (point, snapped, snapped != spot)
         self._sent = MoveTo(*snapped)
         self._send(ButtonDown(*snapped, button))
+        if self._on_click is not None:
+            self._on_click(self._describe(button, spot, snapped, targets))
+
+    def _describe(self, button: str, spot: Point, final: Point, targets: TargetSet | None) -> dict:
+        """Só geometria e tipo do elemento; nunca nomes nem textos."""
+        hit = None if targets is None else self._aim.hit(*final)
+        if self._source is None or self._config.magnet <= 0:
+            magnet = "off"
+        elif targets is None:
+            magnet = "unread"  # nenhuma leitura recente da tela
+        elif final != spot:
+            magnet = "snapped"
+        else:
+            magnet = "inside" if hit else "none"
+        return {
+            "button": button,
+            "magnet": magnet,
+            "at": [round(v, 5) for v in spot],
+            "final": [round(v, 5) for v in final],
+            "near": 0 if targets is None else len(targets.targets),
+            "target": hit and [*(round(v, 5) for v in (hit.x0, hit.y0, hit.x1, hit.y1)), hit.kind],
+        }
 
     def _button_up(self, now: float, point: Point, button: str) -> None:
         engine, clicked, pinned = self._pressed.pop(button)

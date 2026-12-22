@@ -146,6 +146,22 @@ def test_click_near_a_target_lands_inside_and_offset_bleeds_only_when_moving(mon
     assert rig.driver.cursor == pytest.approx((x - 0.3, y), abs=1e-6)
 
 
+def test_each_click_reports_what_the_magnet_did(monkeypatch) -> None:
+    for targets, dx, magnet, expected in (
+        ([BUTTON], -8, 0.6, "snapped"),
+        ([BUTTON], 5, 0.6, "inside"),
+        ([], -8, 0.6, "none"),
+        ([BUTTON], -8, 0.0, "off"),
+    ):
+        rig, seen = Rig(monkeypatch, targets, magnet=magnet), []
+        rig.driver._on_click = seen.append
+        x = BUTTON.x0 + dx / 1920
+        approach(rig, x, 0.51)
+        rig.do(ButtonDown(x, 0.51))
+        assert [c["magnet"] for c in seen] == [expected]
+        assert (seen[0]["target"] is not None) == (expected in ("snapped", "inside"))
+
+
 def test_drag_after_snap_keeps_offset(monkeypatch) -> None:
     rig = Rig(monkeypatch, [BUTTON], magnet=1.0)
     x, y = BUTTON.x0 - 8 / 1920, 0.51

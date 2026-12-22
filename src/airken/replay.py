@@ -27,6 +27,13 @@ from airken.types import EngineOutput, EngineState, Mode
 
 TICK = 0.03  # o mesmo intervalo do pipeline quando não chega quadro
 MAX_TICKS = 100
+MAGNET = {
+    "snapped": "corrigidos",
+    "inside": "já no alvo",
+    "none": "sem alvo ao alcance",
+    "unread": "sem leitura da tela",
+    "off": "ímã desligado",
+}
 GAP = 0.1  # s sem quadro já se percebe como engasgo
 STILL_SPAN = 0.012  # quanto a palma pode variar (alturas de imagem) e ainda estar parada
 STILL_SECONDS = 0.4
@@ -243,6 +250,11 @@ def report(session: Session, outputs: list[EngineOutput], around: float = 2.0) -
     values = [_jitter(segments, s, size) for s in (recorded, current)]
     shown = ["sem dados" if v is None else f"{v:.1f} {unit}" for v in values]
     out += ["", f"Tremor com a mão parada (RMS): gravado {shown[0]} · agora {shown[1]}"]
+
+    clicks = Counter(e.data.get("magnet") for e in session.events if e.kind == "click")
+    if clicks:
+        parts = [f"{text} {clicks[key]}" for key, text in MAGNET.items() if clicks[key]]
+        out.append(f"Ímã em {clicks.total()} cliques: {', '.join(parts)}")
 
     out.append("")
     if not session.marks:

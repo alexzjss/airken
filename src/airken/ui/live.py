@@ -30,7 +30,7 @@ DOCK_MIN = 236
 DOCK_MAX = 400
 TRAINING_MIN = 500
 TRAINING_MAX = 760
-PRIVACY = "Guarda só os pontos da mão e os gestos. Nenhuma imagem é gravada."
+PRIVACY = "Guarda só os pontos do corpo, os gestos e onde clicou. Nenhuma imagem é gravada."
 
 
 def _label(text: str = "", role: str = "", wrap: bool = False) -> QLabel:

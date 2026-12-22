@@ -31,6 +31,7 @@ FLASH_HOLD = 1.3
 FLASH_FADE = 0.25
 CURSOR_EXTENT = 52  # raio que contém qualquer desenho em volta do cursor
 HIGHLIGHT = 0.1  # s: entrada, saída e troca do alvo previsto
+HIGHLIGHT_FILL = 40_000  # px²: só alvos pequenos ganham preenchimento, que custa repintar
 HIGHLIGHT_PAD = 4  # o contorno fica fora do elemento, para não cobrir o texto
 HIGHLIGHT_REACH = 240  # px: além disso o contorno não desliza, aparece no alvo novo
 PINCH_SMOOTHING = 0.035  # s: constante de tempo do fechamento do retículo
@@ -286,11 +287,11 @@ class Overlay(QWidget):
                 region += around(self._anchor())
         highlight = self._highlight_now(time.perf_counter())
         if highlight is not None:
-            # Só a moldura: o miolo do elemento nunca é repintado, por maior que ele seja.
+            # Em alvos grandes, só a moldura: o miolo nunca é repintado.
             rect = highlight[0]
             ring = QRegion(rect.adjusted(-5, -5, 5, 5).toAlignedRect())
             inner = rect.adjusted(9, 9, -9, -9)
-            if inner.width() > 0 and inner.height() > 0:
+            if inner.width() > 0 and inner.height() > 0 and not _filled(rect):
                 ring -= QRegion(inner.toRect())
             region += ring
         if self._recording:
@@ -451,11 +452,19 @@ def _distance(a: QRectF, b: QRectF) -> float:
     return math.hypot(a.center().x() - b.center().x(), a.center().y() - b.center().y())
 
 
+def _filled(rect: QRectF) -> bool:
+    return rect.width() * rect.height() <= HIGHLIGHT_FILL
+
+
 def _highlight(painter: QPainter, rect: QRectF, alpha: float) -> None:
-    painter.setBrush(Qt.BrushStyle.NoBrush)
     radius = min(9.0, rect.height() / 2)
-    halo = _pen("#05070a", 4, int(90 * alpha))
-    for pen in (halo, _pen(theme.ACCENT, 1.8, int(235 * alpha))):
+    if _filled(rect):
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.color(theme.ACCENT, int(48 * alpha)))
+        painter.drawRoundedRect(rect, radius, radius)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    halo = _pen("#05070a", 5.5, int(130 * alpha))
+    for pen in (halo, _pen(theme.ACCENT, 3, int(255 * alpha))):
         painter.setPen(pen)
         painter.drawRoundedRect(rect, radius, radius)
 

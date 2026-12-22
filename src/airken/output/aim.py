@@ -129,6 +129,11 @@ class AimAssist:
         inside = [i for i in self._solid if i.x0 <= x <= i.x1 and i.y0 <= y <= i.y1]
         return min(inside, key=lambda i: (i.x1 - i.x0) * (i.y1 - i.y0), default=None)
 
+    def hit(self, x: float, y: float) -> Target | None:
+        """Alvo pequeno sob o ponto, na última leitura usada."""
+        under = self._under(x, y)
+        return under if under in self._small else None
+
     def update(self, targets: TargetSet, magnet: float) -> Target | None:
         """Escolhe o alvo a destacar. Devagar, é exatamente o que um clique acertaria."""
         self._load(targets)

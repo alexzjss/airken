@@ -71,8 +71,9 @@ títulos, textos nem endereços. Gestos de duas mãos e de corpo existem como ex
 ## Gravar uma sessão
 
 Se algo falhar, clique em **Gravar sessão**, use o PC e aperte **F9** quando der errado. O arquivo
-fica em `%LOCALAPPDATA%\airken\sessions` e guarda só os pontos da mão, do rosto e do corpo e os
-comandos: nenhuma imagem, texto ou nome de janela. Para analisar:
+fica em `%LOCALAPPDATA%\airken\sessions` e guarda só os pontos da mão, do rosto e do corpo, os
+comandos e, em cada clique, a posição e o tipo do elemento atingido (botão, link): nenhuma imagem,
+texto ou nome de janela. Para analisar:
 
 ```powershell
 .venv\Scripts\python -m airken.replay caminho\da\sessao.jsonl.gz

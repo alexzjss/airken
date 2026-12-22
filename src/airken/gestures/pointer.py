@@ -13,9 +13,10 @@ import numpy as np
 
 from airken.gestures.filters import OneEuroFilter
 
-# Alturas de tela por metro de mão. Devagar: ~4 px por mm em 1080p, um botão pequeno tem
-# ~5 mm. Rápido: ~11 cm cruzam uma tela 16:9.
-GAIN_SLOW, GAIN_FAST = 4.0, 19.0
+# Alturas de tela por metro de mão. Devagar: ~2 px por mm em 1080p; com o dobro disso, nas
+# gravações reais, o tremor da mão no ar já era maior que um botão pequeno. Rápido: ~11 cm
+# cruzam uma tela 16:9.
+GAIN_SLOW, GAIN_FAST = 1.8, 19.0
 GAIN_SPEED = 0.26  # m/s no meio da curva
 SPEED_TAU = 0.035  # s; o ganho não pode depender da taxa de quadros
 LEASH = 0.0009  # m com smoothing = 1; folga que engole o tremor da mão parada

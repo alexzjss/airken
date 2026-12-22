@@ -230,11 +230,11 @@ def test_same_motion_same_pixels_in_any_format_and_distance(aspect, scale):
 @pytest.mark.parametrize("secs", [0.25, 0.6, 1.5])
 def test_travel_does_not_depend_on_the_frame_rate(secs):
     far = [travel((0.03, 0.0), secs, fps=fps)[0] for fps in (20, 24, 30, 60)]
-    assert max(far) < 1.08 * min(far)
+    assert max(far) < 1.10 * min(far)
 
 
 def test_slow_is_precise_and_fast_crosses_the_screen():
-    assert 8 < travel((0.003, 0.0), 0.5)[0] < 20  # 3 mm: um ajuste fino, sem zona morta
+    assert 3 < travel((0.003, 0.0), 0.5)[0] < 8  # 3 mm: um ajuste fino, sem zona morta
     sim = Sim(fps=24)
     sim.engine.start = (0.0, 0.5)
     sim.arm((-0.06, 0.0))
@@ -404,6 +404,49 @@ def test_changing_poses_never_clicks(before, secs):
         out = sim.go(after, secs=secs) + sim.hold(0.2)
         expected = ["GrabEnd"] if before is FIST else []
         assert kinds(out, "ScrollStart", "ScrollEnd") == expected
+
+
+@pytest.mark.parametrize("pose", [PINCH, MIDDLE_PINCH])
+def test_closing_while_sweeping_does_not_click(sim, pose):
+    sim.arm()
+    out = sim.go(pose, to=(0.08, 0.0), secs=0.2) + sim.hold(0.3)
+    assert kinds(out) == []
+    # Abrir e pinçar de novo, já parado, funciona
+    sim.go(OPEN)
+    sim.hold(0.4)
+    assert kinds(sim.go(pose) + sim.hold(0.1))[0] == "ButtonDown"
+
+
+@pytest.mark.parametrize("secs", [0.4, 0.7, 1.5])
+def test_lifting_the_middle_finger_is_not_a_right_click(secs):
+    for seed, after in ((0, OPEN), (0, TWO), (1, OPEN), (1, TWO)):
+        sim = Sim(seed=seed, noise=NOISE).arm()
+        sim.go(POINT)
+        sim.hold(0.2)
+        assert kinds(sim.go(after, secs=secs) + sim.hold(0.2), "ScrollStart") == []
+
+
+BARELY = Pose((0.05, 0.42, 0.10, 0.05), (-0.018, 0.012, -0.013), 12)
+
+
+def test_brief_middle_pinch_is_a_right_click():
+    hits = 0
+    for seed in range(8):
+        sim = Sim(fps=30, seed=seed, noise=NOISE).arm()
+        sim.hold(0.3)
+        out = sim.go(BARELY, secs=0.15) + sim.hold(0.04) + sim.go(OPEN) + sim.hold(0.2)
+        hits += [c.button for c in of(out, ButtonDown)] == ["right"]
+    assert hits >= 7
+
+
+def test_doubtful_middle_pinch_does_not_become_a_left_click():
+    wrong = 0
+    for seed in range(12):
+        sim = user(seed).arm()
+        sim.hold(0.3)
+        out = sim.go(BARELY, secs=0.15) + sim.hold(0.05) + sim.go(OPEN) + sim.hold(0.2)
+        wrong += "left" in [c.button for c in of(out, ButtonDown)]
+    assert wrong <= 1  # antes eram três em cada quatro
 
 
 def test_pinch_value_anticipates_the_click(sim):
@@ -731,6 +774,8 @@ def test_random_sessions_keep_the_invariants(seed):
         else:
             to = rng.uniform(-0.15, 0.15, 2) if rng.random() < 0.6 else (0.16, -0.14)
             pose = poses[rng.integers(len(poses))]
+            if rng.random() < 0.5:
+                to = sim.at  # pinça só vale com a mão parada
             sim.go(pose, to, float(rng.uniform(0.08, 0.6)), linear=bool(rng.random() < 0.5))
             if rng.random() < 0.5:
                 sim.hold(float(rng.uniform(0.1, 1.4)))

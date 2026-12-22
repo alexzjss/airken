@@ -60,6 +60,14 @@ GRAB_MOVE_START = 0.006
 AFTER_CLICK, AFTER_CLICK_SECONDS = 0.008, 0.35
 DOUBLE_CLICK_SECONDS, DOUBLE_CLICK_RADIUS = 0.6, 0.04
 UP_REWIND = 0.02  # telas; soltar o arraste desfaz o tremor da abertura até aqui
+# m/s. Quem mira para antes de pinçar. Nas gravações reais, pinças de verdade: até 0,10;
+# dedos que se fecharam com a mão de passagem: 0,28 ou mais.
+PASSING = 0.18
+REWIND = 0.085  # alturas de tela; mais longe que isso, a mão ainda vinha chegando ao alvo
+MIDDLE_SCORE = 0.85  # o indicador longe já confirma a intenção; exigir 1 perdia pinças reais
+FOLDING, BECKON = 0.30, 0.08  # extensão perdida por anelar e mínimo, e pelo médio
+MIDDLE_NEARER = 0.05  # palmas; com o médio mais perto do polegar, não é clique esquerdo
+MIDDLE_BLOCK = 0.2  # s sem clique esquerdo depois de o polegar buscar o médio
 PINCH_FREEZE_SPEED = 0.25  # m/s; mirando devagar, fechar os dedos freia o cursor
 
 # Projeta o fechamento da mão para não clicar antes de agarrar. Mais que 0,2 s já engole
@@ -191,7 +199,7 @@ class GestureEngine:
         self._middle = PinchTracker()
         self._press: Press | None = None
         self._press_t = self._release_t = 0.0
-        self._no_pinch_until = -math.inf
+        self._no_pinch_until = self._middle_t = -math.inf
         self._fist_ready = True
         self._must_open = False
         self._fingers: deque[tuple[float, tuple[float, ...], float]] = deque()
@@ -465,7 +473,15 @@ class GestureEngine:
         least = ft.PINCH_MIN_OPENNESS if firm else LOOSE_OPENNESS
         solid = t >= self._no_pinch_until and self._projected_openness(f, t) > least
         middle = solid and self._middle_pinch(f)
-        left = solid and self._index.closed and not middle and not self._middle_wins(f)
+        # Com o médio dobrado, o polegar descansa sobre ele e nada disso quer dizer "direito".
+        near = f.pinch_middle + MIDDLE_NEARER < f.pinch_index and f.fingers[1] > ft.MIDDLE_FREE
+        if near and self._middle.score >= MIDDLE_SCORE:
+            self._middle_t = t  # mesmo sem valer o direito, ao soltar não pode virar esquerdo
+        left = solid and self._index.closed and not near and t - self._middle_t > MIDDLE_BLOCK
+        right = self._right.update(t, middle, 0.015 if self._beckons() else None)
+        if (left or right) and self._motion.speed > PASSING:
+            self._clear_pinches(t)
+            left = right = False
 
         # Repetindo a rolagem os dedos já chegam correndo; apontando depressa, não.
         fast = self._motion.speed > SCROLL_FAST and t - self._scrolled_t > SCROLL_AGAIN
@@ -479,8 +495,8 @@ class GestureEngine:
             out.append(GrabStart(*self._xy()))
         elif left:
             self._begin_press(f, t, out)
-        elif self._right.update(t, middle):
-            self._pointer.rewind(self._middle.onset)
+        elif right:
+            self._aim_back(self._middle.onset)
             self._clear_pinches(t, 0.3)
             self._hold_cursor(t)
             out += (ButtonDown(*self._xy(), "right"), ButtonUp(*self._xy(), "right"))
@@ -497,23 +513,28 @@ class GestureEngine:
         if self._mode is not Mode.POINTING:
             self._latch_mode()
 
-    def _middle_wins(self, f: HandFeatures) -> bool:
-        """O polegar está indo para o médio e o indicador só ficou perto do caminho."""
-        return (
-            f.fingers[1] > ft.MIDDLE_FREE
-            and f.pinch_middle < f.pinch_index - 0.08
-            and self._middle.score > 0.7 * self._index.score
-        )
+    def _aim_back(self, onset: float) -> None:
+        """Volta o cursor para onde se mirava quando os dedos começaram a fechar."""
+        gap = self._pointer.xy - self._pointer.at(onset)
+        if math.hypot(gap[0] * self.screen_aspect, gap[1]) <= REWIND:
+            self._pointer.rewind(onset)
 
     def _middle_pinch(self, f: HandFeatures) -> bool:
         # Apontando, o polegar descansa sobre o médio dobrado: só vale o médio que estava
         # esticado e desceu até o polegar, com o indicador longe.
         return (
-            self._middle.score >= 1.0
+            self._middle.score >= (MIDDLE_SCORE if self._beckons() else 1.0)
             and f.pinch_index > f.pinch_middle + 0.18
             and f.fingers[1] > ft.MIDDLE_FREE
             and max(s[1][1] for s in self._fingers) > 0.6
         )
+
+    def _beckons(self) -> bool:
+        """Só o médio desce até o polegar. Dobrar anelar e mínimo junto, ou erguer o médio, é
+        mudar de pose: também aproxima os dois, e aí a exigência é maior."""
+        middle = [fingers[1] for _, fingers, _ in self._fingers]
+        rest = [(fingers[2] + fingers[3]) / 2 for _, fingers, _ in self._fingers]
+        return max(middle) - middle[-1] > BECKON and max(rest) - rest[-1] < FOLDING
 
     def _closing_since(self, t: float) -> float:
         high = max(s[2] for s in self._fingers)
@@ -600,7 +621,7 @@ class GestureEngine:
     # --- Pinça ---
 
     def _begin_press(self, f: HandFeatures, t: float, out: list[Command]) -> None:
-        self._pointer.rewind(self._index.onset)
+        self._aim_back(self._index.onset)
         if self._click is not None:
             # O Windows só reconhece o duplo clique a poucos pixels do primeiro.
             at, where = self._click
