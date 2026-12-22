@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont
 # Um matiz de destaque e um de alerta: o resto é neutro para o estado saltar aos olhos.
 ACCENT = "#4cc9f0"
 WARN = "#ffb454"
+RECORD = "#ff5d6c"  # só para gravação: não se confunde com aviso
 BG = "#0e1116"
 SURFACE = "#151a21"
 RAISED = "#1c232c"
@@ -71,13 +72,23 @@ QLabel[role="key"] {{ background: {RAISED}; border: 1px solid {WARN}; border-bot
     border-radius: 6px; padding: 2px 10px; color: {WARN}; font-weight: 700; }}
 QFrame[role="card"] {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
 QFrame[role="banner"] {{ background: #2a2117; border: 1px solid {WARN}; border-radius: 8px; }}
-QFrame[role="calib"] {{ background: #12222c; border: 1px solid {ACCENT}; border-radius: 8px; }}
+QFrame[role="recording"] {{ background: #2a171d; border: 1px solid {RECORD};
+    border-radius: 8px; }}
+QFrame[role="training"] {{ background: {SURFACE}; border: 1px solid {ACCENT};
+    border-radius: 10px; }}
+QFrame[role="tip"] {{ background: #12222c; border: none; border-radius: 8px; }}
 QPushButton {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 8px;
     padding: 8px 14px; font-weight: 600; }}
 QPushButton:hover {{ border-color: {ACCENT}; }}
 QPushButton:pressed {{ background: {BORDER}; }}
 QPushButton:focus {{ border: 2px solid {ACCENT}; padding: 7px 13px; }}
+QPushButton[tone="primary"] {{ background: {ACCENT}; border-color: {ACCENT}; color: #06232d; }}
+QPushButton[tone="primary"]:hover {{ border-color: {TEXT}; }}
+QPushButton[tone="primary"]:focus {{ border-color: {TEXT}; }}
+QPushButton[tone="primary"]:disabled {{ background: #1d3f4b; border-color: #1d3f4b;
+    color: {MUTED}; }}
 QPushButton:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {SURFACE}; }}
+QLabel[role="hint"] {{ color: {WARN}; font-size: 12px; }}
 QTabWidget::pane {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px;
     top: -1px; }}
 QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 8px 18px; font-weight: 600;

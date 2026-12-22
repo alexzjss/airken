@@ -1,6 +1,6 @@
 """Gestos: transforma quadros de mão em comandos, sem E/S nem relógio."""
 
-from airken.gestures.calibration import CalibrationSession, CalibrationStatus
 from airken.gestures.engine import GestureEngine
+from airken.gestures.training import TrainingSession, TrainingStatus
 
-__all__ = ["CalibrationSession", "CalibrationStatus", "GestureEngine"]
+__all__ = ["GestureEngine", "TrainingSession", "TrainingStatus"]

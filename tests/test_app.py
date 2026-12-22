@@ -22,6 +22,9 @@ class FakeTracker:
     def process(self, frame):
         return HandFrame(frame.seq, frame.t_recv, 16 / 9)
 
+    def set_num_hands(self, count):
+        pass
+
     def close(self):
         pass
 
@@ -61,6 +64,23 @@ def test_controle_exige_celular_e_cai_com_ele(app):
     app._toggle()
     assert app.pipeline.snapshot().enabled
     stream(app, "waiting")
+    assert not app.pipeline.snapshot().enabled
+
+
+def test_liga_ao_conectar_so_se_pedido_e_nunca_depois_do_f8(app):
+    app.config.startup.control_on_connect = True
+    stream(app)
+    pump(lambda: app.pipeline.snapshot().enabled)
+    stream(app, "waiting")
+    assert not app.pipeline.snapshot().enabled
+    stream(app)
+    pump(lambda: app.pipeline.snapshot().enabled)
+    app._on_hotkey()
+    pump(lambda: not app._emergency_pending)
+    stream(app, "waiting")
+    stream(app)
+    for _ in range(20):
+        app._poll()
     assert not app.pipeline.snapshot().enabled
 
 

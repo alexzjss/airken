@@ -8,7 +8,7 @@ import sys
 from airken.config import DesktopConfig
 from airken.desktop.api import Monitor, Rect
 from airken.desktop.hotkey import EmergencyHotkey
-from airken.types import Command, Desktop, MoveTo
+from airken.types import Command, Desktop, GrabMove, MoveTo, Resize, Scroll, Zoom
 
 __all__ = [
     "EmergencyHotkey",
@@ -16,6 +16,7 @@ __all__ = [
     "NullDesktop",
     "Rect",
     "create_desktop",
+    "cursor_position",
     "list_monitors",
     "set_dpi_awareness",
 ]
@@ -27,7 +28,8 @@ class NullDesktop:
     """Só registra os comandos: permite rodar e depurar o resto fora do Windows."""
 
     def execute(self, command: Command) -> None:
-        if not isinstance(command, MoveTo):  # 60 por segundo esconderiam o que interessa
+        # Os contínuos, dezenas por segundo, esconderiam o que interessa
+        if not isinstance(command, MoveTo | GrabMove | Scroll | Zoom | Resize):
             log.info("%s", command)
 
     def release_all(self) -> None:
@@ -68,3 +70,25 @@ def list_monitors() -> list[Monitor]:
     from airken.desktop.win32 import CtypesApi
 
     return CtypesApi().monitors()
+
+
+def cursor_position(config: DesktopConfig) -> tuple[float, float] | None:
+    """Onde está o ponteiro real, de 0 a 1 no monitor controlado.
+
+    ``None`` se ele está em outro monitor, inacessível (tela de bloqueio, UAC) ou fora do Windows.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        from airken.desktop.controller import from_pixel
+        from airken.desktop.win32 import CtypesApi
+
+        api = CtypesApi()
+        monitors, point = api.monitors(), api.cursor()
+        if not monitors or point is None:
+            return None
+        index = config.monitor if 0 <= config.monitor < len(monitors) else 0
+        return from_pixel(monitors[index].rect, *point)
+    except Exception:
+        log.warning("Não foi possível ler a posição do ponteiro", exc_info=True)
+        return None

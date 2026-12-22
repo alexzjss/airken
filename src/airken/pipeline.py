@@ -7,23 +7,33 @@ interface lenta nunca forma fila nem atrasa o cursor.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import Literal, Protocol
 
-from airken.config import GestureConfig
-from airken.gestures.calibration import CalibrationSession, CalibrationStatus
+from airken.big import BigGestures
+from airken.config import BigConfig, GestureConfig
+from airken.context import ContextMapper
 from airken.gestures.engine import GestureEngine
+from airken.gestures.training import TrainingSession, TrainingStatus
+from airken.session import SessionRecorder
 from airken.types import (
+    BodyFrame,
+    Command,
+    Context,
     Desktop,
     EngineOutput,
     EngineState,
     Frame,
     FrameSlot,
     HandFrame,
+    Mode,
     PipelineStats,
+    ReleaseAll,
+    Scene,
 )
 from airken.vision.stats import RollingStats
 
@@ -31,6 +41,15 @@ log = logging.getLogger(__name__)
 
 IDLE_TICK = 0.03
 STALL_SECONDS = 0.8
+ASPECT_CHANGE = 0.05
+BODY_MAX_AGE = 1.0  # s
+# O que a palma parada anuncia; num campo de texto ela dita
+DICTATION_LABELS = {"Tocar/pausar": "Ditado", "Segure para tocar ou pausar": "Segure para ditar"}
+TYPING_PAUSE = 0.6  # s sem tecla nem mouse antes de aceitar a mão
+
+
+# O que a interface mostra sem controle ativo
+IDLE_VIEW = {"state": EngineState(), "paused": False, "side": None, "label": ""}
 
 
 class Tracker(Protocol):
@@ -38,7 +57,19 @@ class Tracker(Protocol):
 
     def process(self, frame: Frame) -> HandFrame: ...
 
+    def set_num_hands(self, count: int) -> None: ...
+
     def close(self) -> None: ...
+
+
+class BodySource(Protocol):
+    def submit(self, frame: Frame) -> None: ...
+
+    def latest(self) -> BodyFrame | None: ...
+
+
+class ContextSource(Protocol):
+    def latest(self) -> Context: ...
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -50,8 +81,11 @@ class Snapshot:
     state: EngineState = EngineState()
     frame: Frame | None = None
     hands: HandFrame | None = None
-    calibration: CalibrationStatus | None = None
+    training: TrainingStatus | None = None
     stats: PipelineStats = PipelineStats()
+    paused: bool = False  # olhando para fora ou braços cruzados
+    side: Literal["left", "right"] | None = None  # para onde o rosto virou
+    label: str = ""  # nome do último comando grande
 
 
 class Pipeline:
@@ -61,13 +95,32 @@ class Pipeline:
         make_tracker: Callable[[Callable[[str], None]], Tracker],
         desktop: Desktop,
         gestures: GestureConfig,
+        recorder: SessionRecorder | None = None,
+        pointer: Callable[[], tuple[float, float] | None] = lambda: None,
+        big: BigConfig | None = None,
+        body: BodySource | None = None,
+        context: ContextSource | None = None,
+        idle_seconds: Callable[[], float] = lambda: math.inf,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
         self._desktop = desktop
         self._engine = GestureEngine(gestures)
         self._config = gestures
-        self._calibration: CalibrationSession | None = None
+        self._recorder = recorder
+        self._pointer = pointer
+        self._big_config = big or BigConfig(palm=False, head=False, two_hands=False, body=False)
+        self._big = BigGestures(self._big_config)
+        self._body = body
+        self._context = context
+        self._mapper = ContextMapper()
+        self._idle_seconds = idle_seconds
+        self._captured = False
+        self._starved = False
+        self._hands_t = 0.0
+        self._aspect = 0.0
+        self._asked_hands = 0
+        self._training: TrainingSession | None = None
         self._frame_tap: Callable[[Frame], None] | None = None
         self._snapshot = Snapshot()
         # Cobre "ainda habilitado?" + execução: depois que disable() retorna, nenhum
@@ -106,27 +159,41 @@ class Pipeline:
             self._enabled = False
             self._desktop.release_all()
         with self._control:
-            self._enabled = enabled and self.snapshot().ready
+            # No treino e no teste de latência a mão pinça sem querer controlar nada.
+            busy = self._training is not None or self._frame_tap is not None
+            self._enabled = enabled and self.snapshot().ready and not busy
             self._needs_reset = True
-            if not enabled:
+            if self._enabled:
+                self._publish(enabled=True)
+            else:
                 self._desktop.release_all()
-        self._publish(enabled=self._enabled)
+                self._publish(enabled=False, **IDLE_VIEW)
+
+    def set_screen_aspect(self, aspect: float) -> None:
+        with self._control:
+            self._engine.screen_aspect = aspect
 
     def set_gestures(self, config: GestureConfig) -> None:
         with self._control:
             self._config = config
             self._engine.config = config
 
-    def start_calibration(self) -> None:
+    def relearn_head(self) -> None:
+        """Outro monitor passa a ser o centro: o que era "olhar para fora" vira neutro."""
+        with self._control:
+            self._big.recenter()
+            self._publish(paused=False, side=None)
+
+    def start_training(self) -> None:
         self.set_enabled(False)
         with self._control:
-            self._calibration = CalibrationSession(self._config)
-        self._publish(calibration=None)
+            self._training = TrainingSession(self._config)
+            self._publish(training=None)
 
-    def cancel_calibration(self) -> None:
+    def cancel_training(self) -> None:
         with self._control:
-            self._calibration = None
-        self._publish(calibration=None)
+            self._training = None
+            self._publish(training=None)
 
     def set_frame_tap(self, tap: Callable[[Frame], None] | None) -> None:
         """Desvia os quadros para o teste de latência, sem inferência no caminho."""
@@ -173,7 +240,10 @@ class Pipeline:
 
     def _step(self, tracker: Tracker, frame: Frame | None) -> None:
         if frame is None:
-            self._apply(lambda: self._engine.tick(time.perf_counter()))
+            output = self._apply(self._tick)
+            if output.commands and self._recorder is not None:
+                names = [type(command).__name__ for command in output.commands]
+                self._recorder.event("tick", {"commands": names})
             return
         with self._control:
             tap = self._frame_tap
@@ -182,20 +252,33 @@ class Pipeline:
             self._publish(frame=frame, hands=None)
             return
         started = time.perf_counter()
+        if self._body is not None:
+            self._body.submit(frame)
+        count = 2 if self._big_config.two_hands else 1
+        if count != self._asked_hands:  # só na mudança: cada pedido pode recriar o modelo
+            self._asked_hands = count
+            tracker.set_num_hands(count)
         hands = tracker.process(frame)
         self._inference.add(time.perf_counter(), (time.perf_counter() - started) * 1000)
         with self._control:
-            session = self._calibration
-            calibration = session.update(hands) if session else None
-            if calibration is not None and calibration.step == "done":
-                self._calibration = None
+            session = self._training
+            training = session.update(hands) if session else None
+            if training is not None:
+                if training.step in ("done", "failed"):
+                    self._training = None
+                self._publish(training=training)  # no lock: não pode vir depois do cancelar
+        if self._aspect and abs(hands.aspect / self._aspect - 1) > ASPECT_CHANGE:
+            self._needs_reset = True  # celular girou: posições antigas não valem mais
+        self._aspect = hands.aspect
+        output = EngineOutput(EngineState())
         if session is None:
-            self._apply(lambda: self._engine.process(hands))
+            output = self._apply(lambda: self._advance(hands))
+        if self._recorder is not None:
+            body = self._body_for(hands)
+            self._recorder.record(hands, output.state, output.commands, self._enabled, body)
         now = time.perf_counter()
         self._latency.add(now, (now - frame.t_recv) * 1000)
         changes: dict[str, object] = {"frame": frame, "hands": hands}
-        if calibration is not None:
-            changes["calibration"] = calibration
         changes["stats"] = PipelineStats(
             fps=self._latency.fps(now),
             inference_ms=self._inference.median(now) or 0.0,
@@ -204,22 +287,87 @@ class Pipeline:
         )
         self._publish(**changes)
 
-    def _apply(self, advance: Callable[[], EngineOutput]) -> None:
+    def _apply(self, advance: Callable[[], EngineOutput]) -> EngineOutput:
         with self._control:
             if self._needs_reset:
                 self._needs_reset = False
                 self._engine.reset()
+                self._big.reset()
+                self._mapper.reset()
+                self._captured = False
                 self._desktop.release_all()
+                self._publish(**IDLE_VIEW)
             if not self._enabled:
-                state = EngineState()
+                output = EngineOutput(EngineState())
             else:
-                output = advance()
+                # O mouse físico pode ter andado: o cursor continua de onde ele está.
+                if self._snapshot.state.mode is Mode.IDLE and (start := self._pointer()):
+                    self._engine.start = start
+                output = self._in_context(advance())
                 for command in output.commands:
                     if not self._enabled:
                         break
                     self._desktop.execute(command)
-                state = output.state
-        self._publish(state=state)
+            self._publish(state=output.state)
+        return output
+
+    def _tick(self) -> EngineOutput:
+        now = time.perf_counter()
+        if self._captured and not self._starved:
+            # O motor fino está parado; sem isto a janela ficaria presa se o vídeo caísse.
+            if now - self._hands_t > self._config.lost_seconds:
+                self._starved = True
+                return EngineOutput(EngineState(), (ReleaseAll(),))
+        return self._engine.tick(now)
+
+    def _body_for(self, hands: HandFrame) -> BodyFrame | None:
+        body = self._body.latest() if self._body else None
+        if body is None or hands.t - body.t > BODY_MAX_AGE:
+            return None
+        return body if abs(body.aspect / hands.aspect - 1) <= ASPECT_CHANGE else None
+
+    def _in_context(self, output: EngineOutput) -> EngineOutput:
+        """Os mesmos gestos fazem o que cabe no aplicativo em primeiro plano."""
+        # Sempre passa pelo mapa, mesmo sem comandos: passos e petelecos dependem do tempo.
+        mapped = self._mapper.map(tuple(output.commands), self._scene(), time.perf_counter())
+        return EngineOutput(output.state, mapped)
+
+    def _scene(self) -> Context:
+        if self._context is None or not self._big_config.context:
+            return Context()
+        return self._context.latest()
+
+    def _label(self, label: str) -> str:
+        scene = self._scene()
+        if scene.editing and scene.scene is not Scene.VIDEO:
+            return DICTATION_LABELS.get(label, label)
+        return label
+
+    def _advance(self, hands: HandFrame) -> EngineOutput:
+        """Gestos grandes têm preferência; sem eles, o quadro segue para o motor fino."""
+        state = self._snapshot.state
+        if state.mode in (Mode.IDLE, Mode.ARMING) and self._idle_seconds() < TYPING_PAUSE:
+            # Mãos no teclado ou no mouse: quem está usando o PC de verdade tem a vez.
+            self._engine.reset()
+            self._big.update(HandFrame(hands.seq, hands.t, hands.aspect), None, Mode.IDLE, None)
+            return EngineOutput(EngineState())
+        body = self._body_for(hands)
+        self._hands_t, self._starved = hands.t, False
+        # O cursor exibido difere do calculado depois de um clique corrigido pelo ímã.
+        cursor = getattr(self._desktop, "cursor", None) or state.cursor
+        big = self._big.update(hands, body, state.mode, cursor)
+        self._publish(paused=big.paused, side=big.side, label=self._label(big.label))
+        if not (big.capture or big.paused):
+            self._captured = False
+            output = self._engine.process(hands)
+            return EngineOutput(output.state, (*big.commands, *output.commands))
+        released: tuple[Command, ...] = ()
+        if not self._captured:
+            # O motor fino pode estar segurando algo; solta antes do gesto grande começar.
+            self._captured = True
+            self._engine.reset()
+            released = (ReleaseAll(),)
+        return EngineOutput(EngineState(), (*released, *big.commands))
 
     def _watch(self) -> None:
         """Inferência travada não pode deixar um botão pressionado."""

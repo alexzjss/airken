@@ -1,0 +1,374 @@
+"""Rosto e corpo (MediaPipe) numa thread própria, poucas vezes por segundo.
+
+Fica fora do caminho das mãos: quem captura só entrega o quadro mais novo (``submit``) e
+segue. Por padrão usa a CPU, para não disputar a GPU com o rastreador de mãos.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import cv2  # vem junto com o mediapipe
+import mediapipe as mp
+import numpy as np
+from mediapipe.tasks.python import BaseOptions
+from mediapipe.tasks.python import vision as mp_vision
+
+from airken.types import BodyFrame, Face, Frame
+from airken.vision import model
+
+log = logging.getLogger(__name__)
+
+_MAX_SIDE = 480  # lado maior da imagem entregue aos modelos
+_MAX_FAILURES = 3  # inferências seguidas com erro antes de desistir do modelo
+_HEAD_MAX_AGE_S = 1.0  # por quanto tempo a cabeça vista pelo corpo ainda orienta o recorte
+_NAMES = {"face": "do rosto", "pose": "do corpo"}
+
+Box = tuple[int, int, int, int]  # x0, y0, largura, altura em pixels
+
+
+class _Stop(Exception):
+    """Interrompe um download quando o app está fechando."""
+
+
+def head_angles(matrix) -> tuple[float, float, float]:
+    """(yaw, pitch, roll) em graus, nos sinais de ``Face``, da matriz facial do MediaPipe.
+
+    A matriz usa x para a direita da imagem sem espelhar (esquerda do usuário), y para cima e
+    z saindo do rosto em direção à câmera; daí os sinais trocados em x.
+    """
+    rotation = np.asarray(matrix, dtype=np.float64)[:3, :3]
+    rotation = rotation / np.linalg.norm(rotation, axis=0)  # a matriz traz escala
+    up, forward = rotation[:, 1], rotation[:, 2]
+    yaw = math.degrees(math.atan2(-forward[0], forward[2]))
+    pitch = math.degrees(math.asin(max(-1.0, min(1.0, forward[1]))))
+    roll = math.degrees(math.atan2(-up[0], up[1]))
+    return yaw, pitch, roll
+
+
+def to_face(landmarks, matrix, box: Box, width: int, height: int) -> Face:
+    """Converte o resultado obtido num recorte para o quadro inteiro, já espelhado."""
+    points = np.array([(p.x, p.y) for p in landmarks], dtype=np.float64)
+    low, high = points.min(axis=0), points.max(axis=0)
+    center = (low + high) / 2
+    x0, y0, w, h = box
+    yaw, pitch, roll = head_angles(matrix)
+    return Face(
+        yaw=yaw,
+        pitch=pitch,
+        roll=roll,
+        x=float(1.0 - (x0 + center[0] * w) / width),
+        y=float((y0 + center[1] * h) / height),
+        size=float((high[1] - low[1]) * h / height),
+    )
+
+
+def to_pose(landmarks) -> np.ndarray:
+    """(33, 3): x espelhado, y, visibilidade. Sem espelhar na entrada, 11 é o ombro esquerdo."""
+    return np.array([(1.0 - p.x, p.y, p.visibility or 0.0) for p in landmarks], dtype=np.float32)
+
+
+def head_from_pose(pose: np.ndarray, width: int, height: int) -> tuple[float, float, float] | None:
+    """(x, y, altura aproximada do rosto) em pixels do quadro sem espelhar."""
+    if pose[0, 2] < 0.5:  # nariz
+        return None
+    scale = np.array([width, height])
+    pixels = pose[:, :2] * scale
+    size = 1.5 * float(np.linalg.norm(pixels[7] - pixels[8]))  # orelha a orelha
+    if min(pose[11, 2], pose[12, 2]) >= 0.5:
+        size = max(size, 0.5 * float(np.linalg.norm(pixels[11] - pixels[12])))
+    return float(width - pixels[0, 0]), float(pixels[0, 1]), size
+
+
+def face_box(head: tuple[float, float, float] | None, current: Box, width: int, height: int) -> Box:
+    """Recorte para o modelo de rosto.
+
+    O detector de rosto do MediaPipe só acha rostos grandes (cerca de 1/8 do lado maior), então
+    quem está longe precisa de um recorte em volta da cabeça. O recorte anterior é mantido
+    enquanto servir, porque o modo VIDEO rastreia em coordenadas da imagem recebida.
+    """
+    full = (0, 0, width, height)
+    if head is None:
+        return full
+    x, y, size = head
+    side = max(int(3.2 * size), 160)
+    if side >= min(width, height):
+        return full
+    x0, y0, w, h = current
+    if (
+        current != full
+        and abs(x - x0 - w / 2) < 0.2 * w
+        and abs(y - y0 - h / 2) < 0.2 * h
+        and 0.2 * h < size < 0.45 * h
+    ):
+        return current
+    left = min(max(int(x - side / 2), 0), width - side)
+    top = min(max(int(y - side / 2), 0), height - side)
+    return (left, top, side, side)
+
+
+def _downscale(image: np.ndarray) -> np.ndarray:
+    height, width = image.shape[:2]
+    scale = _MAX_SIDE / max(height, width)
+    if scale >= 1:
+        return np.ascontiguousarray(image)
+    size = (round(width * scale), round(height * scale))
+    return cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+
+
+def _lower_priority() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetCurrentThread.restype = wintypes.HANDLE
+        kernel32.SetThreadPriority.argtypes = (wintypes.HANDLE, ctypes.c_int)
+        kernel32.SetThreadPriority(kernel32.GetCurrentThread(), -1)  # BELOW_NORMAL
+    except Exception as error:  # só uma otimização: nunca impede o rastreio
+        log.debug("Não foi possível baixar a prioridade: %s", error)
+
+
+class BodyTracker:
+    def __init__(
+        self, face: bool = True, pose: bool = True, rate_hz: float = 10, delegate: str = "cpu"
+    ) -> None:
+        self.error = ""  # última falha, pronta para mostrar; nunca vira exceção para fora
+        self._period = 1.0 / max(rate_hz, 0.1)
+        self._delegate = delegate.lower()
+        self._enabled = {"face": bool(face), "pose": bool(pose)}
+        self._generation = 0  # descarta resultados calculados antes de um set_enabled
+        self._pending: Frame | None = None
+        self._latest: BodyFrame | None = None
+        self._condition = threading.Condition()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        # Daqui para baixo, só a thread de trabalho mexe (exceto set_enabled ao limpar falhas).
+        self._landmarkers: dict[str, object] = {}
+        self._failed: set[str] = set()
+        self._failures = {"face": 0, "pose": 0}
+        self._last_ms = 0
+        self._shape: tuple[int, int] | None = None
+        self._reset_face_search()
+
+    def start(self) -> None:
+        if self._thread is None and not self._stop.is_set():
+            self._thread = threading.Thread(target=self._run, name="airken-body", daemon=True)
+            self._thread.start()
+
+    def submit(self, frame: Frame) -> None:
+        with self._condition:
+            self._pending = frame
+            self._condition.notify()
+
+    def latest(self) -> BodyFrame | None:
+        return self._latest
+
+    def set_enabled(self, face: bool, pose: bool) -> None:
+        with self._condition:
+            wanted = {"face": bool(face), "pose": bool(pose)}
+            if wanted == self._enabled:
+                return
+            # Ligar de novo é o jeito de tentar outra vez depois de uma falha.
+            for name in wanted:
+                if wanted[name] and not self._enabled[name]:
+                    self._failed.discard(name)
+                    self._failures[name] = 0
+                    self.error = ""
+            self._enabled = wanted
+            self._generation += 1
+            self._latest = None
+            self._condition.notify()
+
+    def close(self) -> None:
+        self._stop.set()
+        with self._condition:
+            self._condition.notify_all()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        self._latest = None
+
+    # --- thread de trabalho ---
+
+    def _run(self) -> None:
+        _lower_priority()
+        due = 0.0
+        try:
+            while not self._stop.is_set():
+                with self._condition:
+                    active = any(on and n not in self._failed for n, on in self._enabled.items())
+                    wait = due - time.monotonic()
+                    if not active or self._pending is None or wait > 0:
+                        self._condition.wait(wait if wait > 0 else None)
+                        continue
+                    frame, self._pending = self._pending, None
+                    enabled, generation = dict(self._enabled), self._generation
+                due = time.monotonic() + self._period
+                try:
+                    self._tick(frame, enabled, generation)
+                except _Stop:
+                    break
+                except Exception as error:
+                    log.exception("Falha no rastreio de rosto e corpo")
+                    self.error = f"Falha no rastreio de rosto e corpo: {error}"
+        finally:
+            for name in list(self._landmarkers):
+                self._discard(name)
+
+    def _tick(self, frame: Frame, enabled: dict[str, bool], generation: int) -> None:
+        height, width = frame.image.shape[:2]
+        if (height, width) != self._shape:  # celular girado: recortes antigos não valem
+            self._shape = (height, width)
+            self._reset_face_search()
+        names = [n for n in ("face", "pose") if enabled[n] and self._ready(n)]
+        face, pose = None, None
+        for index, name in enumerate(names):
+            # Espaça os modelos para não ocupar a CPU numa rajada só.
+            if index and self._stop.wait(self._period / 2):
+                raise _Stop
+            try:
+                if name == "face":
+                    face = self._face(frame)
+                else:
+                    pose = self._pose(frame)
+                self._failures[name] = 0
+            except Exception as error:
+                self._failures[name] += 1
+                log.warning("Falha no rastreio %s: %s", _NAMES[name], error)
+                if self._failures[name] >= _MAX_FAILURES:
+                    self._fail(name, error)
+        if not names:
+            return
+        with self._condition:
+            if generation == self._generation and not self._stop.is_set():
+                self._latest = BodyFrame(
+                    t=frame.t_recv, aspect=width / height, face=face, pose=pose
+                )
+
+    def _ready(self, name: str) -> bool:
+        if name in self._failed:
+            return False
+        if name not in self._landmarkers:
+            try:
+                self._landmarkers[name] = self._create(name)
+            except _Stop:
+                raise
+            except model.ModelError as error:
+                self._fail(name, error, str(error))
+                return False
+            except Exception as error:
+                self._fail(name, error)
+                return False
+        return True
+
+    def _fail(self, name: str, error: Exception, message: str = "") -> None:
+        self._failed.add(name)
+        self._discard(name)
+        self.error = message or f"O rastreio {_NAMES[name]} falhou: {error}"
+        log.warning("%s", self.error)
+
+    def _discard(self, name: str) -> None:
+        landmarker = self._landmarkers.pop(name, None)
+        if landmarker is not None:
+            try:
+                landmarker.close()
+            except Exception as error:
+                log.debug("Erro ao fechar o rastreador %s: %s", _NAMES[name], error)
+
+    def _abort_if_closing(self, _progress: float) -> None:
+        if self._stop.is_set():
+            raise _Stop
+
+    def _create(self, name: str):
+        ensure: Callable[..., Path]
+        ensure = model.ensure_face_model if name == "face" else model.ensure_pose_model
+        # Em memória: o carregador nativo falha com caminhos acentuados no Windows.
+        data = ensure(self._abort_if_closing).read_bytes()
+
+        def build(delegate):
+            base = BaseOptions(model_asset_buffer=data, delegate=delegate)
+            if name == "face":
+                return mp_vision.FaceLandmarker.create_from_options(
+                    mp_vision.FaceLandmarkerOptions(
+                        base_options=base,
+                        running_mode=mp_vision.RunningMode.VIDEO,
+                        output_facial_transformation_matrixes=True,
+                    )
+                )
+            return mp_vision.PoseLandmarker.create_from_options(
+                mp_vision.PoseLandmarkerOptions(
+                    base_options=base, running_mode=mp_vision.RunningMode.VIDEO
+                )
+            )
+
+        if self._delegate != "cpu":
+            try:
+                return build(BaseOptions.Delegate.GPU)
+            except Exception as error:
+                log.info("GPU indisponível para o rastreio %s: %s", _NAMES[name], error)
+        return build(BaseOptions.Delegate.CPU)
+
+    def _detect(self, name: str, image: np.ndarray, t: float):
+        # O modo VIDEO exige carimbos estritamente crescentes.
+        self._last_ms = max(int(t * 1000), self._last_ms + 1)
+        data = _downscale(image)
+        return self._landmarkers[name].detect_for_video(
+            mp.Image(image_format=mp.ImageFormat.SRGB, data=data), self._last_ms
+        )
+
+    def _reset_face_search(self) -> None:
+        self._face_head: tuple[float, float, float] | None = None  # do último rosto achado
+        self._pose_head: tuple[float, tuple[float, float, float]] | None = None
+        self._box: Box | None = None
+        self._misses = 0
+
+    def _face(self, frame: Frame) -> Face | None:
+        height, width = frame.image.shape[:2]
+        current = self._box or (0, 0, width, height)
+        head = self._face_head
+        if head is None and self._pose_head and frame.t_recv - self._pose_head[0] < _HEAD_MAX_AGE_S:
+            head = self._pose_head[1]
+        if head is not None:
+            box = face_box(head, current, width, height)
+        elif self._misses % 4 >= 2:  # sem pista: tenta também o miolo da imagem
+            side = int(0.6 * min(width, height))
+            box = ((width - side) // 2, (height - side) // 2, side, side)
+        else:
+            box = (0, 0, width, height)
+        self._box = box
+        x0, y0, w, h = box
+        result = self._detect("face", frame.image[y0 : y0 + h, x0 : x0 + w], frame.t_recv)
+        if not result.face_landmarks or not result.facial_transformation_matrixes:
+            self._misses += 1
+            # Um erro só costuma ser o rastreio se reajustando ao recorte novo.
+            if self._misses >= 2:
+                self._face_head = None
+            return None
+        face = to_face(
+            result.face_landmarks[0],
+            result.facial_transformation_matrixes[0],
+            box,
+            width,
+            height,
+        )
+        self._misses = 0
+        self._face_head = ((1.0 - face.x) * width, face.y * height, face.size * height)
+        return face
+
+    def _pose(self, frame: Frame) -> np.ndarray | None:
+        height, width = frame.image.shape[:2]
+        result = self._detect("pose", frame.image, frame.t_recv)
+        if not result.pose_landmarks:
+            return None
+        pose = to_pose(result.pose_landmarks[0])
+        if head := head_from_pose(pose, width, height):
+            self._pose_head = (frame.t_recv, head)
+        return pose

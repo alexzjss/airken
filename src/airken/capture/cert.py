@@ -17,7 +17,9 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from airken.config import data_dir
 
-VALIDITY = datetime.timedelta(days=397)  # teto aceito pelo iOS
+# Cada renovação obriga a aceitar o aviso de novo. O iOS aceita até 825 dias em certificado
+# confiado pelo usuário (o limite de 397 vale só para autoridades que já vêm no aparelho).
+VALIDITY = datetime.timedelta(days=820)
 RENEW_BEFORE = datetime.timedelta(days=30)
 
 
@@ -48,7 +50,7 @@ def _is_usable(cert_path: Path, key_path: Path, required: Sequence[str]) -> bool
         return False
 
 
-def _write_private(path: Path, data: bytes) -> None:
+def write_private(path: Path, data: bytes) -> None:
     temp = path.with_suffix(".tmp")
     temp.unlink(missing_ok=True)
     # Cria já restrito. No Windows o modo é ignorado: vale a ACL do %LOCALAPPDATA%.
@@ -56,6 +58,16 @@ def _write_private(path: Path, data: bytes) -> None:
     with os.fdopen(fd, "wb") as file:
         file.write(data)
     temp.replace(path)
+
+
+def _previous_ips(cert_path: Path) -> list[str]:
+    """IPs do certificado anterior: voltar a uma rede conhecida não pede certificado novo."""
+    try:
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except (OSError, ValueError, x509.ExtensionNotFound):
+        return []
+    return [str(ip) for ip in san.get_values_for_type(x509.IPAddress)][:8]
 
 
 def ensure_certificate(
@@ -72,7 +84,9 @@ def ensure_certificate(
     if _is_usable(cert_path, key_path, required):
         return cert_path, key_path
 
-    hosts = [*required, *extra, "127.0.0.1", "localhost", socket.gethostname()]
+    name = socket.gethostname()
+    mdns = f"{name.split('.')[0]}.local"  # permite usar o nome no lugar do IP (config host)
+    hosts = [*required, *extra, *_previous_ips(cert_path), "127.0.0.1", "localhost", name, mdns]
     names = []
     for host in dict.fromkeys(hosts):
         try:
@@ -110,7 +124,7 @@ def ensure_certificate(
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
         .sign(key, hashes.SHA256())
     )
-    _write_private(
+    write_private(
         key_path,
         key.private_bytes(
             serialization.Encoding.PEM,

@@ -14,6 +14,8 @@ from typing import Any
 from airken.desktop import api as w
 from airken.desktop._structs import (
     INPUT,
+    KEYBDINPUT,
+    MINMAXINFO,
     MONITORINFOEXW,
     MOUSEINPUT,
     MSG,
@@ -22,7 +24,7 @@ from airken.desktop._structs import (
     TOKEN_MANDATORY_LABEL,
     WINDOWPLACEMENT,
 )
-from airken.desktop.api import Monitor, MouseEvent, Rect, Show, WindowInfo
+from airken.desktop.api import KeyEvent, Monitor, MouseEvent, Rect, Show, WindowInfo
 
 if sys.platform != "win32":
     raise ImportError("airken.desktop.win32 só funciona no Windows")
@@ -50,6 +52,7 @@ def _bind(dll: ctypes.WinDLL, name: str, restype: Any, *argtypes: Any) -> Any:
 
 
 SendInput = _bind(user32, "SendInput", UINT, UINT, POINTER(INPUT), c_int)
+GetCursorPos = _bind(user32, "GetCursorPos", BOOL, POINTER(POINT))
 GetSystemMetrics = _bind(user32, "GetSystemMetrics", c_int, c_int)
 EnumDisplayMonitors = _bind(
     user32, "EnumDisplayMonitors", BOOL, HANDLE, POINTER(RECT), MONITORENUMPROC, c_ssize_t
@@ -122,6 +125,7 @@ except AttributeError:
 DPI_PER_MONITOR_V2 = HANDLE(-4)
 
 SM_SWAPBUTTON = 23
+SM_CXMINTRACK, SM_CYMINTRACK = 34, 35
 MONITORINFOF_PRIMARY = 1
 MONITOR_DEFAULTTONEAREST = 2
 
@@ -141,6 +145,7 @@ WPF_RESTORETOMAXIMIZED = 0x0002
 WPF_ASYNCWINDOWPLACEMENT = 0x0004
 
 WM_QUIT = 0x0012
+WM_GETMINMAXINFO = 0x0024
 WM_NCHITTEST = 0x0084
 WM_SYSCOMMAND = 0x0112
 WM_HOTKEY = 0x0312
@@ -154,6 +159,23 @@ ERROR_ACCESS_DENIED = 5
 ERROR_HOTKEY_ALREADY_REGISTERED = 1409
 MOD_NOREPEAT = 0x4000
 HOTKEY_ID = 1
+
+INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
+KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_KEYUP = 0x0002
+# Sem a marca de estendida, setas e Page Up/Down seriam as do teclado numérico
+EXTENDED_KEYS = frozenset(
+    {
+        w.VK_PRIOR,
+        w.VK_NEXT,
+        w.VK_LEFT,
+        w.VK_RIGHT,
+        w.VK_LWIN,
+        w.VK_VOLUME_DOWN,
+        w.VK_VOLUME_UP,
+        w.VK_MEDIA_PLAY_PAUSE,
+    }
+)
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 TOKEN_QUERY = 0x0008
@@ -273,13 +295,24 @@ class CtypesApi:
         EnumDisplayMonitors(None, None, callback, 0)
         return sorted(found, key=lambda m: (not m.primary, m.rect.left, m.rect.top))
 
-    def send_mouse(self, events: Sequence[MouseEvent]) -> bool:
+    def cursor(self) -> tuple[int, int] | None:
+        point = POINT()
+        return (point.x, point.y) if GetCursorPos(byref(point)) else None
+
+    def send_input(self, events: Sequence[MouseEvent | KeyEvent]) -> bool:
         # SendInput fala do botão físico; com os botões trocados, "esquerdo" seria o de menu
         swapped = bool(GetSystemMetrics(SM_SWAPBUTTON))
         inputs = (INPUT * len(events))()
         for target, event in zip(inputs, events, strict=True):
+            if isinstance(event, KeyEvent):
+                flags = 0 if event.down else KEYEVENTF_KEYUP
+                if event.key in EXTENDED_KEYS:
+                    flags |= KEYEVENTF_EXTENDEDKEY
+                target.type = INPUT_KEYBOARD
+                target.ki = KEYBDINPUT(event.key, 0, flags, 0, 0)
+                continue
             flags = _SWAPPED.get(event.flags, event.flags) if swapped else event.flags
-            target.type = 0  # INPUT_MOUSE
+            target.type = INPUT_MOUSE
             target.mi = MOUSEINPUT(event.dx, event.dy, event.data & 0xFFFFFFFF, flags, 0, 0)
         return SendInput(len(events), inputs, sizeof(INPUT)) == len(events)
 
@@ -382,13 +415,31 @@ class CtypesApi:
         finally:
             CloseHandle(process)
 
+    def foreground(self) -> int:
+        return GetForegroundWindow() or 0
+
+    def min_size(self, hwnd: int) -> tuple[int, int]:
+        info = MINMAXINFO()
+        info.ptMinTrackSize = POINT(
+            GetSystemMetrics(SM_CXMINTRACK), GetSystemMetrics(SM_CYMINTRACK)
+        )
+        info.ptMaxTrackSize = POINT(32767, 32767)
+        address, result = ctypes.addressof(info), c_size_t()
+        # O Windows copia a estrutura entre os processos, por ser uma mensagem do sistema
+        flags = SMTO_ABORTIFHUNG | SMTO_BLOCK
+        if not SendMessageTimeoutW(
+            hwnd, WM_GETMINMAXINFO, 0, address, flags, HIT_TEST_MS, byref(result)
+        ):
+            return 0, 0
+        return info.ptMinTrackSize.x, info.ptMinTrackSize.y
+
     # --- Ações sobre janelas ---
 
     def activate(self, hwnd: int) -> None:
         if GetForegroundWindow() == hwnd:
             return
         # O Windows só deixa trocar o foco quem gerou a última entrada; esta, vazia, basta
-        self.send_mouse([MouseEvent(0)])
+        self.send_input([MouseEvent(0)])
         if not SetForegroundWindow(hwnd):
             flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
             SetWindowPos(hwnd, None, 0, 0, 0, 0, flags)  # None = HWND_TOP
@@ -397,6 +448,10 @@ class CtypesApi:
         # Assíncrono: uma janela lenta não pode segurar a thread dos gestos
         flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
         return bool(SetWindowPos(hwnd, None, x, y, 0, 0, flags))
+
+    def resize_window(self, hwnd: int, rect: Rect) -> bool:
+        flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+        return bool(SetWindowPos(hwnd, None, rect.left, rect.top, rect.width, rect.height, flags))
 
     def set_placement(
         self, hwnd: int, show: Show, normal: Rect, *, restore_to_maximized: bool = False

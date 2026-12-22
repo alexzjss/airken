@@ -6,6 +6,7 @@ recompor uma tela 4K translúcida inteira a cada quadro custaria caro.
 
 from __future__ import annotations
 
+import math
 import sys
 import time
 
@@ -13,7 +14,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QRegion, QScreen
 from PySide6.QtWidgets import QWidget
 
-from airken.types import EngineState, Mode
+from airken.types import EngineState, Mode, Target
 
 from . import theme
 
@@ -29,6 +30,11 @@ RIPPLE = 0.24  # s: confirmação do clique solto
 FLASH_HOLD = 1.3
 FLASH_FADE = 0.25
 CURSOR_EXTENT = 52  # raio que contém qualquer desenho em volta do cursor
+HIGHLIGHT = 0.1  # s: entrada, saída e troca do alvo previsto
+HIGHLIGHT_PAD = 4  # o contorno fica fora do elemento, para não cobrir o texto
+HIGHLIGHT_REACH = 240  # px: além disso o contorno não desliza, aparece no alvo novo
+PINCH_SMOOTHING = 0.035  # s: constante de tempo do fechamento do retículo
+RECORD_CENTER_Y = 12
 
 
 def apply_win32_styles(hwnd: int, user32=None) -> None:
@@ -73,6 +79,13 @@ class Overlay(QWidget):
         self._mode_since = 0.0
         self._ripple: tuple[float, QPointF] | None = None
         self._flash: tuple[float, str] | None = None
+        self._recording = False
+        self._paused = False
+        self._target: Target | None = None
+        # (início, retângulo de, retângulo para, opacidade de, opacidade para)
+        self._highlight: tuple[float, QRectF, QRectF, float, float] | None = None
+        self._pinch = 0.0  # pinça desenhada: segue a medida sem saltar
+        self._pinch_at = 0.0
         self._painted = QRegion()
         self.last_dirty = QRegion()
         self._timer = QTimer(self)
@@ -101,6 +114,10 @@ class Overlay(QWidget):
             return
         previous = self._state
         now = time.perf_counter()
+        if previous.mode is Mode.IDLE:
+            self._pinch, self._pinch_at = state.pinch, now
+        if state.mode is Mode.IDLE and previous.mode is not Mode.IDLE:
+            self.update_target(None)  # sem controle não há alvo, mesmo se ninguém avisar
         if state.mode != previous.mode:
             self._mode_since = now
             released = previous.mode is Mode.PINCHING and state.mode is Mode.POINTING
@@ -109,7 +126,40 @@ class Overlay(QWidget):
             if state.mode is not Mode.IDLE or self._ripple:
                 self._timer.start()
         self._state = state
+        self._follow_pinch(now)
         self._invalidate()
+
+    def update_target(self, target: Target | None) -> None:
+        """Realça o elemento que o cursor deve atingir; None apaga."""
+        if target == self._target:
+            return
+        self._target = target
+        now = time.perf_counter()
+        current = self._highlight_now(now)
+        if target is None:
+            if current is None:
+                return
+            rect, alpha = current
+            self._highlight = (now, rect, rect, alpha, 0.0)
+        else:
+            to = self._target_rect(target)
+            if current is not None and _distance(current[0], to) < HIGHLIGHT_REACH:
+                start, alpha = current
+            else:
+                start, alpha = to.adjusted(-5, -5, 5, 5), 0.0  # assenta sobre o alvo
+            self._highlight = (now, start, to, alpha, 1.0)
+        self._timer.start()
+        self._invalidate()
+
+    def set_recording(self, active: bool) -> None:
+        if active != self._recording:
+            self._recording = active
+            self._invalidate()
+
+    def set_paused(self, paused: bool) -> None:
+        if paused != self._paused:
+            self._paused = paused
+            self._invalidate()
 
     def flash(self, text: str) -> None:
         self._flash = (time.perf_counter(), text)
@@ -131,6 +181,48 @@ class Overlay(QWidget):
     def _to_widget(self, cursor: tuple[float, float]) -> QPointF:
         area = self._screen.geometry()
         return QPointF(cursor[0] * area.width(), cursor[1] * area.height())
+
+    def _target_rect(self, target: Target) -> QRectF:
+        top_left = self._to_widget((target.x0, target.y0))
+        bottom_right = self._to_widget((target.x1, target.y1))
+        p = HIGHLIGHT_PAD
+        rect = QRectF(top_left, bottom_right).adjusted(-p, -p, p, p)
+        # Alvo encostado na borda (abas, barra de tarefas): o contorno continua visível.
+        return rect.intersected(QRectF(2, 2, self.width() - 4, self.height() - 4))
+
+    def _highlight_now(self, now: float) -> tuple[QRectF, float] | None:
+        if self._highlight is None:
+            return None
+        start, a, b, alpha_a, alpha_b = self._highlight
+        t = min(max((now - start) / HIGHLIGHT, 0.0), 1.0)
+        eased = 1 - (1 - t) ** 3
+        alpha = alpha_a + (alpha_b - alpha_a) * eased
+        if alpha <= 0.001 and alpha_b == 0:
+            return None
+
+        def mix(x: float, y: float) -> float:
+            return x + (y - x) * eased
+
+        rect = QRectF(
+            mix(a.x(), b.x()),
+            mix(a.y(), b.y()),
+            mix(a.width(), b.width()),
+            mix(a.height(), b.height()),
+        )
+        return rect, alpha
+
+    def _highlight_moving(self, now: float) -> bool:
+        return self._highlight is not None and now - self._highlight[0] < HIGHLIGHT
+
+    def _follow_pinch(self, now: float) -> None:
+        dt = max(now - self._pinch_at, 0.0)
+        self._pinch_at = now
+        self._pinch += (self._state.pinch - self._pinch) * (1 - math.exp(-dt / PINCH_SMOOTHING))
+        if not self._pinch_settled():
+            self._timer.start()
+
+    def _pinch_settled(self) -> bool:
+        return self._state.mode is not Mode.POINTING or abs(self._state.pinch - self._pinch) < 0.02
 
     def _anchor(self) -> QPointF:
         if self._state.cursor is None:
@@ -171,10 +263,16 @@ class Overlay(QWidget):
         y = below if below + 24 < self.height() else anchor.y() - 66
         return self._pill_rect(text, QPointF(anchor.x(), y))
 
+    def _paused_rect(self) -> QRectF | None:
+        if not self._paused:
+            return None
+        return self._pill_rect("Pausado", QPointF(self.width() / 2, 52))
+
     def _flash_rect(self) -> QRectF | None:
         if self._flash is None:
             return None
-        return self._pill_rect(self._flash[1], QPointF(self.width() / 2, 52))
+        y = 92 if self._paused else 52  # avisos ficam abaixo de "Pausado"
+        return self._pill_rect(self._flash[1], QPointF(self.width() / 2, y))
 
     def _region(self) -> QRegion:
         region = QRegion()
@@ -186,9 +284,21 @@ class Overlay(QWidget):
         if self._state.mode is not Mode.IDLE:
             if self._state.cursor is not None or self._state.mode is Mode.ARMING:
                 region += around(self._anchor())
+        highlight = self._highlight_now(time.perf_counter())
+        if highlight is not None:
+            # Só a moldura: o miolo do elemento nunca é repintado, por maior que ele seja.
+            rect = highlight[0]
+            ring = QRegion(rect.adjusted(-5, -5, 5, 5).toAlignedRect())
+            inner = rect.adjusted(9, 9, -9, -9)
+            if inner.width() > 0 and inner.height() > 0:
+                ring -= QRegion(inner.toRect())
+            region += ring
+        if self._recording:
+            x = self.width() / 2
+            region += QRectF(x - 10, RECORD_CENTER_Y - 10, 20, 20).toAlignedRect()
         if self._ripple:
             region += around(self._ripple[1])
-        for rect in (self._label_rect(), self._flash_rect()):
+        for rect in (self._label_rect(), self._paused_rect(), self._flash_rect()):
             if rect is not None:
                 region += rect.toAlignedRect().adjusted(-4, -4, 4, 4)
         return region
@@ -205,8 +315,11 @@ class Overlay(QWidget):
     def _animating_state(self) -> bool:
         now = time.perf_counter()
         return (
-            self._state.mode is not Mode.IDLE and now - self._mode_since < TRANSITION
-        ) or self._ripple is not None
+            (self._state.mode is not Mode.IDLE and now - self._mode_since < TRANSITION)
+            or self._ripple is not None
+            or self._highlight_moving(now)
+            or not self._pinch_settled()
+        )
 
     def _tick(self) -> None:
         now = time.perf_counter()
@@ -216,6 +329,9 @@ class Overlay(QWidget):
             self._flash = None
         # Pelo timer de espera, não pela idade: ele pode disparar um pouco antes da hora.
         fading = self._flash is not None and not self._flash_wait.isActive()
+        self._follow_pinch(now)
+        if self._highlight and self._target is None and not self._highlight_moving(now):
+            self._highlight = None
         self._invalidate()
         if not fading and not self._animating_state():
             self._timer.stop()
@@ -232,6 +348,14 @@ class Overlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         now = time.perf_counter()
         mode = self._state.mode
+        highlight = self._highlight_now(now)
+        if highlight is not None:
+            _highlight(painter, *highlight)
+        if self._recording:
+            _record_dot(painter, QPointF(self.width() / 2, RECORD_CENTER_Y))
+        paused = self._paused_rect()
+        if paused is not None:
+            _pill(painter, paused, "Pausado", theme.WARN)
         if mode is not Mode.IDLE and (self._state.cursor is not None or mode is Mode.ARMING):
             intro = min((now - self._mode_since) / TRANSITION, 1.0)
             eased = 1 - (1 - intro) ** 3
@@ -264,7 +388,7 @@ class Overlay(QWidget):
         origin = QPointF(0, 0)
         match state.mode:
             case Mode.POINTING:
-                pinch = min(max(state.pinch, 0.0), 1.0)
+                pinch = min(max(self._pinch, 0.0), 1.0)
                 radius = 30 - 8 * pinch
                 span = 46 + 44 * pinch  # aos 90 graus os quatro arcos fecham o anel
                 for middle in (0, 90, 180, 270):
@@ -321,6 +445,25 @@ def _arc(painter, radius: float, start: float, span: float, hex_code, width) -> 
     _stroke(
         painter, lambda: painter.drawArc(rect, int(start * 16), int(span * 16)), hex_code, width
     )
+
+
+def _distance(a: QRectF, b: QRectF) -> float:
+    return math.hypot(a.center().x() - b.center().x(), a.center().y() - b.center().y())
+
+
+def _highlight(painter: QPainter, rect: QRectF, alpha: float) -> None:
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    radius = min(9.0, rect.height() / 2)
+    halo = _pen("#05070a", 4, int(90 * alpha))
+    for pen in (halo, _pen(theme.ACCENT, 1.8, int(235 * alpha))):
+        painter.setPen(pen)
+        painter.drawRoundedRect(rect, radius, radius)
+
+
+def _record_dot(painter: QPainter, center: QPointF) -> None:
+    painter.setPen(QPen(theme.color("#05070a", 150), 2))
+    painter.setBrush(theme.color(theme.RECORD))
+    painter.drawEllipse(center, 5.5, 5.5)
 
 
 def _chevron(painter, x: float, y: float, dx: int, dy: int, hex_code: str) -> None:

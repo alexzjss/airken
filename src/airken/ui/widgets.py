@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import qrcode
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QImage, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
@@ -79,32 +79,46 @@ class QrView(QWidget):
 
 
 class PreviewView(QWidget):
-    """Imagem espelhada da câmera com a zona calibrada e os pontos da mão."""
+    """Imagem espelhada da câmera com os pontos da mão."""
 
-    def __init__(self, gestures) -> None:
+    aspect_changed = Signal()  # o celular foi girado: a página se rearruma
+
+    def __init__(self) -> None:
         super().__init__()
-        self._gestures = gestures
         self._image: QImage | None = None
         self.hand_frame: HandFrame | None = None
         self.badge = ""  # estado do motor, no canto
-        self.setMinimumSize(320, 220)
+        self.setMinimumSize(120, 120)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAccessibleName("Prévia espelhada da câmera")
 
     def set_frame(self, image: np.ndarray, hand_frame: HandFrame | None) -> None:
         mirrored = np.ascontiguousarray(image[:, ::-1])
         height, width = mirrored.shape[:2]
+        before = self.aspect
         # copy(): o QImage não pode depender da memória do array
         self._image = QImage(
             mirrored.data, width, height, width * 3, QImage.Format.Format_RGB888
         ).copy()
         self.hand_frame = hand_frame
+        if abs(self.aspect - before) > 0.01:
+            self.aspect_changed.emit()
         self.update()
 
     def clear(self) -> None:
+        before = self.aspect
         self._image = None
         self.hand_frame = None
+        if abs(self.aspect - before) > 0.01:
+            self.aspect_changed.emit()
         self.update()
+
+    @property
+    def aspect(self) -> float:
+        """Largura / altura do vídeo; 16:9 até o primeiro quadro."""
+        if self._image is None:
+            return 16 / 9
+        return self._image.width() / self._image.height()
 
     @property
     def image(self) -> QImage | None:
@@ -133,13 +147,6 @@ class PreviewView(QWidget):
 
         def at(x: float, y: float) -> QPointF:
             return QPointF(rect.x() + x * rect.width(), rect.y() + y * rect.height())
-
-        zone = self._gestures
-        area = QRectF(at(zone.zone_x0, zone.zone_y0), at(zone.zone_x1, zone.zone_y1))
-        painter.setBrush(theme.color(theme.ACCENT, 16))
-        painter.setPen(QPen(theme.color(theme.ACCENT, 220), 1.5, Qt.PenStyle.DashLine))
-        painter.drawRoundedRect(area, 6, 6)
-        self._chip(painter, area.topLeft() + QPointF(6, 6), "Zona de controle", theme.ACCENT)
 
         hands = self.hand_frame.hands if self.hand_frame else ()
         for hand in hands:
@@ -173,7 +180,10 @@ class PreviewView(QWidget):
     def _chip(self, painter: QPainter, origin: QPointF, text: str, hex_code: str) -> None:
         painter.setFont(theme.font(12, QFont.Weight.DemiBold))
         width = painter.fontMetrics().horizontalAdvance(text) + 20
-        rect = QRectF(origin.x(), origin.y(), width, 24)
+        area = self.image_rect()  # o rótulo nunca sai da imagem
+        x = min(max(origin.x(), area.left() + 4), max(area.right() - width - 4, area.left() + 4))
+        y = min(max(origin.y(), area.top() + 4), max(area.bottom() - 28, area.top() + 4))
+        rect = QRectF(x, y, width, 24)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(theme.color(theme.BG, 215))
         painter.drawRoundedRect(rect, 12, 12)
@@ -226,4 +236,61 @@ class Switch(QAbstractButton):
             text_rect,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
             "Controle LIGADO" if on else "Controle desligado",
+        )
+
+
+class OptionSwitch(QAbstractButton):
+    """Liga/desliga compacto, com título e uma linha de explicação."""
+
+    def __init__(self, title: str, help_text: str) -> None:
+        super().__init__()
+        self.title, self.help_text = title, help_text
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(title)
+        self.setAccessibleDescription(help_text)
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def _help_height(self, width: int) -> int:
+        metrics = QFontMetrics(theme.font(11))
+        flags = Qt.TextFlag.TextWordWrap
+        return metrics.boundingRect(0, 0, max(width - 52, 40), 1000, flags, self.help_text).height()
+
+    def heightForWidth(self, width: int) -> int:
+        return 26 + self._help_height(width)
+
+    def sizeHint(self) -> QSize:
+        return QSize(240, self.heightForWidth(240))
+
+    def hitButton(self, pos) -> bool:
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        if self.hasFocus():
+            painter.setPen(QPen(theme.color(theme.ACCENT), 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+        track = QRectF(self.width() - 40, 5, 36, 20)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.color(theme.ACCENT if on else theme.BORDER))
+        painter.drawRoundedRect(track, 10, 10)
+        painter.setBrush(theme.color(theme.TEXT if on else theme.MUTED))
+        painter.drawEllipse(QPointF(track.right() - 10 if on else track.left() + 10, 15), 7, 7)
+        painter.setFont(theme.font(13, QFont.Weight.DemiBold))
+        painter.setPen(theme.color(theme.TEXT))
+        painter.drawText(
+            QRectF(3, 4, self.width() - 52, 20), Qt.AlignmentFlag.AlignVCenter, self.title
+        )
+        painter.setFont(theme.font(11))
+        painter.setPen(theme.color(theme.MUTED))
+        painter.drawText(
+            QRectF(3, 24, self.width() - 52, self.height() - 24),
+            Qt.TextFlag.TextWordWrap,
+            self.help_text,
         )

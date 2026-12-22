@@ -6,29 +6,41 @@ import logging
 import signal
 import sys
 import time
+from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 
 from airken.config import Config, data_dir
-from airken.desktop import create_desktop, set_dpi_awareness
+from airken.desktop import create_desktop, cursor_position, set_dpi_awareness
+from airken.desktop.activity import seconds_since_input
+from airken.desktop.targets import create_target_source
 
 # Precisa vir antes do Qt criar qualquer janela.
 set_dpi_awareness()
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal  # noqa: E402
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal  # noqa: E402
+from PySide6.QtGui import QDesktopServices  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from airken.capture import CaptureServer  # noqa: E402
+from airken.context.watcher import create_context_watcher  # noqa: E402
 from airken.desktop.hotkey import EmergencyHotkey  # noqa: E402
+from airken.gestures.training import TrainingStatus  # noqa: E402
+from airken.output import OutputDriver  # noqa: E402
 from airken.pipeline import Pipeline, Snapshot  # noqa: E402
-from airken.types import CaptureStatus, FrameSlot  # noqa: E402
+from airken.session import SessionRecorder  # noqa: E402
+from airken.startup import set_start_with_windows  # noqa: E402
+from airken.types import CaptureStatus, EngineState, FrameSlot, Mode, Target  # noqa: E402
 from airken.ui.flash import FlashWindow  # noqa: E402
 from airken.ui.overlay import Overlay  # noqa: E402
 from airken.ui.panel import ControlPanel  # noqa: E402
-from airken.ui.screens import controlled_screen  # noqa: E402
+from airken.ui.screens import controlled_screen, ordered_screens  # noqa: E402
 from airken.ui.tray import Tray, make_icon  # noqa: E402
+from airken.vision.body import BodyTracker  # noqa: E402
 from airken.vision.latency import FlashLatencyMeter  # noqa: E402
 from airken.vision.model import ensure_model  # noqa: E402
 from airken.vision.tracker import HandTracker  # noqa: E402
+
+VK_F9 = 0x78
 
 log = logging.getLogger("airken")
 
@@ -43,20 +55,47 @@ class App(QObject):
     # Sinais trazem para a thread do Qt o que chega de outras threads.
     capture_status = Signal(object)
     emergency = Signal()
+    marked = Signal()
 
     def __init__(self, config: Config) -> None:
         super().__init__()
         self.config = config
         self.slot = FrameSlot()
-        self.desktop = create_desktop(config.desktop)
-        self.pipeline = Pipeline(self.slot, self._make_tracker, self.desktop, config.gestures)
+        self.recorder = SessionRecorder()
+        self.body = BodyTracker(face=config.big.head or config.big.body, pose=config.big.body)
+        # Nesta ordem: na primeira vez os dois geram os mesmos módulos do UI Automation.
+        self.targets = create_target_source(config.desktop)
+        self.context = create_context_watcher()
+        self.desktop = OutputDriver(create_desktop(config.desktop), config.assist, self.targets)
+        self.pipeline = Pipeline(
+            self.slot,
+            self._make_tracker,
+            self.desktop,
+            config.gestures,
+            self.recorder,
+            lambda: cursor_position(config.desktop),
+            config.big,
+            self.body,
+            self.context,
+            seconds_since_input,
+        )
         self.capture = CaptureServer(config.capture, self.slot, self.capture_status.emit)
         self.hotkey = EmergencyHotkey(self._on_hotkey)
+        # Só existe durante a gravação, para não tomar o F9 dos outros programas.
+        self.mark_hotkey: EmergencyHotkey | None = None
+        self._marks = 0
+        self._emergency_pending = False
+        # Depois de um F8 ou de desligar à mão, só a própria pessoa liga de novo.
+        self._may_autostart = True
+        self._autostart = False
 
         self.panel = ControlPanel(config)
         self.panel.setWindowIcon(make_icon(False))
         self.overlay = Overlay(controlled_screen(config.desktop.monitor))
         self.tray = Tray(self.panel)
+        self._record_at = 0.0
+        self._overlay_state = EngineState()
+        self._overlay_target: Target | None = None
         self._streaming = False
         self._last = Snapshot()
         self._preview_at = 0.0
@@ -68,11 +107,17 @@ class App(QObject):
 
         self.capture_status.connect(self._on_capture, Qt.ConnectionType.QueuedConnection)
         self.emergency.connect(self._on_emergency, Qt.ConnectionType.QueuedConnection)
-        self.panel.control_toggled.connect(self._set_control)
-        self.panel.calibrate_requested.connect(self._calibrate)
-        self.panel.calibration_cancelled.connect(self.pipeline.cancel_calibration)
+        self.panel.control_toggled.connect(self._choose_control)
+        self.marked.connect(self._on_mark, Qt.ConnectionType.QueuedConnection)
+        self.panel.training_requested.connect(self._train)
+        self.panel.training_cancelled.connect(self.pipeline.cancel_training)
+        self.panel.record_toggled.connect(self._set_recording)
+        self.panel.mark_requested.connect(self._on_mark)
+        self.panel.open_recordings_requested.connect(self._open_recordings)
         self.panel.latency_test_requested.connect(self._start_latency)
         self.panel.config_changed.connect(self._on_config)
+        self.panel.startup_changed.connect(self._on_startup)
+        self.panel.forget_requested.connect(self._forget_phones)
         self.panel.closing.connect(QApplication.quit)
         self.tray.show_requested.connect(self._show_panel)
         self.tray.toggle_requested.connect(self._toggle)
@@ -82,22 +127,33 @@ class App(QObject):
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.timeout.connect(self._poll)
 
-    def start(self) -> None:
+    def start(self, hidden: bool = False) -> None:
+        self._apply_screen()
+        self.desktop.start()
         self.hotkey.start()
         self.panel.set_emergency_available(self.hotkey.registered, "F8")
-        self.panel.show()
+        if not hidden:
+            self.panel.show()
         self.overlay.show()
         self.tray.show()
+        self.body.start()
         self.pipeline.start()
         self.capture.start()
         self._timer.start(POLL_MS)
 
     def stop(self) -> None:
+        self.pipeline.set_enabled(False)  # fechar a gravação pode demorar
         self._timer.stop()
+        self._set_recording(False)
         self.pipeline.stop()
+        self.body.close()
         self.capture.stop()
         self.hotkey.stop()
         self.desktop.close()
+        if self.targets:
+            self.targets.close()
+        if self.context:
+            self.context.close()
         self.tray.hide()
         self.overlay.close()
         self.config.save()
@@ -113,22 +169,31 @@ class App(QObject):
     # --- controle ---
 
     def _set_control(self, enabled: bool) -> None:
-        self.pipeline.set_enabled(enabled and self._streaming)
+        self.pipeline.set_enabled(enabled and self._streaming and not self._emergency_pending)
         self._show_control(self.pipeline.snapshot().enabled)
+
+    def _choose_control(self, enabled: bool) -> None:
+        self._may_autostart = enabled
+        self._set_control(enabled)
 
     def _show_control(self, enabled: bool) -> None:
         self.panel.set_control_enabled(enabled)
         self.tray.set_control_enabled(enabled)
 
     def _toggle(self) -> None:
-        self._set_control(not self.pipeline.snapshot().enabled)
+        self._choose_control(not self.pipeline.snapshot().enabled)
 
     def _on_hotkey(self) -> None:
         # Direto da thread do atalho: a parada não depende da interface responder.
+        self._emergency_pending = True
         self.pipeline.set_enabled(False)
         self.emergency.emit()
 
     def _on_emergency(self) -> None:
+        # De novo: um clique em "ligar" anterior ao F8 pode ter passado na frente.
+        self.pipeline.set_enabled(False)
+        self._emergency_pending = False
+        self._may_autostart = False
         self._show_control(False)
         self.overlay.flash("Controle parado")
 
@@ -139,9 +204,12 @@ class App(QObject):
 
     def _on_capture(self, status: CaptureStatus) -> None:
         was_streaming, self._streaming = self._streaming, status.phase == "streaming"
+        self.panel.set_paired(self.capture.paired)
         self.panel.set_capture_status(status)
+        if self._streaming and not was_streaming:
+            self._autostart = self.config.startup.control_on_connect and self._may_autostart
         if was_streaming and not self._streaming:
-            # Um celular que reconecta sozinho não deve voltar já controlando o PC.
+            # Só volta sozinho se a pessoa pediu isso nos ajustes.
             self._set_control(False)
             if self._flash:
                 self._end_latency("O celular desconectou durante o teste.")
@@ -149,22 +217,122 @@ class App(QObject):
     def _on_config(self) -> None:
         self.config.save()
         self.pipeline.set_gestures(self.config.gestures)
-        self.overlay.set_screen(controlled_screen(self.config.desktop.monitor))
+        big = self.config.big
+        self.body.set_enabled(big.head or big.body, big.body)
+        self._apply_screen()
 
-    def _calibrate(self) -> None:
-        self.pipeline.start_calibration()
+    def _on_startup(self) -> None:
+        self.config.save()
+        try:
+            set_start_with_windows(self.config.startup.with_windows)
+        except OSError as error:
+            self.panel.show_error(f"Não foi possível mudar o início com o Windows: {error}")
+
+    def _forget_phones(self) -> None:
+        self.capture.forget_devices()
+        self.panel.set_paired(False)
+        self.overlay.flash("Celulares esquecidos")
+
+    def _apply_screen(self) -> None:
+        screen = controlled_screen(self.config.desktop.monitor)
+        size = screen.geometry()
+        aspect = size.width() / max(size.height(), 1)
+        self.overlay.set_screen(screen)
+        self.pipeline.set_screen_aspect(aspect)
+        self.desktop.screen_aspect = aspect
+
+    def _look_aside(self, side: str) -> None:
+        """Leva o controle ao monitor vizinho do lado para onde o rosto virou."""
+        screens = ordered_screens()
+        current = controlled_screen(self.config.desktop.monitor)
+        x = current.geometry().center().x()
+        sign = 1 if side == "right" else -1
+        found = [
+            (distance, index)
+            for index, screen in enumerate(screens)
+            if (distance := (screen.geometry().center().x() - x) * sign) > 0
+        ]
+        if not found:
+            return  # não há monitor lá: segue pausado até a pessoa voltar a olhar
+        self.config.desktop.monitor = min(found)[1]
+        self.pipeline.relearn_head()
+        self.panel.reload_config()
+        self._apply_screen()
+        self.overlay.flash("Monitor trocado")
+
+    def _train(self) -> None:
+        self.pipeline.start_training()
         self._show_control(False)
+
+    # --- gravação ---
+
+    def _set_recording(self, active: bool) -> None:
+        if active == self.recorder.active:
+            return
+        if active:
+            size = controlled_screen(self.config.desktop.monitor).geometry()
+            status = self.capture.status
+            meta = {
+                "screen": [size.width(), size.height()],
+                "camera": [status.width, status.height, round(status.fps, 1)],
+                "delegate": self.pipeline.snapshot().stats.delegate,
+            }
+            try:
+                self.recorder.start(self.config, meta)
+            except OSError as error:
+                self.panel.show_error(f"Não foi possível gravar: {error}")
+                self._show_recording()
+                return
+            self._marks = 0
+            self.mark_hotkey = EmergencyHotkey(self.marked.emit, VK_F9)
+            self.mark_hotkey.start()
+            self.panel.set_mark_hotkey(self.mark_hotkey.registered, "F9")
+        else:
+            self._finish_recording()
+        self._show_recording()
+
+    def _finish_recording(self) -> None:
+        path = self.recorder.stop()
+        if self.mark_hotkey:
+            self.mark_hotkey.stop()
+            self.mark_hotkey = None
+        if path:
+            self.panel.set_recording_saved(str(path))
+
+    def _show_recording(self) -> None:
+        recorder = self.recorder
+        self.panel.set_recording(recorder.active, recorder.seconds, recorder.frames, self._marks)
+        self.overlay.set_recording(recorder.active)
+
+    def _on_mark(self) -> None:
+        if self.recorder.active:
+            self.recorder.mark()
+            self._marks += 1
+            self.overlay.flash("Problema marcado")
+
+    def _open_recordings(self) -> None:
+        folder = data_dir() / "sessions"
+        folder.mkdir(exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     # --- atualização da interface ---
 
     def _poll(self) -> None:
+        now = time.perf_counter()
+        self._poll_overlay()
+        if self.mark_hotkey and now - self._record_at >= STATS_SECONDS:
+            self._record_at = now
+            if not self.recorder.active:  # atingiu o limite de tempo
+                self._finish_recording()
+            self._show_recording()
         snap, last = self.pipeline.snapshot(), self._last
+        if self._autostart and snap.ready:
+            self._autostart = False
+            self._set_control(True)
         if snap is last:
             return
         self._last = snap
-        now = time.perf_counter()
         if snap.state != last.state:
-            self.overlay.update_state(snap.state)
             self.panel.set_engine_state(snap.state)
         if snap.busy != last.busy:
             self.panel.set_busy(snap.busy)
@@ -172,8 +340,14 @@ class App(QObject):
             self.panel.show_error(snap.error)
         if snap.enabled != last.enabled:
             self._show_control(snap.enabled)
-        if snap.calibration is not last.calibration and snap.calibration:
-            self._on_calibration(snap.calibration)
+        if snap.label and snap.label != last.label:
+            self.overlay.flash(snap.label)
+        if snap.paused != last.paused:
+            self.overlay.set_paused(snap.paused)
+        if snap.side and snap.side != last.side:
+            self._look_aside(snap.side)
+        if snap.training is not last.training and snap.training:
+            self._on_training(snap.training)
         if snap.frame is not last.frame and now - self._preview_at >= PREVIEW_SECONDS:
             self._preview_at = now
             self.panel.set_preview(snap.frame.image, snap.hands)
@@ -181,11 +355,24 @@ class App(QObject):
             self._stats_at = now
             self.panel.set_stats(snap.stats)
 
-    def _on_calibration(self, status) -> None:
-        self.panel.set_calibration(status.step, status.progress, status.message)
-        if status.step == "done" and status.zone:
-            gestures = self.config.gestures
-            (gestures.zone_x0, gestures.zone_y0, gestures.zone_x1, gestures.zone_y1) = status.zone
+    def _poll_overlay(self) -> None:
+        """O cursor exibido vem da saída a 120 Hz, não do quadro da câmera."""
+        state = self.pipeline.snapshot().state
+        if state.mode not in (Mode.IDLE, Mode.ARMING) and (cursor := self.desktop.cursor):
+            state = replace(state, cursor=cursor)
+        if state != self._overlay_state:
+            self._overlay_state = state
+            self.overlay.update_state(state)
+        target = self.desktop.target if state.mode is Mode.POINTING else None
+        if target != self._overlay_target:
+            self._overlay_target = target
+            self.overlay.update_target(target)
+
+    def _on_training(self, status: TrainingStatus) -> None:
+        self.panel.set_training(status.step, status.progress, status.message)
+        if status.step == "done" and status.profile:
+            for name, value in status.profile.items():
+                setattr(self.config.gestures, name, value)
             self.panel.reload_config()
             self._on_config()
 
@@ -256,7 +443,7 @@ def main() -> int:
     qt.setQuitOnLastWindowClosed(False)
     signal.signal(signal.SIGINT, lambda *_: QApplication.quit())
     app = App(Config.load())
-    app.start()
+    app.start(hidden="--tray" in sys.argv[1:])
     try:
         return qt.exec()
     finally:

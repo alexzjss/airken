@@ -19,18 +19,21 @@ WRIST, THUMB_TIP, INDEX_TIP, MIDDLE_TIP = 0, 4, 8, 12
 _MCP = np.array([5, 9, 13, 17])
 
 # --- Limiares, em pares entrar/sair ---
-PINCH_ON, PINCH_OFF = 0.35, 0.50  # "ok" real: p90 = 0,37; mão aberta: p2 = 0,77
-RIGHT_ON, RIGHT_OFF = 0.35, 0.50
 FIST_ON, FIST_OFF = 0.25, 0.45  # punho real: p90 = 0,22; pinça com dedos dobrados: p2 = 0,35
+FIST_LENGTH = 0.40
 PINCH_MIN_OPENNESS = 0.30  # abaixo disto o polegar está perto do indicador porque é punho
-SCROLL_UP_ON, SCROLL_UP_OFF = 0.72, 0.60  # indicador e médio
-SCROLL_DOWN_ON, SCROLL_DOWN_OFF = 0.60, 0.72  # anelar e mínimo
-PALM_EXT_ON, PALM_EXT_OFF = 0.80, 0.70
-PALM_FACING_ON, PALM_FACING_OFF = 0.65, 0.45
-PALM_UPRIGHT = 0.30  # cosseno; aceita a mão inclinada até ~70 graus
-# Ao apontar, o polegar encosta no médio dobrado. O clique direito exige médio e anelar soltos;
-# com só o médio, 5% das fotos reais de "um dedo" passavam por clique direito.
-MIDDLE_FREE = 0.45
+SCROLL_UP_ON, SCROLL_UP_OFF = 0.62, 0.50  # indicador e médio esticados
+# Anelar e mínimo só precisam estar MAIS dobrados que os outros dois: soltos, eles nunca
+# chegam a fechar. Dois dedos juntos: p2 = 0,26; palma aberta: p98 = -0,01.
+SCROLL_REL_ON, SCROLL_REL_OFF = 0.22, 0.10
+# Pontas do indicador e do médio, em palmas. Juntos: p95 = 0,30; em V: p5 = 0,39.
+PAIR_ON, PAIR_OFF = 0.32, 0.42
+PALM_EXT_ON, PALM_EXT_OFF = 0.72, 0.60
+PALM_FACING_ON, PALM_FACING_OFF = 0.35, 0.20
+PALM_UPRIGHT = 0.25  # em palmas; aceita a mão bem inclinada
+PALM_THUMB = 0.50  # polegar afastado; um "ok" bem aberto também tem os dedos esticados
+MIDDLE_FREE = 0.50  # médio solto o bastante para tocar o polegar de propósito
+SIDE_SURE = 0.25  # curvatura que basta para contradizer o rótulo esquerda/direita
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -41,8 +44,10 @@ class HandFeatures:
     openness: float  # 0 punho .. 1 aberta; um único dedo esticado já conta como aberta
     pinch_index: float
     pinch_middle: float
+    pair: float  # distância entre as pontas do indicador e do médio
     facing: float  # 1 = palma de frente para a câmera, -1 = dorso
-    upright: float  # 1 = dedos para cima
+    upright: float  # em palmas: 1 = dedos para cima, -1 = para baixo, 0 = para a câmera
+    length: float  # em palmas: comprimento da palma visto na imagem; ~0 = aponta para a câmera
 
 
 def extract(hand: Hand, aspect: float) -> HandFeatures | None:
@@ -62,8 +67,6 @@ def extract(hand: Hand, aspect: float) -> HandFeatures | None:
         return None
 
     fingers = tuple(_extension(world, mcp) for mcp in _MCP)
-    normal = np.cross(world[5] - world[WRIST], world[17] - world[WRIST])
-    facing = float(normal[2] / max(np.linalg.norm(normal), 1e-9))
     up = image[9] - image[WRIST]
 
     # Juntas quase não se mexem ao pinçar ou fechar a mão; o pulso amortece o giro que
@@ -74,11 +77,25 @@ def extract(hand: Hand, aspect: float) -> HandFeatures | None:
         scale=scale,
         fingers=fingers,
         openness=max(sum(fingers) / 4, max(fingers) - 0.10),
-        pinch_index=_gap(image, world, INDEX_TIP, scale, palm),
-        pinch_middle=_gap(image, world, MIDDLE_TIP, scale, palm),
-        facing=facing if hand.side == "right" else -facing,
-        upright=float(-up[1] / max(np.linalg.norm(up), 1e-9)),
+        pinch_index=_gap(image, world, THUMB_TIP, INDEX_TIP, scale, palm),
+        pinch_middle=_gap(image, world, THUMB_TIP, MIDDLE_TIP, scale, palm),
+        pair=_gap(image, world, INDEX_TIP, MIDDLE_TIP, scale, palm),
+        facing=_facing(world, palm, hand.side),
+        upright=float(-up[1]) / scale / palm,
+        length=float(np.linalg.norm(up)) / scale / palm,
     )
+
+
+def _facing(world: np.ndarray, palm: float, side: str) -> float:
+    """Palma ou dorso. O rótulo da mão oscila em vista oblíqua, mas dedos e polegar sempre
+    ficam do lado da palma: só quando essa curvatura é fraca o rótulo decide."""
+    normal = np.cross(world[5] - world[WRIST], world[17] - world[WRIST])
+    normal /= max(float(np.linalg.norm(normal)), 1e-9)
+    curl = (world[[8, 12, 16, 20]] - world[_MCP]).mean(axis=0) + world[THUMB_TIP] - world[WRIST]
+    inward = float(normal @ curl) / palm
+    if abs(inward) > SIDE_SURE:
+        return float(normal[2]) * (-1.0 if inward > 0 else 1.0)
+    return float(normal[2]) * (1.0 if side == "right" else -1.0)
 
 
 def _extension(world: np.ndarray, mcp: int) -> float:
@@ -95,11 +112,11 @@ def _extension(world: np.ndarray, mcp: int) -> float:
     return ((straight + reach) / 2 - 0.6) / 0.8
 
 
-def _gap(image: np.ndarray, world: np.ndarray, tip: int, scale: float, palm: float) -> float:
-    """Distância polegar-ponta. A imagem é bem mais precisa que a profundidade estimada; o
+def _gap(image: np.ndarray, world: np.ndarray, a: int, b: int, scale: float, palm: float) -> float:
+    """Distância entre duas pontas. A imagem é bem mais precisa que a profundidade estimada; o
     3D entra com meio peso só para barrar pontas alinhadas com a câmera sem se tocarem."""
-    flat = float(np.linalg.norm(image[THUMB_TIP] - image[tip])) / scale
-    deep = float(np.linalg.norm(world[THUMB_TIP] - world[tip]))
+    flat = float(np.linalg.norm(image[a] - image[b])) / scale
+    deep = float(np.linalg.norm(world[a] - world[b]))
     return max(flat, 0.5 * deep) / palm
 
 
@@ -109,34 +126,26 @@ def is_palm(f: HandFeatures, held: bool) -> bool:
         min(f.fingers) > ext
         and f.facing > facing
         and f.upright > PALM_UPRIGHT
-        and f.pinch_index > PINCH_OFF  # um "ok" bem aberto também tem os dedos esticados
+        and f.pinch_index > PALM_THUMB
     )
 
 
 def is_fist(f: HandFeatures, held: bool) -> bool:
-    return f.openness < (FIST_OFF if held else FIST_ON)
+    if held:
+        return f.openness < FIST_OFF
+    # Apontar direto para a câmera encurta os dedos e o modelo vê um punho (40% das fotos).
+    return f.openness < FIST_ON and f.length > FIST_LENGTH
 
 
 def is_scroll(f: HandFeatures, held: bool) -> bool:
-    up, down = (SCROLL_UP_OFF, SCROLL_DOWN_OFF) if held else (SCROLL_UP_ON, SCROLL_DOWN_ON)
-    index, middle, ring, pinky = f.fingers
-    return min(index, middle) > up and max(ring, pinky) < down and f.pinch_index > PINCH_ON
-
-
-def is_right_pinch(f: HandFeatures, held: bool) -> bool:
+    """Indicador e médio esticados e JUNTOS; separados, continuam apontando."""
     if held:
-        return f.pinch_middle < RIGHT_OFF
-    return (
-        f.pinch_middle < RIGHT_ON
-        and f.pinch_index > f.pinch_middle + 0.20
-        and min(f.fingers[1], f.fingers[2]) > MIDDLE_FREE
-    )
-
-
-def is_left_pinch(f: HandFeatures) -> bool:
-    """Só a entrada; a saída depende do histórico da pinça e fica no motor."""
-    middle_closer = f.fingers[1] > MIDDLE_FREE and f.pinch_index > f.pinch_middle + 0.05
-    return f.pinch_index < PINCH_ON and f.openness > PINCH_MIN_OPENNESS and not middle_closer
+        up, rel, pair = SCROLL_UP_OFF, SCROLL_REL_OFF, PAIR_OFF
+    else:
+        up, rel, pair = SCROLL_UP_ON, SCROLL_REL_ON, PAIR_ON
+    index, middle, ring, pinky = f.fingers
+    straight = min(index, middle)
+    return straight > up and straight - max(ring, pinky) > rel and f.pair < pair
 
 
 class Latch:
@@ -152,24 +161,22 @@ class Latch:
 
     def reset(self, state: bool = False) -> None:
         self.state = state
-        self._since: float | None = None
+        self.since: float | None = None  # começo da confirmação em curso
 
     @property
     def pending(self) -> bool:
-        return self._since is not None
+        return self.since is not None
 
-    def update(self, t: float, raw: bool, off_seconds: float | None = None) -> bool:
-        """True no quadro em que o estado muda."""
+    def update(self, t: float, raw: bool, seconds: float | None = None) -> bool:
+        """True no quadro em que o estado muda. ``seconds`` troca o tempo de confirmação."""
         if raw == self.state:
-            self._since = None
+            self.since = None
             return False
-        if self._since is None:
-            self._since = t
+        if self.since is None:
+            self.since = t
             return False
-        delay = self._delays[1] if self.state else self._delays[0]
-        if self.state and off_seconds is not None:
-            delay = off_seconds
-        if t - self._since < delay - 1e-6:
+        delay = self._delays[self.state] if seconds is None else seconds
+        if t - self.since < delay - 1e-6:
             return False
-        self.state, self._since = raw, None
+        self.state, self.since = raw, None
         return True

@@ -70,8 +70,8 @@ video.mirror { transform: scaleX(-1); }
   font-variant-numeric: tabular-nums;
 }
 
+.notes { grid-area: message; display: grid; gap: 8px; min-height: 0; }
 .message {
-  grid-area: message;
   margin: 0;
   padding: 12px 14px;
   border-radius: 14px;
@@ -93,6 +93,19 @@ button:disabled { opacity: 0.4; }
 .primary.stop { background: var(--card); color: var(--bad); border: 2px solid var(--bad); }
 .secondary { background: var(--card); color: var(--text); font-size: 18px; }
 .hint { margin: 0; text-align: center; color: var(--muted); font-size: 15px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row button { font-size: 16px; padding: 0 6px; }
+.dim {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 10px;
+  border-radius: 0;
+  background: #000;
+  color: #5b636d;
+  font-weight: 400;
+}
 
 @media (orientation: landscape) and (max-height: 560px) {
   main {
@@ -101,7 +114,8 @@ button:disabled { opacity: 0.4; }
     grid-template-areas: "stage head" "stage message" "stage controls";
   }
   .state { font-size: 24px; }
-  .message { align-self: start; overflow: auto; max-height: 100%; font-size: 16px; }
+  .notes { align-content: start; overflow: auto; }
+  .message { font-size: 16px; }
   .controls { align-self: end; gap: 8px; }
   .primary { min-height: 60px; }
   .hint { font-size: 13px; }

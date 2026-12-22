@@ -5,9 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0b0d10">
-  <meta name="apple-mobile-web-app-capable" content="yes">
+  <!-- Sem "web-app-capable": o ícone abre no navegador, onde a exceção do certificado
+       e a permissão da câmera já valem; no modo app do iOS as duas costumam falhar. -->
+  <meta name="apple-mobile-web-app-title" content="airken">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon.png">
   <title>airken · câmera</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="icon.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -21,18 +25,30 @@
 
     <div class="stage">
       <video id="preview" playsinline autoplay muted></video>
-      <p id="placeholder">Apoie o celular deitado, virado para você.</p>
+      <p id="placeholder">Apoie o celular virado para você, em pé ou deitado.</p>
       <span id="info" class="info" hidden></span>
     </div>
 
-    <p id="message" class="message" role="alert" hidden></p>
+    <div class="notes">
+      <p id="message" class="message" role="alert" hidden></p>
+      <p id="light" class="message" role="status" hidden>Pouca luz deixa a câmera lenta: acenda uma luz à sua frente.</p>
+    </div>
 
     <div class="controls">
       <button id="toggle" class="primary" type="button">Começar</button>
-      <button id="flip" class="secondary" type="button">Câmera: frontal</button>
+      <div class="row">
+        <button id="flip" class="secondary" type="button">Câmera: frontal</button>
+        <button id="dimmer" class="secondary" type="button" aria-pressed="false">Tela escura: não</button>
+      </div>
       <p id="hint" class="hint">Mantenha esta página aberta e a tela ligada.</p>
+      <p id="install" class="hint" hidden></p>
     </div>
   </main>
+  <button id="dim" class="dim" type="button" hidden>
+    <span>airken · transmitindo</span>
+    <span id="dim-info"></span>
+    <span>Toque para voltar</span>
+  </button>
   <script src="app.js"></script>
 </body>
 </html>

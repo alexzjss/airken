@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 from dataclasses import dataclass, field
 
 from airken.config import DesktopConfig
 from airken.desktop import api as w
-from airken.desktop.api import Monitor, MouseEvent, Rect, Show, Win32Api, WindowInfo
+from airken.desktop.api import KeyEvent, Monitor, MouseEvent, Rect, Show, Win32Api, WindowInfo
 from airken.types import (
+    Action,
     ButtonDown,
     ButtonUp,
     CloseGrabbed,
@@ -21,7 +23,14 @@ from airken.types import (
     GrabStart,
     MoveTo,
     ReleaseAll,
+    Resize,
+    ResizeEnd,
+    ResizeStart,
     Scroll,
+    ScrollEnd,
+    ScrollStart,
+    Shortcut,
+    Zoom,
 )
 
 log = logging.getLogger(__name__)
@@ -46,11 +55,31 @@ SHELL_CLASSES = frozenset(
 )
 # Quanto a mão anda (em px a 96 dpi) até desgrudar uma janela maximizada ou encaixada
 UNDOCK_PX = 24
-MONITOR_TTL_MOVES = 60  # reconsulta os monitores a cada ~1 s de movimento
+MONITOR_TTL = 1.0  # s; por tempo, porque o ritmo dos comandos varia de 30 a 120 Hz
+# Uma janela lenta não recebe um novo tamanho antes de aplicar o anterior, até este prazo (s)
+RESIZE_WAIT = 0.1
+MIN_WINDOW_PX = (240, 120)  # a 96 dpi, para a janela continuar agarrável
+RESIZE_DEADZONE = 0.02
 
 _BUTTONS = {
     "left": (w.MOUSE_LEFTDOWN, w.MOUSE_LEFTUP),
     "right": (w.MOUSE_RIGHTDOWN, w.MOUSE_RIGHTUP),
+}
+
+
+_KEYS = {
+    Action.TASK_VIEW: (w.VK_LWIN, w.VK_TAB),
+    Action.SHOW_DESKTOP: (w.VK_LWIN, w.VK_D),
+    Action.PLAY_PAUSE: (w.VK_MEDIA_PLAY_PAUSE,),
+    Action.SEEK_BACK: (w.VK_LEFT,),
+    Action.SEEK_FORWARD: (w.VK_RIGHT,),
+    Action.VOLUME_UP: (w.VK_VOLUME_UP,),
+    Action.VOLUME_DOWN: (w.VK_VOLUME_DOWN,),
+    Action.BACK: (w.VK_MENU, w.VK_LEFT),
+    Action.FORWARD: (w.VK_MENU, w.VK_RIGHT),
+    Action.PREV_SLIDE: (w.VK_PRIOR,),
+    Action.NEXT_SLIDE: (w.VK_NEXT,),
+    Action.DICTATE: (w.VK_LWIN, w.VK_H),
 }
 
 
@@ -59,6 +88,16 @@ def to_pixel(monitor: Rect, x: float, y: float) -> tuple[int, int]:
     return (
         monitor.left + round(x * (monitor.width - 1)),
         monitor.top + round(y * (monitor.height - 1)),
+    )
+
+
+def from_pixel(monitor: Rect, x: int, y: int) -> tuple[float, float] | None:
+    """Inverso de ``to_pixel``; ``None`` fora do monitor."""
+    if not monitor.contains(x, y):
+        return None
+    return (
+        (x - monitor.left) / max(monitor.width - 1, 1),
+        (y - monitor.top) / max(monitor.height - 1, 1),
     )
 
 
@@ -142,6 +181,38 @@ class _Snap:
 
 
 @dataclass(slots=True)
+class _Resize:
+    hwnd: int
+    pid: int
+    start: Rect  # parte visível
+    work: Rect
+    scalable: bool
+    maximized: bool
+    borders: Rect  # quanto a janela passa da parte visível, em cada lado
+    minimum: tuple[int, int]  # da parte visível
+    changed: bool = False
+    asked: Rect | None = None
+    asked_at: float = 0.0
+    waiting: Rect | None = None  # tamanho mais novo, segurado porque a janela está atrasada
+
+    def frame_for(self, command: Resize, screen: Rect) -> Rect:
+        """Em volta do centro, sem passar da área de trabalho."""
+        width, height = self.start.size
+        if self.scalable:
+            width = round(width * max(command.scale_x, 0.0))
+            height = round(height * max(command.scale_y, 0.0))
+            width = min(max(width, self.minimum[0]), self.work.width)
+            height = min(max(height, self.minimum[1]), self.work.height)
+        x = (self.start.left + self.start.right) / 2 + command.dx * screen.width
+        y = (self.start.top + self.start.bottom) / 2 + command.dy * screen.height
+        left, top = round(x - width / 2), round(y - height / 2)
+        return fit_into(Rect(left, top, left + width, top + height), self.work, self.work)
+
+    def rect_for(self, frame: Rect) -> Rect:
+        return Rect(*(value + extra for value, extra in zip(frame, self.borders, strict=True)))
+
+
+@dataclass(slots=True)
 class _Once:
     """Avisos que se repetiriam 60 vezes por segundo saem uma vez só."""
 
@@ -161,12 +232,18 @@ class DesktopController:
         self._lock = threading.RLock()
         self._closed = False
         self._monitors: list[Monitor] = []
-        self._monitors_age = 0
+        self._monitors_at = -math.inf
         self._monitor_index = config.monitor
+        self._virtual = Rect(0, 0, 1, 1)
+        self._sent_pixel: tuple[int, int] | None = None  # onde o último movimento parou
         self._pressed: set[str] = set()
         self._offset = (0, 0)  # deslocamento do ímã, constante durante o arraste
         self._wheel = [0.0, 0.0]  # frações de unidade ainda não enviadas (dx, dy)
+        self._zoom = 0.0
+        self._keys: set[int] = set()  # apertadas por nós e ainda sem soltura confirmada
         self._grab: _Grab | None = None
+        self._resize: _Resize | None = None
+        self._ring: list[int] = []  # ordem fixa das janelas, para ir e voltar entre elas
         self._snaps: dict[int, _Snap] = {}
         self._once = _Once()
 
@@ -185,8 +262,15 @@ class DesktopController:
     def release_all(self) -> None:
         with self._lock:
             self._grab = None
+            self._resize = None
             self._offset = (0, 0)
             self._wheel = [0.0, 0.0]
+            self._zoom = 0.0
+            self._sent_pixel = None
+            try:
+                self._release_keys()
+            except Exception:
+                log.exception("Falha ao soltar as teclas")
             for button in tuple(self._pressed):
                 try:
                     self._release(button)
@@ -201,13 +285,25 @@ class DesktopController:
     def _dispatch(self, command: Command) -> None:
         match command:
             case MoveTo(x, y):
-                self._send(self._move(*self._pointer(x, y)))
+                self._move_pointer(*self._pointer(x, y))
             case ButtonDown(x, y, button):
                 self._button_down(x, y, button)
             case ButtonUp(x, y, button):
                 self._button_up(x, y, button)
             case Scroll(dx, dy):
                 self._scroll(dx, dy)
+            case ScrollStart() | ScrollEnd():
+                pass  # o embalo é de quem fica entre os gestos e este módulo
+            case Zoom(amount):
+                self._zoom_by(amount)
+            case Shortcut(action):
+                self._shortcut(action)
+            case ResizeStart(x, y):
+                self._resize_start(x, y)
+            case Resize():
+                self._resize_to(command)
+            case ResizeEnd():
+                self._resize_end()
             case GrabStart(x, y):
                 self._grab_start(x, y)
             case GrabMove(x, y):
@@ -223,17 +319,26 @@ class DesktopController:
 
     def _refresh_monitors(self) -> None:
         # Com a sessão bloqueada a lista pode vir vazia; a anterior continua valendo
-        self._monitors = self._api.monitors() or self._monitors
-        self._monitors_age = 0
-        if not self._monitors:
+        monitors = self._api.monitors() or self._monitors
+        self._monitors_at = time.monotonic()
+        if not monitors:
             raise RuntimeError("nenhum monitor disponível")
+        if monitors != self._monitors:
+            self._monitors = list(monitors)
+            rects = [monitor.rect for monitor in monitors]
+            self._virtual = Rect(
+                min(r.left for r in rects),
+                min(r.top for r in rects),
+                max(r.right for r in rects),
+                max(r.bottom for r in rects),
+            )
+            self._sent_pixel = None
 
     def _monitor(self) -> Monitor:
         index = self._config.monitor  # a interface muda a configuração com o programa rodando
-        self._monitors_age += 1
         if (
             not self._monitors
-            or self._monitors_age > MONITOR_TTL_MOVES
+            or time.monotonic() - self._monitors_at > MONITOR_TTL
             or index != self._monitor_index
         ):
             self._monitor_index = index
@@ -257,20 +362,19 @@ class DesktopController:
     # --- Mouse ---
 
     def _move(self, px: int, py: int) -> MouseEvent:
-        rects = [monitor.rect for monitor in self._monitors]
-        virtual = Rect(
-            min(r.left for r in rects),
-            min(r.top for r in rects),
-            max(r.right for r in rects),
-            max(r.bottom for r in rects),
-        )
         flags = w.MOUSE_MOVE | w.MOUSE_ABSOLUTE | w.MOUSE_VIRTUALDESK
-        return MouseEvent(flags, *to_absolute(virtual, px, py))
+        return MouseEvent(flags, *to_absolute(self._virtual, px, py))
 
-    def _send(self, *events: MouseEvent) -> bool:
-        sent = self._api.send_mouse(events)
+    def _move_pointer(self, px: int, py: int) -> None:
+        # A 120 Hz a mão parada repetiria o mesmo pixel, impedindo até a tela de apagar
+        if (px, py) != self._sent_pixel and self._send(self._move(px, py)):
+            self._sent_pixel = px, py
+
+    def _send(self, *events: MouseEvent | KeyEvent) -> bool:
+        self._sent_pixel = None  # um clique pode vir depois de o mouse real ter andado
+        sent = self._api.send_input(events)
         if not sent and self._once("send"):
-            log.warning("O Windows recusou a entrada do mouse (tela bloqueada ou UAC aberto?)")
+            log.warning("O Windows recusou a entrada simulada (tela bloqueada ou UAC aberto?)")
         return sent
 
     def _release(self, button: str) -> None:
@@ -315,6 +419,65 @@ class DesktopController:
         if events:
             self._send(*events)
 
+    # --- Teclas ---
+
+    def _release_keys(self) -> None:
+        for key in tuple(self._keys):
+            if self._send(KeyEvent(key, False)):
+                self._keys.discard(key)
+
+    def _send_held(self, keys: tuple[int, ...], *inside: MouseEvent) -> None:
+        """Aperta, envia ``inside`` e solta em ordem inversa, tudo num bloco só."""
+        self._keys.update(keys)
+        presses = [KeyEvent(key, True) for key in keys]
+        releases = [KeyEvent(key, False) for key in reversed(keys)]
+        try:
+            if self._send(*presses, *inside, *releases):
+                self._keys.difference_update(keys)
+        finally:
+            if self._keys:  # o bloco pode ter entrado pela metade
+                self._release_keys()
+
+    def _zoom_by(self, amount: float) -> None:
+        self._zoom += amount * w.WHEEL_DELTA
+        units = math.trunc(self._zoom)
+        if units:
+            self._zoom -= units
+            self._send_held((w.VK_CONTROL,), MouseEvent(w.MOUSE_WHEEL, data=units))
+
+    def _shortcut(self, action: Action) -> None:
+        self.release_all()
+        if action is Action.NEXT_WINDOW:
+            self._switch(1)
+        elif action is Action.PREV_WINDOW:
+            self._switch(-1)
+        else:
+            self._send_held(_KEYS[action])
+
+    def _switch(self, step: int) -> None:
+        """Vai à janela vizinha numa ordem fixa, para que "anterior" desfaça "próxima".
+
+        Alt+Esc também ativaria as janelas do airken, e Alt+Tab rápido só alterna entre duas.
+        """
+        self._refresh_monitors()
+        everywhere = max(self._virtual.width, self._virtual.height) * 2
+        windows = [
+            info.hwnd
+            for info in self._api.windows_near(*self._virtual[:2], everywhere)
+            if self._is_switchable(info) and not self._api.is_hung(info.hwnd)
+        ]
+        self._ring = [h for h in self._ring if h in windows]
+        self._ring += [h for h in windows if h not in self._ring]
+        if not self._ring:
+            return
+        current = self._api.foreground()
+        if current in self._ring:
+            target = self._ring[(self._ring.index(current) + step) % len(self._ring)]
+        else:
+            target = windows[0]  # a da frente, atrás do airken ou do desktop
+        if target != current:
+            self._api.activate(target)
+
     # --- Quem está sob o ponto ---
 
     def _see_through(self, info: WindowInfo) -> bool:
@@ -339,19 +502,26 @@ class DesktopController:
         )
 
     def _is_grabbable(self, info: WindowInfo) -> bool:
-        if not self._is_app_window(info):
-            return False
-        # Menus, dicas e listas suspensas são janelas de topo sem nenhum destes estilos
-        frame_styles = w.WS_SYSMENU | w.WS_THICKFRAME | w.WS_MINIMIZEBOX
-        has_caption = info.style & w.WS_CAPTION == w.WS_CAPTION
-        if not (info.style & frame_styles or has_caption or info.ex_style & w.WS_EX_APPWINDOW):
+        if not (self._is_app_window(info) and self._has_frame(info)):
             return False
         # Tela cheia (vídeo, jogo, F11) não tem para onde ir
-        return (
-            info.maximized
-            or has_caption
-            or not any(info.rect.covers(monitor.rect) for monitor in self._monitors)
+        has_caption = info.style & w.WS_CAPTION == w.WS_CAPTION
+        return info.maximized or has_caption or not self._is_fullscreen(info)
+
+    def _is_switchable(self, info: WindowInfo) -> bool:
+        return self._is_app_window(info) and (self._has_frame(info) or self._is_fullscreen(info))
+
+    def _has_frame(self, info: WindowInfo) -> bool:
+        # Menus, dicas e listas suspensas são janelas de topo sem nenhum destes estilos
+        frame_styles = w.WS_SYSMENU | w.WS_THICKFRAME | w.WS_MINIMIZEBOX
+        return bool(
+            info.style & frame_styles
+            or info.style & w.WS_CAPTION == w.WS_CAPTION
+            or info.ex_style & w.WS_EX_APPWINDOW
         )
+
+    def _is_fullscreen(self, info: WindowInfo) -> bool:
+        return any(info.rect.covers(monitor.rect) for monitor in self._monitors)
 
     def _warn_if_above_us(self, info: WindowInfo) -> bool:
         if info.pid == self._api.own_pid or not self._api.is_above_us(info.pid):
@@ -465,6 +635,7 @@ class DesktopController:
         if snap:  # agarrar e soltar sem mover não pode esquecer o encaixe
             self._snaps[info.hwnd] = snap
         self._api.activate(info.hwnd)
+        self._move_pointer(px, py)
 
     def _held(self) -> tuple[_Grab, WindowInfo] | None:
         """O agarre e o estado atual da janela; desiste se ela sumiu ou foi minimizada."""
@@ -486,6 +657,7 @@ class DesktopController:
         if (held := self._held()) is None:
             return
         grab, info = held
+        self._move_pointer(px, py)  # como no arraste nativo, o ponteiro acompanha a janela
         if grab.docked:
             distance = math.hypot(px - grab.start[0], py - grab.start[1])
             if distance < UNDOCK_PX * info.dpi / 96:
@@ -515,6 +687,7 @@ class DesktopController:
         if held is None:
             return
         grab, info = held
+        self._move_pointer(px, py)
         needed = {
             None: 0,
             Direction.UP: w.WS_MAXIMIZEBOX,
@@ -570,3 +743,78 @@ class DesktopController:
         if (held := self._held()) is not None:
             self._api.post_close(held[0].hwnd)
         self._grab = None
+
+    # --- Redimensionar com as duas mãos ---
+
+    def _resize_start(self, x: float, y: float) -> None:
+        self.release_all()
+        self._refresh_monitors()
+        px, py = self._pixel(x, y)
+        info = self._topmost(self._api.windows_near(px, py, 0), px, py)
+        if info is None or not self._is_grabbable(info):
+            info = self._api.window(self._api.foreground())
+            if info is None or info.minimized or not self._is_grabbable(info):
+                return
+        if self._warn_if_above_us(info) or self._api.is_hung(info.hwnd):
+            return
+        frame = info.frame
+        outer = with_borders(frame, info, measured=not info.maximized)
+        borders = Rect(*(a - b for a, b in zip(outer, frame, strict=True)))
+        least = self._api.min_size(info.hwnd)
+        home = max(self._monitors, key=lambda monitor: _overlap(monitor.rect, frame))
+        self._resize = _Resize(
+            hwnd=info.hwnd,
+            pid=info.pid,
+            start=frame,
+            work=home.work,
+            scalable=bool(info.style & w.WS_THICKFRAME),
+            maximized=info.maximized,
+            borders=borders,
+            minimum=(
+                max(least[0] - borders.right + borders.left, MIN_WINDOW_PX[0] * info.dpi // 96),
+                max(least[1] - borders.bottom + borders.top, MIN_WINDOW_PX[1] * info.dpi // 96),
+            ),
+        )
+        self._api.activate(info.hwnd)
+
+    def _resize_to(self, command: Resize) -> None:
+        hold = self._resize
+        if hold is None:
+            return
+        info = self._api.window(hold.hwnd)
+        if info is None or info.pid != hold.pid or info.minimized:
+            self._resize = None
+            return
+        moved = max(abs(command.dx), abs(command.dy))
+        grown = max(abs(command.scale_x - 1), abs(command.scale_y - 1))
+        if not hold.changed and max(moved, grown) < RESIZE_DEADZONE:
+            return  # fechar os punhos não pode tirar a janela do lugar nem desmaximizá-la
+        frame = hold.frame_for(command, self._monitor().rect)
+        if not hold.changed and hold.maximized and frame.covers(hold.work):
+            return
+        hold.changed = True
+        late = info.rect != hold.asked and time.monotonic() - hold.asked_at < RESIZE_WAIT
+        if hold.asked is not None and late:
+            hold.waiting = hold.rect_for(frame)
+        else:
+            self._apply_size(hold, hold.rect_for(frame), info.maximized)
+
+    def _apply_size(self, hold: _Resize, rect: Rect, maximized: bool) -> None:
+        hold.waiting = None
+        if rect == hold.asked:
+            return
+        if maximized:
+            done = self._api.set_placement(hold.hwnd, Show.RESTORE, rect)
+        else:
+            done = self._api.resize_window(hold.hwnd, rect)
+        if done:
+            self._snaps.pop(hold.hwnd, None)
+            hold.asked, hold.asked_at = rect, time.monotonic()
+
+    def _resize_end(self) -> None:
+        hold, self._resize = self._resize, None
+        if hold is None or hold.waiting is None:
+            return
+        info = self._api.window(hold.hwnd)
+        if info is not None and info.pid == hold.pid and not info.minimized:
+            self._apply_size(hold, hold.waiting, info.maximized)

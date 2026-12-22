@@ -1,7 +1,9 @@
 "use strict";
 
 // O token vem no fragmento da URL, que nunca é enviado ao servidor nem vai para logs.
-const token = location.hash.slice(1);
+// Depois do primeiro QR ele fica guardado, e o endereço sem o fragmento também funciona.
+const fromUrl = location.hash.slice(1);
+let token = fromUrl;
 const $ = (id) => document.getElementById(id);
 const preview = $("preview");
 
@@ -19,10 +21,57 @@ let retryTimer = 0;
 let pollTimer = 0;
 let dropTimer = 0;
 let lastSent = null;
+let cameraTurn = 0; // só a abertura de câmera mais recente vale
+let mode = null; // [largura, altura] em uso
+let tuning = 0; // tentativa em que há uma busca de modo em andamento
+let slowReadings = 0;
+let dimTimer = 0;
+let dimWanted = false;
+const tuned = {}; // por câmera: true depois de escolhido o modo; número = buscas interrompidas
+
+// Os lados são os do sensor deitado: o navegador os troca sozinho quando o celular está
+// em pé, então nada aqui força uma orientação.
+const SMALLER_MODES = [[960, 540], [640, 480]];
+const WARMUP_MS = 2000; // a exposição e o codificador precisam assentar
+const MEASURE_MS = 1500;
+const SLOW_FPS = 27;
+const REMEMBER_MS = 12 * 3600 * 1000; // a luz muda; no dia seguinte vale tentar 720p de novo
+const DIM_AFTER_MS = 8000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function stored(key) {
+  try {
+    return JSON.parse(localStorage.getItem("airken." + key));
+  } catch {
+    return null;
+  }
+}
+
+function store(key, value) {
+  try {
+    if (value === null) localStorage.removeItem("airken." + key);
+    else localStorage.setItem("airken." + key, JSON.stringify(value));
+  } catch {
+    // modo privado: só não lembramos
+  }
+}
+
+function modes() {
+  const first = [settings.width, settings.height];
+  return [first, ...SMALLER_MODES.filter(([w, h]) => w * h < first[0] * first[1])];
+}
+
+function savedMode() {
+  const saved = stored("mode." + facing);
+  if (!saved || Date.now() - saved.at > REMEMBER_MS) return null;
+  return modes().find(([w, h]) => w === saved.width && h === saved.height) || null;
+}
 
 function setState(text, kind) {
   $("state-text").textContent = text;
   $("state").className = "state " + kind;
+  scheduleDim();
 }
 
 function showMessage(text) {
@@ -64,23 +113,26 @@ function closeCamera() {
   $("placeholder").hidden = false;
 }
 
-async function openCamera() {
+async function openCamera(wanted = savedMode() || modes()[0]) {
   closeCamera(); // o iOS não entrega duas câmeras ao mesmo tempo
+  const turn = ++cameraTurn;
   const opened = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {
       facingMode: { ideal: facing },
-      width: { ideal: settings.width },
-      height: { ideal: settings.height },
+      width: { ideal: wanted[0] },
+      height: { ideal: wanted[1] },
       frameRate: { ideal: settings.fps },
+      resizeMode: { ideal: "none" }, // modos nativos: sem recorte ao girar o celular
     },
   });
-  if (!running) {
+  if (!running || turn !== cameraTurn) {
     opened.getTracks().forEach((track) => track.stop());
     return null;
   }
   closeCamera();
   stream = opened;
+  mode = wanted;
   const track = stream.getVideoTracks()[0];
   if ("contentHint" in track) track.contentHint = "motion";
   track.onended = () => scheduleRetry("A câmera foi interrompida.");
@@ -89,6 +141,165 @@ async function openCamera() {
   $("placeholder").hidden = true;
   preview.play().catch(() => {});
   return track;
+}
+
+// Quadros por segundo que a CÂMERA entrega; null quando não dá para saber.
+function measureFps(ms) {
+  if (!preview.requestVideoFrameCallback) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let first = null;
+    let last = null;
+    let open = true;
+    const onFrame = (now, data) => {
+      if (!open) return;
+      last = { frames: data.presentedFrames, at: now };
+      first ||= last;
+      preview.requestVideoFrameCallback(onFrame);
+    };
+    preview.requestVideoFrameCallback(onFrame);
+    setTimeout(() => {
+      open = false;
+      const usable = document.visibilityState === "visible" && last && last.at > first.at;
+      resolve(usable ? ((last.frames - first.frames) * 1000) / (last.at - first.at) : null);
+    }, ms);
+  });
+}
+
+// Câmeras de celular alongam a exposição no escuro e perdem quadros. Mede o modo atual e,
+// se ficar abaixo do alvo, passa UMA vez pelos modos menores e fica com o melhor.
+async function chooseMode() {
+  const camera = facing;
+  if (tuning === attempt || tuned[camera] === true || !stream) return;
+  const current = (tuning = attempt);
+  const stale = () => current !== attempt || camera !== facing || !running;
+
+  const reopen = async (wanted) => {
+    const track = await openCamera(wanted);
+    if (track && !stale()) await sender.replaceTrack(track);
+  };
+  const settle = async () => {
+    await sleep(WARMUP_MS);
+    return stale() ? null : measureFps(MEASURE_MS);
+  };
+
+  try {
+    const cap = stream.getVideoTracks()[0].getCapabilities?.().frameRate?.max;
+    const target = Math.min(50, settings.fps * 0.83, (cap || 60) * 0.83);
+    const first = mode;
+    let fps = await settle();
+    if (fps === null || stale()) return;
+    const results = [{ wanted: first, fps }];
+    if (fps < target) {
+      for (const wanted of modes()) {
+        if (wanted[0] === first[0] && wanted[1] === first[1]) continue;
+        await reopen(wanted);
+        fps = await settle();
+        if (fps === null || stale()) return;
+        results.push({ wanted, fps });
+        if (fps >= target) break;
+      }
+    }
+    // Resolução menor só vale a pena se trouxer quadros de verdade.
+    const top = Math.max(...results.map((result) => result.fps));
+    const best = results
+      .filter((result) => result.fps >= top - 4)
+      .sort((a, b) => b.wanted[0] - a.wanted[0])[0];
+    if (best.wanted !== mode) await reopen(best.wanted);
+    if (stale()) return;
+    let reached = best.fps;
+    if (reached < Math.min(40, target)) reached = await shortenExposure(reached, stale);
+    if (stale()) return;
+    tuned[camera] = true;
+    const [width, height] = best.wanted;
+    store(
+      "mode." + camera,
+      best.fps >= Math.max(target, SLOW_FPS) ? { width, height, at: Date.now() } : null
+    );
+  } catch (error) {
+    if (!stale()) scheduleRetry(cameraError(error));
+  } finally {
+    if (tuning === current) tuning = 0;
+    // Interrompida (rede, troca de câmera): tenta de novo, mas não para sempre.
+    if (tuned[camera] !== true) {
+      tuned[camera] = (tuned[camera] || 0) + 1;
+      if (tuned[camera] >= 3) tuned[camera] = true;
+    }
+  }
+}
+
+function brightness() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(preview, 0, 0, 32, 32);
+  const { data } = context.getImageData(0, 0, 32, 32);
+  let sum = 0;
+  for (let i = 0; i < data.length; i += 4) sum += data[i] + data[i + 1] + data[i + 2];
+  return sum / (data.length / 4) / 3;
+}
+
+// Só o Chrome do Android deixa fixar a exposição. Como isso pode escurecer a imagem a
+// ponto de a mão sumir, o resultado é conferido e desfeito se não compensar.
+async function shortenExposure(before, stale) {
+  const track = stream && stream.getVideoTracks()[0];
+  const caps = track?.getCapabilities?.() || {};
+  if (!caps.exposureMode?.includes("manual") || !caps.exposureTime || !caps.iso) return before;
+  const light = brightness();
+  const now = track.getSettings();
+  const clamp = (value, range) => Math.min(range.max, Math.max(range.min, value));
+  const exposureTime = clamp(10000 / settings.fps, caps.exposureTime); // unidade: 100 µs
+  // Menos tempo de exposição se compensa com mais sensibilidade.
+  const gain = now.exposureTime > exposureTime ? now.exposureTime / exposureTime : 2;
+  const iso = clamp((now.iso || 400) * gain, caps.iso);
+  try {
+    // Em duas chamadas: o tempo só é aceito depois que o modo manual valeu.
+    await track.applyConstraints({ advanced: [{ exposureMode: "manual" }] });
+    await track.applyConstraints({ advanced: [{ exposureTime, iso }] });
+    await sleep(WARMUP_MS);
+    const fps = stale() ? null : await measureFps(MEASURE_MS);
+    if (fps !== null && fps >= before + 5 && brightness() >= Math.max(40, light * 0.6)) return fps;
+  } catch {
+    // o aparelho anunciou e não aceitou
+  }
+  await track.applyConstraints({ advanced: [{ exposureMode: "continuous" }] }).catch(() => {});
+  return before;
+}
+
+async function watchLight() {
+  if (running && tuning !== attempt && stream) {
+    const fps = await measureFps(MEASURE_MS);
+    if (fps !== null && fps > 1) {
+      if (fps < SLOW_FPS) slowReadings += 1;
+      else if (fps >= SLOW_FPS + 3) slowReadings = 0;
+    }
+  }
+  if (!running) slowReadings = 0;
+  $("light").hidden = slowReadings < 2;
+  setTimeout(watchLight, 1500);
+}
+
+function undim() {
+  clearTimeout(dimTimer);
+  dimTimer = 0;
+  $("dim").hidden = true;
+}
+
+// A tela preta poupa bateria (muito em OLED) sem parar a câmera nem a transmissão.
+function scheduleDim() {
+  if (!dimWanted || !$("state").classList.contains("live")) return undim();
+  if (dimTimer || !$("dim").hidden) return;
+  dimTimer = setTimeout(() => {
+    dimTimer = 0;
+    $("dim").hidden = false;
+  }, DIM_AFTER_MS);
+}
+
+function setDim(wanted) {
+  dimWanted = wanted;
+  $("dimmer").textContent = "Tela escura: " + (wanted ? "sim" : "não");
+  $("dimmer").setAttribute("aria-pressed", String(wanted));
+  undim();
+  scheduleDim();
 }
 
 function closeConnection() {
@@ -183,6 +394,7 @@ function onConnectionState(peer) {
     failures = 0;
     setState("Transmitindo", "live");
     showMessage("");
+    chooseMode();
   } else if (peer.connectionState === "failed") {
     scheduleRetry("A conexão caiu.");
   } else if (peer.connectionState === "disconnected") {
@@ -251,7 +463,9 @@ function start() {
   running = true;
   failures = 0;
   session = null;
+  for (const camera of Object.keys(tuned)) delete tuned[camera];
   attempt += 1;
+  $("install").hidden = true;
   $("toggle").textContent = "Parar";
   $("toggle").classList.add("stop");
   showMessage("");
@@ -262,6 +476,7 @@ function start() {
 function stop() {
   running = false;
   attempt += 1;
+  cameraTurn += 1;
   clearTimeout(retryTimer);
   closeConnection();
   closeCamera();
@@ -269,14 +484,17 @@ function stop() {
   $("toggle").textContent = "Começar";
   $("toggle").classList.remove("stop");
   $("info").hidden = true;
+  showInstallTip();
   setState("Pronto", "idle");
 }
 
 function expired() {
   stop();
+  store("token", null);
+  $("install").hidden = true;
   $("toggle").disabled = true;
-  setState("Código vencido", "bad");
-  showMessage("O airken foi reiniciado. Leia o QR code de novo.");
+  setState("Pareamento removido", "bad");
+  showMessage("Este celular não está mais pareado. Leia o QR code mostrado no PC.");
 }
 
 function takenOver() {
@@ -287,12 +505,22 @@ function takenOver() {
 
 async function flip() {
   facing = facing === "user" ? "environment" : "user";
+  slowReadings = 0;
   $("flip").textContent = "Câmera: " + (facing === "user" ? "frontal" : "traseira");
   if (!running || !stream) return;
+  if (tuning === attempt) {
+    closeCamera(); // abandona a busca da outra câmera e reconecta já com a nova
+    cameraTurn += 1;
+    failures = 0;
+    return scheduleRetry("Trocando de câmera.");
+  }
   $("flip").disabled = true;
   try {
     const track = await openCamera();
-    if (track && sender) await sender.replaceTrack(track);
+    if (track && sender) {
+      await sender.replaceTrack(track);
+      if (pc?.connectionState === "connected") chooseMode();
+    }
   } catch (error) {
     showMessage(cameraError(error));
     scheduleRetry("Falha ao trocar de câmera.");
@@ -321,6 +549,7 @@ async function updateInfo() {
   if (!width) return;
   $("info").textContent = `${width}×${height} · ${Math.round(fps || 0)} fps`;
   $("info").hidden = false;
+  $("dim-info").textContent = $("info").textContent;
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -339,7 +568,48 @@ window.addEventListener("online", () => running && scheduleRetry("A rede voltou.
 window.addEventListener("pagehide", closeConnection);
 $("toggle").addEventListener("click", () => (running ? stop() : start()));
 $("flip").addEventListener("click", flip);
+$("dimmer").addEventListener("click", () => {
+  store("dim", !dimWanted);
+  setDim(!dimWanted);
+});
+$("dim").addEventListener("click", () => {
+  undim();
+  scheduleDim();
+});
+setDim(stored("dim") === true);
 setInterval(updateInfo, 1000);
+watchLight();
+
+// Guarda o segredo que funcionou e o mantém na barra: assim o ícone criado na tela de
+// início leva o pareamento junto, mesmo que o iOS não compartilhe o armazenamento.
+function remember() {
+  if (!token) return;
+  store("token", token);
+  if (location.hash.slice(1) !== token) history.replaceState(null, "", "#" + token);
+}
+
+function showInstallTip() {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.maxTouchPoints > 4;
+  $("install").textContent = /Android/.test(navigator.userAgent)
+    ? "Para abrir com um toque: menu ⋮ → Adicionar à tela inicial."
+    : ios
+      ? "Para abrir com um toque: Compartilhar → Adicionar à Tela de Início " +
+        "(desligue “Abrir como App da Web”)."
+      : "";
+  $("install").hidden = !$("install").textContent || navigator.standalone === true;
+}
+
+// Sem pergunta pendente, a câmera começa sozinha; senão fica o botão grande.
+async function cameraGranted() {
+  try {
+    return (await navigator.permissions.query({ name: "camera" })).state === "granted";
+  } catch {
+    return false; // navegador sem essa consulta
+  }
+}
+
+// Outro QR lido na mesma aba só muda o fragmento, e a página não recarregaria sozinha.
+window.addEventListener("hashchange", () => location.reload());
 
 (async function init() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
@@ -348,17 +618,29 @@ setInterval(updateInfo, 1000);
     showMessage("Abra o endereço https:// do QR code, no Safari (iPhone) ou no Chrome (Android).");
     return;
   }
-  if (!token) {
-    $("toggle").disabled = true;
-    setState("Link incompleto", "bad");
-    showMessage("Abra esta página lendo o QR code mostrado no PC.");
-    return;
-  }
   try {
-    const reply = await api("/api/config");
-    if (reply.status === 403) return expired();
-    settings = await reply.json();
+    // O do endereço vale primeiro; um ícone antigo cai para o guardado (ou o cookie).
+    const saved = stored("token");
+    let reply;
+    for (token of new Set([fromUrl, saved || ""].filter((t, i) => t || i))) {
+      reply = await api("/api/config");
+      if (reply.status !== 403) break;
+    }
+    if (reply.status === 403) {
+      if (fromUrl || saved) return expired();
+      $("toggle").disabled = true;
+      setState("Não pareado", "bad");
+      showMessage("Abra esta página lendo o QR code mostrado no PC.");
+      return;
+    }
+    if (reply.ok) {
+      settings = await reply.json();
+      remember();
+      showInstallTip();
+    }
   } catch {
+    token = fromUrl || stored("token") || "";
     showMessage("Não consegui falar com o PC agora; vou tentar ao começar.");
   }
+  if (!running && (await cameraGranted())) start();
 })();

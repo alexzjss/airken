@@ -17,12 +17,13 @@ if sys.platform != "win32":
     pytest.skip("exige Windows", allow_module_level=True)
 
 from airken.config import DesktopConfig
-from airken.desktop import EmergencyHotkey, list_monitors, set_dpi_awareness
+from airken.desktop import EmergencyHotkey, cursor_position, list_monitors, set_dpi_awareness
 from airken.desktop import api as w
 from airken.desktop import win32 as win
 from airken.desktop._structs import POINT
 from airken.desktop.api import Show
 from airken.desktop.controller import DesktopController, half_of
+from airken.desktop.targets import create_target_source
 from airken.types import (
     ButtonDown,
     ButtonUp,
@@ -32,15 +33,30 @@ from airken.types import (
     GrabMove,
     GrabStart,
     MoveTo,
+    Resize,
+    ResizeEnd,
+    ResizeStart,
+    Zoom,
 )
 
 pytestmark = pytest.mark.windows
 
-GetCursorPos = win._bind(win.user32, "GetCursorPos", win.BOOL, ctypes.POINTER(POINT))
+GetCursorPos = win.GetCursorPos
 VK_F24 = 0x87  # tecla que ninguém usa
 
 
-def run_window(style: int) -> None:
+# Controles nativos: classe, estilo, posição na área do cliente. O último está desabilitado.
+CONTROLS = (
+    ("BUTTON", 0, (20, 20, 100, 30)),
+    ("BUTTON", 0, (20, 60, 100, 30)),
+    ("BUTTON", 3, (20, 100, 100, 24)),  # BS_AUTOCHECKBOX
+    ("EDIT", 0x00800000, (20, 140, 160, 26)),
+    ("STATIC", 0, (200, 20, 100, 30)),
+    ("BUTTON", 0x08000000, (200, 60, 100, 30)),
+)
+
+
+def run_window(style: int, controls: bool = False) -> None:
     """Corpo do processo filho: uma janela comum, sempre no topo para nada a cobrir."""
     set_dpi_awareness()
     WNDPROC = ctypes.WINFUNCTYPE(
@@ -102,6 +118,8 @@ def run_window(style: int) -> None:
     visible, topmost = 0x10000000, 0x00000008
     place = (work.left + 150, work.top + 120, 420, 320)
     hwnd = create(topmost, "AirkenTest", "airken", style | visible, *place, None, None, None, None)
+    for name, extra, place in CONTROLS if controls else ():
+        create(0, name, "segredo", 0x50000000 | extra, *place, hwnd, None, None, None)
     print(hwnd, flush=True)
     message = win.MSG()
     while win.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
@@ -109,7 +127,7 @@ def run_window(style: int) -> None:
 
 
 if __name__ == "__main__":
-    run_window(int(sys.argv[1]))
+    run_window(int(sys.argv[1]), "controls" in sys.argv)
     sys.exit()
 
 
@@ -126,9 +144,9 @@ def until(condition, timeout=5.0):
 
 
 class Target:
-    def __init__(self, style: int = OVERLAPPED) -> None:
+    def __init__(self, style: int = OVERLAPPED, *extra: str) -> None:
         self.process = subprocess.Popen(
-            [sys.executable, __file__, str(style)], stdout=subprocess.PIPE, text=True
+            [sys.executable, __file__, str(style), *extra], stdout=subprocess.PIPE, text=True
         )
         self.hwnd = int(self.process.stdout.readline())
         self.api = win.CtypesApi()
@@ -283,9 +301,9 @@ def test_wheel_reaches_the_window_in_fractions(pointer):
     pointer.desktop.execute(MoveTo(*pointer.norm(*pointer.center())))
     time.sleep(0.1)
     pointer.api.activate(pointer.hwnd)
-    pointer.api.send_mouse([w.MouseEvent(w.MOUSE_WHEEL, data=-30)])
+    pointer.api.send_input([w.MouseEvent(w.MOUSE_WHEEL, data=-30)])
     assert pointer.readline().split() == ["V", "-30"]
-    pointer.api.send_mouse([w.MouseEvent(w.MOUSE_HWHEEL, data=45)])
+    pointer.api.send_input([w.MouseEvent(w.MOUSE_HWHEEL, data=45)])
     assert pointer.readline().split() == ["H", "45"]
 
 
@@ -375,3 +393,149 @@ def test_hotkey_fires_reports_conflict_and_restarts():
     second.stop()
     if not received:
         pytest.skip("a sessão não aceita teclado simulado")
+
+
+def test_cursor_position_matches_the_pointer(pointer):
+    pointer.desktop.execute(MoveTo(*pointer.norm(333, 217)))
+    until(lambda: cursor() == (333, 217), 1)
+    assert cursor_position(DesktopConfig()) == pytest.approx(pointer.norm(333, 217))
+
+
+def test_resize_about_the_centre(target):
+    before = target.info().frame
+    target.desktop.execute(ResizeStart(*target.norm(*target.center())))
+    target.desktop.execute(Resize(1.5, 1.25))
+    target.desktop.execute(ResizeEnd())
+    until(lambda: target.info().frame.width == round(before.width * 1.5), 2)
+    after = target.wait_still().frame
+    assert after.size == pytest.approx((before.width * 1.5, before.height * 1.25), abs=2)
+    assert (after.left + after.right) / 2 == pytest.approx((before.left + before.right) / 2, abs=2)
+
+
+def test_min_size_comes_from_the_window(target):
+    width, height = target.api.min_size(target.hwnd)
+    assert 0 < width < 400 and 0 < height < 300
+
+
+def test_zoom_sends_wheel_and_leaves_ctrl_up(pointer):
+    pointer.desktop.execute(MoveTo(*pointer.norm(*pointer.center())))
+    time.sleep(0.1)
+    pointer.api.activate(pointer.hwnd)
+    pointer.desktop.execute(Zoom(0.5))
+    assert pointer.readline().split() == ["V", "60"]
+    state = win._bind(win.user32, "GetAsyncKeyState", ctypes.c_int16, ctypes.c_int)
+    assert state(w.VK_CONTROL) & 0x8000 == 0
+
+
+# --- Alvos ---
+
+
+@pytest.fixture(scope="module")
+def source():
+    source = create_target_source(DesktopConfig())
+    assert source is not None, "a UIA não iniciou"
+    yield source
+    source.close()
+    assert not source._thread.is_alive()
+
+
+@pytest.fixture
+def form(source):
+    form = Target(OVERLAPPED, "controls")
+    yield form
+    form.end()
+
+
+def expected(form, index):
+    x, y, width, height = CONTROLS[index][2]
+    corner = POINT(x, y)
+    win._bind(win.user32, "ClientToScreen", win.BOOL, win.HANDLE, ctypes.POINTER(POINT))(
+        form.hwnd, ctypes.byref(corner)
+    )
+    x0, y0 = form.norm(corner.x, corner.y)
+    x1, y1 = form.norm(corner.x + width - 1, corner.y + height - 1)
+    return x0, y0, x1, y1
+
+
+def look(form, source, ready, radius=0.5):
+    corner = form.info().rect
+    point = form.norm(corner.left + 120, corner.top + 120)  # no meio dos controles
+
+    def attempt():
+        source.look_at(*point, radius)
+        time.sleep(0.05)
+        targets = source.latest().targets
+        return targets if ready(targets) else None
+
+    found = until(attempt, 10)
+    assert found, f"{source.strategy} {source.read_ms:.0f} ms {source.latest()}"
+    return found
+
+
+def check_controls(form, targets):
+    boxes = {(t.x0, t.y0, t.x1, t.y1): t.kind for t in targets}
+    for index, kind in ((0, "button"), (1, "button"), (2, "checkbox"), (3, "edit")):
+        match = [k for box, k in boxes.items() if box == pytest.approx(expected(form, index))]
+        assert match == [kind], (index, boxes)
+    for index in (4, 5):  # texto parado e botão desabilitado
+        assert all(box != pytest.approx(expected(form, index)) for box in boxes)
+
+
+def test_scan_finds_real_controls_and_caption_buttons(form, source):
+    targets = look(form, source, lambda found: len(found) >= 7)
+    check_controls(form, targets)
+    top = form.norm(0, form.info().frame.top + 45)[1]
+    caption = [t for t in targets if t.kind == "button" and t.y0 < top and t.y1 < top]
+    assert len(caption) == 3
+    assert source.strategy == "scan"
+    print(f"scan: {source.read_ms:.1f} ms")
+
+
+def test_probe_finds_real_controls(form, source, monkeypatch):
+    # Mesmo caminho dos navegadores, sobre uma janela cujo conteúdo conhecemos
+    monkeypatch.setattr("airken.desktop.targets.BROWSER_CLASSES", ("AirkenTest",))
+    monkeypatch.setattr("airken.desktop.targets.PROBE_COLUMN", 20)
+    targets = look(form, source, lambda found: len(found) >= 4, radius=130 / 1080)
+    check_controls(form, targets)
+    assert source.strategy == "probe"
+    print(f"probe: {source.read_ms:.1f} ms")
+
+
+def test_probe_sees_through_our_overlay(form, source, monkeypatch):
+    monkeypatch.setattr("airken.desktop.targets.BROWSER_CLASSES", ("AirkenTest",))
+    create = win._bind(
+        win.user32,
+        "CreateWindowExW",
+        win.HANDLE,
+        win.DWORD,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        win.DWORD,
+        *[ctypes.c_int] * 4,
+        *[win.HANDLE] * 4,
+    )
+    # LAYERED | TRANSPARENT | TOPMOST | NOACTIVATE, como a sobreposição do Qt
+    overlay = create(
+        0x080800A8,
+        "STATIC",
+        "",
+        0x90000000,
+        *form.screen.rect[:2],
+        *form.screen.rect.size,
+        *[None] * 4,
+    )
+    assert overlay
+    alpha = win._bind(
+        win.user32,
+        "SetLayeredWindowAttributes",
+        win.BOOL,
+        win.HANDLE,
+        win.DWORD,
+        ctypes.c_uint8,
+        win.DWORD,
+    )
+    alpha(overlay, 0, 128, 2)
+    try:
+        look(form, source, lambda found: any(t.kind == "button" for t in found), 0.2)
+    finally:
+        win._bind(win.user32, "DestroyWindow", win.BOOL, win.HANDLE)(overlay)

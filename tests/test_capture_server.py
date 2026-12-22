@@ -2,6 +2,7 @@
 
 import asyncio
 import fractions
+import os
 import socket
 import ssl
 import time
@@ -74,10 +75,10 @@ class RedOnTop(VideoStreamTrack):
         return self.image
 
 
-async def _connect(capture, http, codec="video/H264"):
+async def _connect(capture, http, codec="video/H264", track=None):
     base, headers = _split(capture)
     pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
-    track = RedOnTop()
+    track = track or RedOnTop()
     pc.addTrack(track)
     codecs = RTCRtpSender.getCapabilities("video").codecs
     pc.getTransceivers()[0].setCodecPreferences([c for c in codecs if c.mimeType == codec])
@@ -126,6 +127,45 @@ async def test_streams_fresh_frames_and_reports_status(capture, codec):
             await pc.close()
 
 
+class Rotating(RedOnTop):
+    """Como um celular girado no meio da transmissão: os lados da imagem trocam."""
+
+    def turn(self, width, height):
+        image = np.zeros((height, width, 3), np.uint8)
+        image[: height // 2, :, 0] = 255
+        image[height // 2 :, :, 2] = 255
+        self.image = av.VideoFrame.from_ndarray(image, format="rgb24").reformat(format="yuv420p")
+
+
+@pytest.mark.parametrize("codec", ["video/H264", "video/VP8"])
+async def test_rotation_mid_stream(capture, codec):
+    async with aiohttp.ClientSession() as http:
+        track = Rotating()
+        track.turn(360, 640)
+        pc, _, answer = await _connect(capture, http, codec, track)
+        try:
+            for width, height in ((360, 640), (640, 360), (360, 640)):
+                track.turn(width, height)
+
+                def arrived(size=(width, height)):
+                    status = capture.status
+                    return status.phase == "streaming" and (status.width, status.height) == size
+
+                await _until(arrived)
+                await asyncio.sleep(0.2)
+                image = capture.slot.take(1).image
+                assert image.shape == (height, width, 3)
+                # Em pé: vermelho em cima, azul embaixo, sem faixas nem corte.
+                for x in (20, width - 20):
+                    assert image[20, x, 0] > 200 and image[height - 20, x, 2] > 200
+            async with http.get(
+                f"{_split(capture)[0]}/api/status", headers=_split(capture)[1], ssl=NO_VERIFY
+            ) as response:
+                assert (await response.json())["session"] == answer["session"]  # sem reconectar
+        finally:
+            await pc.close()
+
+
 async def test_new_phone_replaces_the_old_one(capture):
     base, headers = _split(capture)
 
@@ -169,7 +209,7 @@ async def test_rejects_bad_requests(capture):
         assert await status("GET", "/../config.py") == 404
         assert capture.status.phase == "waiting"
 
-        for path in ("/", "/app.js", "/style.css"):
+        for path in server.PAGES:
             async with http.get(base + path, ssl=NO_VERIFY) as response:
                 assert response.status == 200
                 assert "script-src 'self'" in response.headers["Content-Security-Policy"]
@@ -183,7 +223,7 @@ def test_start_and_stop_are_idempotent(capture):
     capture.stop()
     assert capture.url == ""
     capture.start()
-    assert capture.url.endswith(url.split("#")[1])  # o token vale por toda a execução
+    assert capture.url == url  # mesmo segredo e mesma porta ao reabrir
 
 
 def test_stop_from_inside_on_status():
@@ -216,3 +256,62 @@ def test_busy_port_tries_the_next_then_reports_error(monkeypatch):
         assert instance.status.phase == "error"
         assert "ocupadas" in instance.status.message
         instance.stop()
+
+
+def _server(port=0):
+    return CaptureServer(CaptureConfig(port=port, host="127.0.0.1"), FrameSlot(), lambda s: None)
+
+
+async def test_pairing_survives_restart_and_can_be_forgotten(capture, tmp_path):
+    base, headers = _split(capture)
+    async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as http:
+
+        async def config(sent):
+            async with http.get(f"{base}/api/config", headers=sent, ssl=NO_VERIFY) as response:
+                return response.status
+
+        assert not capture.paired
+        pc, _, _ = await _connect(capture, http)
+        try:
+            await _until(lambda: capture.paired)
+            url = capture.url
+            again = _server()
+            assert again.paired and again._pairing.token == headers["X-Airken-Token"]
+            assert again._pairing.port == int(base.rsplit(":", 1)[1])
+
+            assert await config(headers) == 200
+            # Página sem o token (armazenamento apagado): o cookie basta, mas só com o cabeçalho.
+            assert await config({"X-Airken-Token": ""}) == 200
+            assert await config({}) == 403
+
+            capture.forget_devices()
+            assert not capture.paired and capture.url != url
+            assert capture.status.phase == "waiting" and capture._session is None
+            assert await config(headers) == 403
+            assert await config(_split(capture)[1]) == 200
+            assert not _server().paired
+        finally:
+            await pc.close()
+    if os.name == "posix":
+        assert (tmp_path / "pairing.json").stat().st_mode & 0o777 == 0o600
+
+
+async def test_wrong_tokens_are_rate_limited(capture):
+    base, headers = _split(capture)
+    async with aiohttp.ClientSession() as http:
+
+        async def status(sent):
+            async with http.get(f"{base}/api/status", headers=sent, ssl=NO_VERIFY) as response:
+                return response.status
+
+        for _ in range(server.MAX_FAILURES):
+            assert await status({"X-Airken-Token": "errado"}) == 403
+        assert await status({"X-Airken-Token": "errado"}) == 429
+        assert await status(headers) == 429
+
+
+def test_damaged_pairing_file_is_replaced(tmp_path):
+    (tmp_path / "pairing.json").write_text("[1]")
+    instance = _server()
+    assert len(instance._pairing.token) >= 32 and not instance.paired
+    instance.forget_devices()  # parado também funciona

@@ -12,7 +12,7 @@ from PySide6.QtGui import QImage, QKeyEvent
 from PySide6.QtWidgets import QApplication
 
 from airken.config import Config
-from airken.types import CaptureStatus, EngineState, Hand, HandFrame, Mode, PipelineStats
+from airken.types import CaptureStatus, EngineState, Hand, HandFrame, Mode, PipelineStats, Target
 from airken.ui import overlay as overlay_module
 from airken.ui.flash import MIN_SWITCH_INTERVAL, FlashWindow
 from airken.ui.overlay import Overlay
@@ -86,31 +86,125 @@ def test_switch_signal_only_from_user(panel):
 
 
 def test_buttons_and_busy(panel):
-    calibrate = record(panel.calibrate_requested)
+    train = record(panel.training_requested)
     latency = record(panel.latency_test_requested)
     streaming(panel)
-    panel.calibrate_button.click()
+    panel.train_button.click()
     panel.latency_button.click()
-    assert len(calibrate) == len(latency) == 1
+    assert len(train) == len(latency) == 1
     panel.set_busy("Baixando o modelo…")
-    assert not panel.calibrate_button.isEnabled() and not panel.switch.isEnabled()
+    assert not panel.train_button.isEnabled() and not panel.switch.isEnabled()
+    assert not panel.record_button.isEnabled()
     panel.set_busy(None)
     assert panel.switch.isEnabled() and panel.busy_box.isHidden()
 
 
-def test_calibration_and_cancel(panel):
-    cancelled = record(panel.calibration_cancelled)
+def test_train_highlight_follows_profile(panel):
+    assert panel.train_button.property("tone") == "primary"
+    panel.config.gestures.trained = True
+    panel.reload_config()
+    assert panel.train_button.property("tone") == ""
+
+
+def test_training_flow(panel):
+    cancelled, requested = record(panel.training_cancelled), record(panel.training_requested)
     streaming(panel)
-    panel.set_calibration("top_left", 0.5, "Canto superior esquerdo")
-    assert panel.calibration_box.isVisible()
-    assert panel.calibration_bar.value() == 500
-    assert not panel.calibrate_button.isEnabled()
-    panel.cancel_button.click()
-    assert len(cancelled) == 1 and panel.calibration_box.isHidden()
-    panel.config.gestures.zone_x0, panel.config.gestures.zone_x1 = 0.2, 0.4
-    panel.set_calibration("done", 1.0, "Pronto")
-    assert panel.sensitivity_slider.value() == 100  # relê a zona calibrada
-    assert panel.calibrate_button.isEnabled()
+    for step in ("relax", "pinch", "middle", "scroll"):
+        panel.set_training(step, 0.5, f"Passo {step}")
+        QApplication.processEvents()
+        assert panel.training.isVisible() and panel.preview.isVisible()
+        assert not panel.tabs.isVisible()
+        assert panel.training.message.text() == f"Passo {step}"
+        assert panel.training.bar.value() == 500
+    assert [tile.state for tile in panel.training.tiles] == ["done"] * 3 + ["current"]
+    panel.training.cancel_button.click()
+    assert len(cancelled) == 1 and panel.tabs.isVisible() and not panel.training.isVisible()
+
+    panel.set_training("failed", 0.0, "")
+    panel.training.retry_button.click()
+    assert len(requested) == 1
+    panel.training.cancel_button.click()  # "Fechar" não cancela nada
+    assert len(cancelled) == 1 and not panel.training.isVisible()
+
+    panel.set_training("done", 1.0, "")
+    assert not panel.training.bar.isVisible()
+    panel.set_training("", 0.0, "")
+    assert not panel.training.isVisible()
+
+
+def test_disconnect_cancels_training(panel):
+    cancelled = record(panel.training_cancelled)
+    streaming(panel)
+    panel.set_training("pinch", 0.2, "")
+    panel.set_capture_status(CaptureStatus("waiting", URL))
+    assert len(cancelled) == 1 and panel.tabs.isVisible()
+
+
+def test_recording_states(panel):
+    toggled = record(panel.record_toggled)
+    marks, folder = record(panel.mark_requested), record(panel.open_recordings_requested)
+    streaming(panel)
+    box = panel.dock.record
+    panel.record_button.click()
+    assert toggled == [(True,)] and not box.running.isVisible()  # quem decide é o app
+    panel.set_recording(True, 83.9, 2340, 1)
+    QApplication.processEvents()
+    assert box.running.isVisible() and not panel.record_button.isVisible()
+    assert box.time_label.text() == "Gravando 01:23"
+    assert box.count_label.text() == "2.340 quadros · 1 marca"
+    panel.set_mark_hotkey(True, "F9")
+    assert box.mark_button.text() == "&Marcar problema (F9)"
+    panel.set_mark_hotkey(False, "F9")
+    assert "F9" not in box.mark_button.text()
+    box.mark_button.click()
+    box.stop_button.click()
+    assert len(marks) == 1 and toggled[-1] == (False,)
+    panel.set_recording(False, 90, 2500, 1)
+    panel.set_recording_saved(r"C:\Users\x\AppData\sessao-1.jsonl")
+    QApplication.processEvents()
+    assert box.saved_label.text() == "Sessão salva:\nsessao-1.jsonl" and box.open_button.isVisible()
+    box.open_button.click()
+    assert len(folder) == 1 and panel.record_button.isVisible()
+
+
+@pytest.mark.parametrize("shape", [(1280, 720), (720, 1280)])
+def test_record_block_never_squeezed(panel, shape):
+    panel.resize(900, 620)
+    streaming(panel)
+    panel.set_preview(np.zeros((*shape, 3), np.uint8), None)
+    states = (
+        lambda: panel.set_recording(True, 1, 30, 0),
+        lambda: (panel.set_recording(False, 2, 60, 0), panel.set_recording_saved("/x/s.jsonl")),
+    )
+    box = panel.dock.record
+    for change in states:
+        change()
+        QApplication.processEvents()
+        for widget in (box.stop_button, box.open_button, panel.record_button):
+            if widget.isVisible():
+                assert widget.height() >= widget.minimumSizeHint().height()
+
+
+def test_recording_can_be_stopped_without_video(panel):
+    toggled = record(panel.record_toggled)
+    streaming(panel)
+    panel.set_recording(True, 1, 10, 0)
+    panel.set_capture_status(CaptureStatus("waiting", URL))
+    assert panel.recording_box.isVisible()
+    panel.banner_stop_button.click()
+    assert toggled == [(False,)]
+    panel.set_recording(False, 1, 10, 0)
+    assert not panel.recording_box.isVisible()
+
+
+def test_low_fps_hint_has_hysteresis(panel):
+    def at(fps):
+        panel.set_capture_status(CaptureStatus("streaming", URL, "", 720, 1280, fps))
+        QApplication.processEvents()
+        return panel.dock.hint.isVisible()
+
+    assert not at(30) and at(24) and "24 quadros" in panel.dock.hint.text()
+    assert at(27.4) and not at(28) and not at(27.4)
 
 
 def test_settings_edit_config_debounced(panel):
@@ -118,28 +212,75 @@ def test_settings_edit_config_debounced(panel):
     panel.reload_config()
     wait(350)
     assert changes == []
-    gestures = panel.config.gestures
-    center = (gestures.zone_x0 + gestures.zone_x1) / 2
-    for value in (10, 40, 100):
-        panel.sensitivity_slider.setValue(value)
-    panel.smoothing_slider.setValue(100)
-    panel.speed_slider.setValue(100)
+    config = panel.config
+    panel.sliders["pointer_speed"].setValue(250)
+    panel.sliders["smoothing"].setValue(100)
+    panel.sliders["magnet"].setValue(0)
+    panel.sliders["predict_ms"].setValue(45)
+    panel.sliders["scroll_inertia"].setValue(200)
+    panel.sliders["scroll_speed"].setValue(300)
     panel.hand_combo.setCurrentIndex(panel.hand_combo.findData("left"))
+    panel.big_switches["body"].click()
     assert changes == []
     wait(450)
     assert len(changes) == 1
-    assert gestures.zone_x1 - gestures.zone_x0 == pytest.approx(0.2)
-    assert (gestures.zone_x0 + gestures.zone_x1) / 2 == pytest.approx(center)
-    assert gestures.filter_min_cutoff == pytest.approx(0.3)
-    assert gestures.scroll_speed == 3.0
-    assert gestures.control_side == "left"
+    assert config.gestures.pointer_speed == 2.5 and config.gestures.smoothing == 1.0
+    assert config.assist.magnet == 0 and panel.slider_values["magnet"].text() == "Desligado"
+    assert config.assist.predict_ms == 45 and config.assist.scroll_inertia == 2.0
+    assert config.gestures.scroll_speed == 3.0 and config.gestures.control_side == "left"
+    assert config.big.body is True and config.big.palm is True
+
+
+def test_restore_defaults_keeps_training(panel):
+    gestures = panel.config.gestures
+    gestures.trained, gestures.pinch_closed, gestures.pointer_speed = True, 0.4, 2.0
+    panel.config.assist.magnet, panel.config.big.head = 0.0, False
+    panel.reload_config()
+    panel.defaults_button.click()
+    assert gestures.pointer_speed == 1.0 and panel.sliders["pointer_speed"].value() == 100
+    assert panel.config.assist.magnet == 0.6 and panel.config.big.head
+    assert gestures.trained and gestures.pinch_closed == 0.4
 
 
 def test_close_flushes_pending_change(panel):
     changes, closing = record(panel.config_changed), record(panel.closing)
-    panel.speed_slider.setValue(90)
+    panel.sliders["scroll_speed"].setValue(90)
     panel.close()
     assert len(changes) == 1 and len(closing) == 1
+
+
+@pytest.mark.parametrize("size", [(900, 620), (1400, 900)])
+def test_layout_follows_phone_rotation(panel, size):
+    panel.resize(*size)
+    streaming(panel)
+    page, preview, dock = panel.live_page, panel.preview, panel.dock
+    portrait = np.zeros((1280, 720, 3), np.uint8)
+    landscape = np.zeros((720, 1280, 3), np.uint8)
+    for image in (portrait, landscape, portrait, landscape):
+        panel.set_preview(image, None)
+        # Sem processar eventos: a troca já vale para a próxima pintura.
+        tall = image.shape[0] > image.shape[1]
+        if tall:
+            assert dock.x() >= preview.geometry().right()
+            assert preview.height() == page.height()
+        else:
+            assert dock.y() >= preview.geometry().bottom()
+        QApplication.processEvents()
+        assert panel.size().toTuple() == size
+        for child in (preview, dock):
+            assert page.rect().contains(child.geometry())
+        assert dock.height() >= dock.minimumSizeHint().height()
+        shown = preview.image_rect()
+        assert shown.width() * shown.height() > 0.25 * page.width() * page.height()
+    for image in (portrait, landscape):
+        panel.set_preview(image, None)
+        panel.set_training("pinch", 0.5, "Junte o polegar e o indicador")
+        QApplication.processEvents()
+        assert panel.size().toTuple() == size
+        assert panel.training.x() >= preview.geometry().right()
+        assert panel.training.width() >= panel.training.minimumSizeHint().width()
+        assert page.rect().contains(panel.training.geometry())
+        assert page.rect().contains(preview.geometry())
 
 
 def test_qr_decodes(panel, app):
@@ -184,6 +325,43 @@ def test_messages_and_stats(panel):
     assert not panel.emergency_key.isVisible()
     panel.set_latency_result("90 ms")
     assert panel.latency_label.text() == "90 ms"
+
+
+def test_overlay_target_highlight(overlay):
+    target = Target(0.2, 0.2, 0.6, 0.6, "button")
+    overlay.update_target(target)
+    wait(200)
+    assert not overlay._timer.isActive()
+    area = overlay.screen().geometry()
+
+    def point(x, y):
+        return QPoint(int(x * area.width()), int(y * area.height()))
+
+    assert overlay.last_dirty.contains(point(0.2, 0.4))  # a borda
+    assert not overlay.last_dirty.contains(point(0.4, 0.4))  # o miolo nunca
+    image = overlay.grab().toImage()
+    edge = point(0.2, 0.4)
+    assert any(image.pixelColor(edge.x() - d, edge.y()).alpha() > 100 for d in range(3, 7))
+    overlay.update_target(None)
+    wait(200)
+    assert overlay._highlight is None and not overlay._timer.isActive()
+    overlay.update_target(target)
+    overlay.update_state(EngineState(Mode.POINTING, (0.5, 0.5)))
+    overlay.update_state(EngineState())  # sem controle, o realce some
+    wait(200)
+    assert overlay._highlight is None
+
+
+def test_overlay_recording_and_paused(overlay):
+    overlay.set_recording(True)
+    assert overlay.last_dirty.contains(QPoint(overlay.width() // 2, 12))
+    overlay.set_paused(True)
+    overlay.flash("Janela maximizada")
+    assert not overlay._paused_rect().intersects(overlay._flash_rect())
+    assert overlay.grab().toImage().pixelColor(overlay.width() // 2, 12).red() > 200
+    overlay.set_recording(False)
+    overlay.set_paused(False)
+    assert overlay._paused_rect() is None
 
 
 def test_overlay_flags(overlay):

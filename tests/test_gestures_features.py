@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -9,7 +10,11 @@ from airken.types import Hand
 from gesture_hands import (
     FIST,
     GRIP,
+    LOOSE,
+    LOOSE_TWO,
+    LOOSE_V,
     MIDDLE_PINCH,
+    OBLIQUE,
     OPEN,
     PINCH,
     POINT,
@@ -29,14 +34,13 @@ VIEWS = [
     View(pitch=-35),
     View(pitch=25, yaw=20),
     View(aspect=9 / 16, scale=0.9),
+    View(**{**OBLIQUE, "noise": 0.0}),
 ]
 EXPECTED = {
     "palm": [OPEN],
     "fist": [FIST],
-    "scroll": [TWO],
-    "left": [PINCH, GRIP, POINT_PINCH],
-    "right": [MIDDLE_PINCH],
-    "none": [POINT],
+    "scroll": [TWO, LOOSE_TWO],
+    "none": [POINT, LOOSE, LOOSE_V, PINCH, GRIP, POINT_PINCH, MIDDLE_PINCH],
 }
 
 
@@ -47,8 +51,6 @@ def classify(f) -> str:
             ("palm", ft.is_palm(f, held=False)),
             ("fist", ft.is_fist(f, held=False)),
             ("scroll", ft.is_scroll(f, held=False)),
-            ("left", ft.is_left_pinch(f)),
-            ("right", ft.is_right_pinch(f, held=False)),
         )
         if hit
     ]
@@ -64,10 +66,13 @@ def test_each_pose_is_recognised_from_every_viewpoint(expected, view):
         assert classify(f) == expected, pose
 
 
-def test_back_of_hand_is_not_a_palm():
-    hand = render(joints(OPEN), (0.5, 0.5), View(side="left"))
-    flipped = Hand("right", hand.score, hand.points, hand.world)
-    assert not ft.is_palm(ft.extract(flipped, 16 / 9), held=False)
+@pytest.mark.parametrize("label", ["left", "right"])
+def test_facing_does_not_depend_on_the_label(label):
+    for view, palm in ((View(), True), (View(yaw=180), False)):
+        f = ft.extract(replace(render(joints(LOOSE_V), (0.5, 0.5), view), side=label), 16 / 9)
+        assert (f.facing > 0) is palm
+        f = ft.extract(replace(render(joints(OPEN), (0.5, 0.5), view), side="right"), 16 / 9)
+        assert ft.is_palm(f, held=False) is palm
 
 
 def test_downward_palm_does_not_count():
@@ -107,7 +112,7 @@ def test_filter_smooths_noise_and_follows_motion():
     f = OneEuroFilter(1.2, 0.02)
     out = [f(500 + rng.normal(0, 3), i / 30) for i in range(120)]
     assert np.std(out[30:]) < 1.2
-    # 1 tela/s: atraso abaixo de 30 ms de movimento
+    # 1000 unidades/s: atraso abaixo de 30 ms de movimento
     f.reset()
     for i in range(60):
         y = f(1000 * i / 60, i / 60)

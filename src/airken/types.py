@@ -42,6 +42,28 @@ class HandFrame:
     t_done: float = 0.0  # fim da inferência
 
 
+@dataclass(frozen=True, slots=True)
+class Face:
+    yaw: float  # graus; + = rosto virado para a direita do usuário
+    pitch: float  # graus; + = para cima
+    roll: float  # graus; + = cabeça inclinada para a direita do usuário
+    x: float  # centro do rosto, imagem espelhada
+    y: float
+    size: float  # altura do rosto em alturas de imagem
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BodyFrame:
+    """Rosto e corpo, lidos poucas vezes por segundo em outra thread."""
+
+    t: float  # t_recv do quadro de origem
+    aspect: float
+    face: Face | None = None
+    # float32 (33, 3) do MediaPipe Pose: x, y espelhados e visibilidade. Os índices seguem o
+    # corpo real do usuário (11 = ombro esquerdo dele).
+    pose: np.ndarray | None = None
+
+
 class Mode(Enum):
     IDLE = "idle"  # sem controle; esperando a palma aberta
     ARMING = "arming"  # palma aberta detectada, enchendo o progresso
@@ -99,6 +121,19 @@ class Scroll:
 
 
 @dataclass(frozen=True, slots=True)
+class ScrollStart:
+    """Dedos tocaram a página: para o embalo anterior."""
+
+
+@dataclass(frozen=True, slots=True)
+class ScrollEnd:
+    """Dedos soltaram a página; a velocidade (cliques/s, sinais de Scroll) vira embalo."""
+
+    vx: float = 0.0
+    vy: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
 class GrabStart:
     x: float
     y: float
@@ -124,6 +159,60 @@ class CloseGrabbed:
     """Fecha a janela agarrada e encerra o agarre; nenhum GrabEnd vem depois."""
 
 
+class Action(Enum):
+    NEXT_WINDOW = "next_window"
+    PREV_WINDOW = "prev_window"
+    TASK_VIEW = "task_view"
+    SHOW_DESKTOP = "show_desktop"
+    PLAY_PAUSE = "play_pause"
+    SEEK_BACK = "seek_back"  # seta esquerda
+    SEEK_FORWARD = "seek_forward"  # seta direita
+    VOLUME_UP = "volume_up"
+    VOLUME_DOWN = "volume_down"
+    BACK = "back"  # Alt + seta esquerda
+    FORWARD = "forward"
+    PREV_SLIDE = "prev_slide"  # Page Up
+    NEXT_SLIDE = "next_slide"
+    DICTATE = "dictate"  # Win + H, ditado do Windows
+
+
+@dataclass(frozen=True, slots=True)
+class Shortcut:
+    """Ação única do sistema, disparada por um gesto grande."""
+
+    action: Action
+
+
+@dataclass(frozen=True, slots=True)
+class Zoom:
+    """Ctrl + roda no ponto atual do cursor; + aproxima. Em cliques, fracionário."""
+
+    amount: float
+
+
+@dataclass(frozen=True, slots=True)
+class ResizeStart:
+    """Dois punhos seguram a janela sob o ponto."""
+
+    x: float
+    y: float
+
+
+@dataclass(frozen=True, slots=True)
+class Resize:
+    """Tamanho relativo ao do ResizeStart e deslocamento do centro, em telas."""
+
+    scale_x: float
+    scale_y: float
+    dx: float = 0.0
+    dy: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class ResizeEnd:
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class ReleaseAll:
     """Solta botões e janela sem efeitos (mão perdida, pausa, emergência)."""
@@ -133,11 +222,18 @@ Command = (
     MoveTo
     | ButtonDown
     | ButtonUp
+    | ScrollStart
     | Scroll
+    | ScrollEnd
     | GrabStart
     | GrabMove
     | GrabEnd
     | CloseGrabbed
+    | Shortcut
+    | Zoom
+    | ResizeStart
+    | Resize
+    | ResizeEnd
     | ReleaseAll
 )
 
@@ -164,6 +260,50 @@ class PipelineStats:
     inference_ms: float = 0.0  # mediana
     pipeline_ms: float = 0.0  # mediana, de Frame.t_recv até o comando executado
     delegate: str = ""  # "GPU" ou "CPU"
+
+
+class Scene(Enum):
+    """O que está em primeiro plano; decide o que os mesmos poucos gestos fazem."""
+
+    GENERAL = "general"
+    BROWSER = "browser"
+    VIDEO = "video"  # tela cheia com mídia
+    SLIDES = "slides"
+
+
+@dataclass(frozen=True, slots=True)
+class Context:
+    scene: Scene = Scene.GENERAL
+    editing: bool = False  # o foco está em um campo de texto
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    """Elemento clicável na tela, em coordenadas normalizadas do monitor controlado."""
+
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    kind: str = ""  # button, link, tab, edit, ...
+
+
+@dataclass(frozen=True, slots=True)
+class TargetSet:
+    t: float = 0.0  # quando a leitura terminou
+    targets: tuple[Target, ...] = ()
+
+
+class TargetSource(Protocol):
+    """Lê elementos clicáveis em segundo plano; nunca bloqueia quem chama."""
+
+    def look_at(self, x: float, y: float, radius: float) -> None:
+        """Pede os alvos em volta de um ponto (raio em alturas de tela). O último vence."""
+        ...
+
+    def latest(self) -> TargetSet: ...
+
+    def close(self) -> None: ...
 
 
 class Desktop(Protocol):

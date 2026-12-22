@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -17,23 +18,33 @@ from airken.types import (
     MoveTo,
     ReleaseAll,
     Scroll,
+    ScrollEnd,
+    ScrollStart,
 )
 from gesture_hands import (
     FIST,
     GRIP,
+    LOOSE,
+    LOOSE_MIDDLE,
+    LOOSE_TAP,
+    LOOSE_TWO,
+    LOOSE_V,
+    LOOSE_V_TAP,
     MIDDLE_PINCH,
+    OBLIQUE,
     OPEN,
     PINCH,
     POINT,
     POINT_PINCH,
     TWO,
+    Pose,
     Sim,
     joints,
     kinds,
     render,
 )
 
-FPS = [20, 30, 60]
+FPS = [24, 60]
 NOISE = 0.0012  # ~1 px em 720p
 
 
@@ -46,7 +57,13 @@ def of(commands, kind):
     return [c for c in commands if isinstance(c, kind)]
 
 
-def grab(sim, at=(0.5, 0.5)):
+def user(seed=0, **view) -> Sim:
+    """O cenário do primeiro teste real: retrato, 24 quadros/s, vista oblíqua, rótulo oscilando."""
+    return Sim(seed=seed, **{**OBLIQUE, "fps": 24, "flicker": 0.08, **view})
+
+
+def grab(sim, at=(0.0, 0.0), cursor=(0.5, 0.5)):
+    sim.engine.start = cursor
     sim.arm(at)
     out = sim.go(FIST, secs=0.2) + sim.hold(0.2)
     assert kinds(out) == ["GrabStart"]
@@ -78,7 +95,7 @@ def test_back_of_hand_and_waving_do_not_arm(sim):
     assert sim.mode is Mode.IDLE
     sim.turn(yaw=0)
     for i in range(6):
-        sim.go(to=(1.2 if i % 2 else -0.2, 0.5), secs=0.25)
+        sim.go(to=(0.2 if i % 2 else -0.2, 0.0), secs=0.25)
     assert not sim.log
 
 
@@ -133,12 +150,48 @@ def test_short_dropout_keeps_the_drag(sim):
     assert sim.mode is Mode.PINCHING
 
 
-def test_lowering_the_hand_deactivates(sim):
-    sim.arm()
-    out = sim.go(to=(0.5, 1.56), secs=0.6) + sim.hold(0.3)
+@pytest.mark.parametrize("aspect", [9 / 16, 16 / 9])
+def test_dropping_the_hand_is_a_clutch(aspect):
+    sim = Sim(fps=24, aspect=aspect, noise=NOISE).arm()
+    sim.go(LOOSE_V)
+    sim.go(to=(0.04, -0.03), secs=0.4)
+    sim.hold(0.3)
+    before = sim.cursor
+    bottom = 0.56 / sim.view.scale
+    out = sim.go(to=(0.04, bottom), secs=0.4) + sim.hold(0.4)
     assert kinds(out) == ["ReleaseAll"]
+    assert sim.engine.start == pytest.approx(tuple(before), abs=0.02)
+    assert sim.hold(1.0) == []
+    # De volta, o cursor continua de onde estava
+    sim.pose, sim.at = OPEN, np.zeros(2)
+    sim.hold(0.5)
+    assert sim.cursor == pytest.approx(before, abs=0.02)
+
+
+def test_hanging_fingers_deactivate(sim):
+    sim.arm()
+    sim.turn(roll=170)
+    assert kinds(sim.hold(0.6)) == ["ReleaseAll"]
+
+
+@pytest.mark.parametrize("aspect", [9 / 16, 16 / 9])
+def test_a_hand_resting_low_keeps_control(aspect):
+    low = 0.38 / 1.2
+    sim = Sim(fps=24, aspect=aspect, scale=1.2, pitch=-50, noise=NOISE).arm((0.0, low))
+    out = sim.go(LOOSE) + sim.hold(1.0) + sim.go(to=(0.05, low + 0.03)) + sim.hold(1.0)
+    assert kinds(out) == []
+    assert sim.mode is Mode.POINTING
+
+
+def test_start_and_quick_rearm():
+    sim = Sim()
+    sim.engine.start = (0.2, 0.9)
+    sim.arm()
+    assert sim.cursor == pytest.approx((0.2, 0.9), abs=0.01)
+    sim.gone(0.4)
     assert sim.mode is Mode.IDLE
-    assert sim.hold(1.0) == []  # palma aberta lá embaixo também não reativa
+    sim.hold(0.35)  # metade do tempo normal
+    assert sim.mode is Mode.POINTING
 
 
 def test_reset_releases_only_when_active():
@@ -153,12 +206,50 @@ def test_reset_releases_only_when_active():
 # --- Cursor ---
 
 
-def test_cursor_maps_the_zone_to_the_screen(sim):
+def travel(to, secs, **kw) -> np.ndarray:
+    """Pixels percorridos em uma tela 1920x1080."""
+    sim = Sim(**{"noise": 0.0, **kw}).arm()
+    sim.go(to=to, secs=secs)
+    sim.hold(0.5)
+    return (sim.cursor - 0.5) * (1920, 1080)
+
+
+FORMATS = [9 / 16, 3 / 4, 4 / 3, 16 / 9]
+
+
+@pytest.mark.parametrize("aspect", FORMATS)
+@pytest.mark.parametrize("scale", [0.5, 1.6])
+def test_same_motion_same_pixels_in_any_format_and_distance(aspect, scale):
+    reference = travel((0.03, 0.0), 0.4)[0]
+    right = travel((0.03, 0.0), 0.4, aspect=aspect, scale=scale)
+    down = travel((0.0, 0.03), 0.4, aspect=aspect, scale=scale)
+    assert right == pytest.approx((reference, 0), abs=2)
+    assert down == pytest.approx((0, reference), abs=2)
+
+
+@pytest.mark.parametrize("secs", [0.25, 0.6, 1.5])
+def test_travel_does_not_depend_on_the_frame_rate(secs):
+    far = [travel((0.03, 0.0), secs, fps=fps)[0] for fps in (20, 24, 30, 60)]
+    assert max(far) < 1.08 * min(far)
+
+
+def test_slow_is_precise_and_fast_crosses_the_screen():
+    assert 8 < travel((0.003, 0.0), 0.5)[0] < 20  # 3 mm: um ajuste fino, sem zona morta
+    sim = Sim(fps=24)
+    sim.engine.start = (0.0, 0.5)
+    sim.arm((-0.06, 0.0))
+    sim.go(to=(0.05, 0.0), secs=0.2)
+    sim.hold(0.2)
+    assert sim.cursor[0] > 0.95
+
+
+def test_overshoot_is_discarded(sim):
     sim.arm()
-    for to in ((0.0, 0.0), (1.0, 0.25), (0.3, 1.0), (1.3, -0.3)):
-        sim.go(to=to, secs=0.4)
-        last = of(sim.hold(0.5), MoveTo)[-1]
-        assert (last.x, last.y) == pytest.approx(np.clip(to, 0, 1), abs=0.012)
+    sim.go(to=(0.2, 0.0), secs=0.3)
+    assert sim.cursor[0] == 1.0
+    sim.hold(0.3)
+    sim.go(to=(0.19, 0.0), secs=0.3)
+    assert sim.cursor[0] < 0.99
 
 
 def test_still_hand_gives_a_still_cursor(sim):
@@ -166,22 +257,36 @@ def test_still_hand_gives_a_still_cursor(sim):
     sim.go(POINT)
     sim.hold(0.3)
     moves = np.array([(c.x, c.y) for c in of(sim.hold(1.5), MoveTo)])
-    assert moves.std(axis=0).max() < 0.003
+    assert np.ptp(moves * (1920, 1080), axis=0).max() < 6
 
 
-def test_zone_change_moves_smoothly():
-    sim = Sim().arm((0.2, 0.2))
-    before = of(sim.hold(0.1), MoveTo)[-1]
-    image = sim.anchor(sim.at)
-    config = GestureConfig(zone_x0=0.2, zone_y0=0.2, zone_x1=0.6, zone_y1=0.6)
-    sim.engine.config = config
-    moves = [before]
-    for _ in range(40):
-        moves += of(sim.feed(render(joints(OPEN), image, sim.view)), MoveTo)
-    steps = np.abs(np.diff([(c.x, c.y) for c in moves], axis=0)).max()
-    assert steps < 0.15
-    expected = ((image[0] - 0.2) / 0.4, (image[1] - 0.2) / 0.4)
-    assert (moves[-1].x, moves[-1].y) == pytest.approx(expected, abs=0.01)
+def test_user_resting_hand_is_steady():
+    spans = []
+    for seed in range(6):
+        sim = user(seed).arm()
+        sim.go(LOOSE)
+        sim.hold(0.5)
+        moves = np.array([(c.x, c.y) for c in of(sim.hold(1.5), MoveTo)])
+        spans.append(np.ptp(moves * (1920, 1080), axis=0).max())
+    assert np.median(spans) < 3
+
+
+@pytest.mark.parametrize("before, after", [(9 / 16, 16 / 9), (16 / 9, 9 / 16)])
+@pytest.mark.parametrize("pose", [LOOSE_V, PINCH, FIST, TWO])
+def test_rotating_the_phone_mid_use(before, after, pose):
+    sim = Sim(fps=24, aspect=before, scale=1.0, noise=NOISE).arm()
+    sim.go(pose)
+    sim.hold(0.3)
+    held = sim.mode is not Mode.POINTING
+    cursor = sim.cursor
+    sim.turn(aspect=after, scale=1.6)
+    out = sim.hold(1.0)
+    expected = ["ReleaseAll"] if held else []
+    assert kinds(out, "ScrollStart") == expected
+    assert sim.cursor == pytest.approx(cursor, abs=0.01)
+    out = sim.go(OPEN) + sim.hold(0.4)
+    assert "ButtonDown" not in kinds(out) and "GrabStart" not in kinds(out)
+    assert kinds(sim.go(PINCH) + sim.hold(0.1)) == ["ButtonDown"]
 
 
 # --- Clique ---
@@ -190,16 +295,17 @@ def test_zone_change_moves_smoothly():
 @pytest.mark.parametrize("pinch", [PINCH, GRIP, POINT_PINCH])
 @pytest.mark.parametrize("rest", [OPEN, POINT])
 def test_click_lands_where_the_user_aimed(sim, rest, pinch):
-    sim.arm((0.4, 0.6))
+    sim.arm()
     sim.go(rest)
-    sim.hold(0.2)
+    sim.hold(0.4)
+    aim = sim.cursor
     # A mão escorrega um pouco enquanto pinça
-    out = sim.go(pinch, to=(0.41, 0.61), secs=0.15) + sim.hold(0.12) + sim.go(rest, secs=0.15)
+    out = sim.go(pinch, to=(0.004, 0.004), secs=0.15) + sim.hold(0.12) + sim.go(rest, secs=0.15)
     out += sim.hold(0.2)
     assert kinds(out) == ["ButtonDown", "ButtonUp"]
     down, up = of(out, ButtonDown)[0], of(out, ButtonUp)[0]
     assert down.button == "left"
-    assert (down.x, down.y) == pytest.approx((0.4, 0.6), abs=0.015)
+    assert (down.x, down.y) == pytest.approx(tuple(aim), abs=0.006)
     assert (up.x, up.y) == (down.x, down.y)
 
 
@@ -215,8 +321,6 @@ def test_double_click_hits_the_same_pixel(sim):
 
 
 def test_double_tap_with_barely_open_fingers():
-    from gesture_hands import Pose
-
     ajar = Pose(GRIP.curls, (-0.026, 0.020, -0.012), 8)  # ~3 cm entre as pontas
     sim = Sim(fps=30, noise=NOISE).arm()
     out = sim.go(GRIP) + sim.hold(0.1) + sim.go(ajar, secs=0.1) + sim.hold(0.07)
@@ -225,16 +329,46 @@ def test_double_tap_with_barely_open_fingers():
     assert kinds(out) == ["ButtonDown", "ButtonUp"] * 2
 
 
+@pytest.mark.parametrize("rest, tap", [(LOOSE, LOOSE_TAP), (LOOSE_V, LOOSE_V_TAP)])
+def test_user_taps_click(rest, tap):
+    hits = 0
+    for seed in range(12):
+        sim = user(seed).arm()
+        sim.go(rest)
+        sim.hold(0.5)
+        aim = sim.cursor
+        out = sim.go(tap, secs=0.12) + sim.hold(0.08) + sim.go(rest, secs=0.12) + sim.hold(0.2)
+        down = of(out, ButtonDown)
+        hits += (
+            kinds(out) == ["ButtonDown", "ButtonUp"]
+            and down[0].button == "left"
+            and np.abs((np.array([down[0].x, down[0].y]) - aim) * (1920, 1080)).max() < 12
+        )
+    assert hits >= 11
+
+
+def test_user_pointing_does_not_click():
+    rng = np.random.default_rng(3)
+    out = []
+    for rest in (LOOSE, LOOSE_V, OPEN):
+        sim = user(5).arm()
+        for _ in range(12):
+            curls = np.clip(np.array(rest.curls) + rng.normal(0, 0.04, 4), 0, 1)
+            thumb = np.array(rest.thumb) + rng.normal(0, 0.005, 3)
+            pose = replace(rest, curls=tuple(curls), thumb=tuple(thumb))
+            out += sim.go(pose, to=rng.uniform(-0.08, 0.08, 2), secs=float(rng.uniform(0.2, 0.7)))
+    assert kinds(out) == []
+
+
 def test_drag_starts_after_a_threshold_without_a_jump(sim):
-    sim.arm((0.3, 0.3))
-    out = sim.go(PINCH) + sim.hold(0.15)
+    sim.arm()
+    out = sim.go(PINCH) + sim.hold(0.35)
     down = of(out, ButtonDown)[0]
-    assert not of(sim.go(to=(0.308, 0.3), secs=0.2), MoveTo)  # tremor: ainda é clique
-    out = sim.go(to=(0.7, 0.5), secs=0.8) + sim.hold(0.3)
+    assert not of(sim.go(to=(0.004, 0.0), secs=0.2), MoveTo)  # tremor: ainda é clique
+    out = sim.go(to=(0.05, 0.02), secs=0.8) + sim.hold(0.3)
     path = [(down.x, down.y)] + [(c.x, c.y) for c in of(out, MoveTo)]
-    first = np.linalg.norm(np.subtract(path[1], path[0]))
-    assert first < 0.05
-    assert path[-1] == pytest.approx((0.7, 0.5), abs=0.05)
+    assert np.abs(np.diff(path, axis=0)).max() < 0.05
+    assert path[-1][0] > down.x + 0.08 and path[-1][1] > down.y + 0.04
     out = sim.go(OPEN) + sim.hold(0.3)
     assert kinds(out) == ["ButtonUp"]
     up = of(out, ButtonUp)[0]
@@ -243,9 +377,21 @@ def test_drag_starts_after_a_threshold_without_a_jump(sim):
 
 def test_middle_pinch_is_a_single_right_click(sim):
     sim.arm()
+    sim.hold(0.2)
     out = sim.go(MIDDLE_PINCH) + sim.hold(0.6) + sim.go(OPEN) + sim.hold(0.2)
     assert kinds(out) == ["ButtonDown", "ButtonUp"]
     assert {c.button for c in of(out, (ButtonDown, ButtonUp))} == {"right"}
+
+
+def test_user_right_click():
+    hits = 0
+    for seed in range(10):
+        sim = user(seed).arm()
+        sim.go(LOOSE_V)
+        sim.hold(0.4)
+        out = sim.go(LOOSE_MIDDLE, secs=0.2) + sim.hold(0.15) + sim.go(LOOSE_V) + sim.hold(0.2)
+        hits += [c.button for c in of(out, ButtonDown)] == ["right"]
+    assert hits >= 9
 
 
 @pytest.mark.parametrize("before", [OPEN, POINT, TWO, FIST])
@@ -256,7 +402,8 @@ def test_changing_poses_never_clicks(before, secs):
         sim.go(before)
         sim.hold(0.2)
         out = sim.go(after, secs=secs) + sim.hold(0.2)
-        assert kinds(out) == (["GrabEnd"] if before is FIST else [])
+        expected = ["GrabEnd"] if before is FIST else []
+        assert kinds(out, "ScrollStart", "ScrollEnd") == expected
 
 
 def test_pinch_value_anticipates_the_click(sim):
@@ -272,19 +419,20 @@ def test_pinch_value_anticipates_the_click(sim):
 
 
 @pytest.mark.parametrize(
-    "to, axis, sign", [((0.5, 0.8), 1, 1), ((0.5, 0.2), 1, -1), ((0.8, 0.5), 0, -1)]
+    "to, axis, sign", [((0, 0.07), 1, 1), ((0, -0.07), 1, -1), ((0.07, 0), 0, -1)]
 )
 def test_scroll_follows_the_hand(sim, to, axis, sign):
     sim.arm()
-    sim.go(TWO)
-    sim.hold(0.2)
+    assert kinds(sim.go(TWO) + sim.hold(0.3)) == ["ScrollStart"]
     assert sim.mode is Mode.SCROLLING
-    out = sim.go(to=to, secs=0.5) + sim.hold(0.3)
+    out = sim.go(to=to, secs=0.6) + sim.hold(0.3)
     assert not of(out, MoveTo) and not kinds(out)
     total = np.sum([(c.dx, c.dy) for c in of(out, Scroll)], axis=0)
-    expected = 0.3 * (17 if axis == 0 else 10)
-    assert total[axis] * sign == pytest.approx(expected, rel=0.15)
+    assert 7.5 < total[axis] * sign < 9.5  # 7 cm ~ uma tela
     assert total[1 - axis] == 0
+    # Parou antes de soltar: sem embalo
+    out = sim.go(OPEN) + sim.hold(0.3)
+    assert of(out, ScrollEnd) == [ScrollEnd(0.0, 0.0)]
 
 
 def test_scroll_speed_scales():
@@ -292,22 +440,56 @@ def test_scroll_speed_scales():
     for speed in (1.0, 2.0):
         sim = Sim(config=GestureConfig(scroll_speed=speed)).arm()
         sim.go(TWO)
-        sim.hold(0.2)
-        out = sim.go(to=(0.5, 0.8), secs=0.5) + sim.hold(0.3)
+        sim.hold(0.3)
+        out = sim.go(to=(0.0, 0.06), secs=0.5) + sim.hold(0.3)
         totals.append(sum(c.dy for c in of(out, Scroll)))
     assert totals[1] == pytest.approx(2 * totals[0])
 
 
-def test_leaving_scroll_glides_back_to_the_hand(sim):
-    sim.arm()
+def test_user_enters_scroll_with_loose_fingers():
+    for seed in range(10):
+        sim = user(seed).arm()
+        sim.go(LOOSE)
+        sim.hold(0.3)
+        assert "ScrollStart" in kinds(sim.go(LOOSE_TWO, secs=0.15) + sim.hold(0.25))
+
+
+@pytest.mark.parametrize("pose", [LOOSE, LOOSE_V, OPEN])
+def test_other_poses_never_scroll(pose):
+    for seed in range(6):
+        sim = user(seed).arm()
+        sim.go(pose)
+        assert "ScrollStart" not in kinds(sim.go(to=(0.05, 0.05), secs=0.5) + sim.hold(0.5))
+
+
+@pytest.mark.parametrize("fps", FPS)
+def test_repeated_flicks_with_fingers_apart(fps):
+    sim = Sim(fps=fps, noise=NOISE).arm()
     sim.go(TWO)
-    sim.hold(0.2)
-    sim.go(to=(0.5, 0.9), secs=0.4)
-    out = sim.go(OPEN) + sim.hold(0.8)
-    assert kinds(out) == []
-    path = [c.y for c in of(out, MoveTo)]
-    assert np.abs(np.diff(path)).max() < 0.25
-    assert path[-1] == pytest.approx(0.9, abs=0.012)
+    sim.hold(0.3)
+    cursor, out = sim.cursor, []
+    for _ in range(3):
+        out += sim.go(to=(0.0, -0.05), secs=0.12, linear=True)
+        out += sim.go(LOOSE_V, to=(0.0, -0.06), secs=0.12)
+        out += sim.go(to=(0.0, 0.0), secs=0.3)
+        out += sim.go(TWO, secs=0.12) + sim.hold(0.12)
+    assert kinds(out) == ["ScrollEnd", "ScrollStart"] * 3
+    assert all(c.vy < -20 for c in of(out, ScrollEnd))
+    assert max(c.dy for c in of(out, Scroll)) < 0.2  # nada desfaz a rolagem
+    assert sim.cursor == pytest.approx(cursor, abs=0.02)
+
+
+@pytest.mark.parametrize("fps", FPS)
+def test_repeated_flicks_without_lifting(fps):
+    sim = Sim(fps=fps, noise=NOISE).arm()
+    sim.go(TWO)
+    sim.hold(0.3)
+    out = []
+    for _ in range(3):
+        out += sim.go(to=(0.0, -0.08), secs=0.16) + sim.go(to=(0.0, 0.0), secs=0.4)
+    assert kinds(out)[:5] == ["ScrollEnd", "ScrollStart"] * 2 + ["ScrollEnd"]
+    assert all(c.vy < -20 for c in of(out, ScrollEnd))
+    assert sum(c.dy for c in of(out, Scroll) if c.dy > 0) < 1.0
 
 
 # --- Agarrar e lançar ---
@@ -320,36 +502,37 @@ def test_fist_grabs_without_clicking_first(sim, rest, secs):
     sim.go(rest)
     sim.hold(0.2)
     out = sim.go(FIST, secs=secs) + sim.hold(0.3)
-    assert kinds(out) == ["GrabStart"]
+    assert kinds(out, "ScrollEnd") == ["GrabStart"]
     start = of(out, GrabStart)[0]
-    assert (start.x, start.y) == pytest.approx((0.5, 0.5), abs=0.015)
+    assert (start.x, start.y) == pytest.approx((0.5, 0.5), abs=0.02)
 
 
 def test_grab_move_and_slow_release_does_not_throw(sim):
-    start = grab(sim, (0.3, 0.3))
-    out = sim.go(to=(0.6, 0.5), secs=0.6)
+    start = grab(sim)
+    out = sim.go(to=(0.05, 0.03), secs=0.6) + sim.hold(0.2)
     moves = of(out, GrabMove)
-    assert abs(moves[0].x - start.x) < 0.06
+    assert abs(moves[0].x - start.x) < 0.08
+    assert moves[-1].x > start.x + 0.1 and moves[-1].y > start.y + 0.1
     out += sim.go(OPEN, secs=0.2) + sim.hold(0.3)
     assert kinds(out) == ["GrabEnd"]
     end = of(out, GrabEnd)[0]
     assert end.throw is None
-    assert (end.x, end.y) == pytest.approx((0.6, 0.5), abs=0.03)
+    assert (end.x, end.y) == pytest.approx((moves[-1].x, moves[-1].y), abs=0.03)
 
 
 @pytest.mark.parametrize(
     "to, direction",
     [
-        ((0.9, 0.5), Direction.RIGHT),
-        ((0.1, 0.55), Direction.LEFT),
-        ((0.55, -0.1), Direction.UP),
-        ((0.5, 1.1), Direction.DOWN),
+        ((0.16, 0.0), Direction.RIGHT),
+        ((-0.16, 0.02), Direction.LEFT),
+        ((0.02, -0.14), Direction.UP),
+        ((0.0, 0.14), Direction.DOWN),
     ],
 )
 def test_throw_direction(sim, to, direction):
     grab(sim)
     # Abre a mão durante o movimento, com a desaceleração já no caminho
-    middle = (np.array([0.5, 0.5]) + to) / 2
+    middle = np.array(to) / 2
     out = sim.go(to=middle, secs=0.1, linear=True) + sim.go(OPEN, to=to, secs=0.18, linear=True)
     out += sim.hold(0.3)
     assert kinds(out) == ["GrabEnd"]
@@ -358,7 +541,7 @@ def test_throw_direction(sim, to, direction):
 
 def test_fast_move_then_pause_is_a_placement(sim):
     grab(sim)
-    out = sim.go(to=(0.9, 0.5), secs=0.25) + sim.hold(0.2) + sim.go(OPEN) + sim.hold(0.2)
+    out = sim.go(to=(0.15, 0.0), secs=0.25) + sim.hold(0.25) + sim.go(OPEN) + sim.hold(0.2)
     assert of(out, GrabEnd)[0].throw is None
 
 
@@ -367,14 +550,14 @@ def test_fast_move_then_pause_is_a_placement(sim):
 
 def test_dwelling_in_the_corner_closes_once(sim):
     grab(sim)
-    out = sim.go(to=(0.99, 0.02), secs=0.5) + sim.hold(0.6)
+    out = sim.go(to=(0.15, -0.12), secs=0.5) + sim.hold(0.6)
     assert kinds(out) == []
     assert sim.states[-1].mode is Mode.CLOSING
     assert 0.3 < sim.states[-1].progress < 0.95
     out = sim.hold(0.8)
     assert kinds(out) == ["CloseGrabbed"]
     # Ainda de punho, ou indo direto para uma pinça, nada mais dispara
-    assert kinds(sim.go(to=(0.5, 0.5), secs=0.4) + sim.go(GRIP) + sim.hold(0.3)) == []
+    assert kinds(sim.go(to=(0.0, 0.0), secs=0.4) + sim.go(GRIP) + sim.hold(0.3)) == []
     assert kinds(sim.go(FIST) + sim.hold(0.3)) == []
     sim.go(OPEN)
     sim.hold(0.2)
@@ -383,12 +566,12 @@ def test_dwelling_in_the_corner_closes_once(sim):
 
 def test_leaving_or_opening_in_the_corner_cancels(sim):
     grab(sim)
-    sim.go(to=(0.99, 0.02), secs=0.4)
+    sim.go(to=(0.15, -0.12), secs=0.4)
     sim.hold(0.6)
     assert sim.mode is Mode.CLOSING
-    assert kinds(sim.go(to=(0.7, 0.3), secs=0.3) + sim.hold(1.2)) == []
+    assert kinds(sim.go(to=(0.05, 0.0), secs=0.3) + sim.hold(1.2)) == []
     assert sim.mode is Mode.GRABBING
-    sim.go(to=(0.99, 0.02), secs=0.4)
+    sim.go(to=(0.15, -0.12), secs=0.4)
     sim.hold(0.6)
     out = sim.go(OPEN) + sim.hold(1.2)
     assert kinds(out) == ["GrabEnd"]
@@ -396,9 +579,9 @@ def test_leaving_or_opening_in_the_corner_cancels(sim):
 
 
 def test_throw_through_the_corner_does_not_close(sim):
-    grab(sim, (0.6, 0.4))
-    out = sim.go(to=(0.95, 0.02), secs=0.12, linear=True)
-    out += sim.go(OPEN, to=(1.3, -0.2), secs=0.18, linear=True) + sim.hold(1.2)
+    grab(sim, cursor=(0.8, 0.2))
+    out = sim.go(to=(0.10, -0.06), secs=0.12, linear=True)
+    out += sim.go(OPEN, to=(0.2, -0.11), secs=0.18, linear=True) + sim.hold(1.2)
     assert kinds(out) == ["GrabEnd"]
     assert of(out, GrabEnd)[0].throw is not None
     assert Mode.CLOSING not in {s.mode for s in sim.states}
@@ -433,18 +616,18 @@ def test_position_glitch_does_not_start_a_drag(sim):
     sim.go(PINCH)
     sim.hold(0.2)
     sim.log.clear()
-    sim.feed(sim.hand(at=(0.75, 0.5)))
+    sim.feed(sim.hand(at=(0.12, 0.0)))
     sim.hold(0.2)
     moves = of([c for _, c in sim.log], MoveTo)
     assert max((abs(c.x - 0.5) for c in moves), default=0) < 0.03
 
 
 def test_second_hand_never_takes_over(sim):
-    sim.arm((0.3, 0.5))
-    other = render(joints(OPEN), sim.anchor((1.2, 0.5)), sim.view)
+    sim.arm((-0.05, 0.0))
+    other = render(joints(OPEN), sim.anchor((0.32, 0.0)), sim.view)
     for _ in range(10):
         sim.feed(other, sim.hand())
-    assert abs(sim.states[-1].cursor[0] - 0.3) < 0.02
+    assert abs(sim.states[-1].cursor[0] - 0.5) < 0.02
     out = [c for _ in range(math.ceil(0.4 * sim.fps)) for c in sim.feed(other)]
     assert kinds(out) == ["ReleaseAll"]
 
@@ -501,10 +684,16 @@ class Checker:
                 self.held = None
             elif isinstance(c, ReleaseAll):
                 self.held = None
+            elif isinstance(c, ScrollStart):
+                assert self.held is None
+                self.held = "scroll"
+            elif isinstance(c, ScrollEnd):
+                assert self.held == "scroll" and math.isfinite(c.vx) and math.isfinite(c.vy)
+                self.held = None
             elif isinstance(c, Scroll):
-                assert self.held is None and math.isfinite(c.dx) and math.isfinite(c.dy)
+                assert self.held == "scroll" and math.isfinite(c.dx) and math.isfinite(c.dy)
             elif isinstance(c, MoveTo):
-                assert self.held != "grab"
+                assert self.held not in ("grab", "scroll")
 
 
 HELD_IN = {Mode.PINCHING: "left", Mode.GRABBING: "grab", Mode.CLOSING: "grab"}
@@ -532,19 +721,22 @@ def test_random_sessions_keep_the_invariants(seed):
         elif action < 0.10:
             checker.feed(sim.engine.reset().commands)
             start = len(sim.log)
-        elif action < 0.13:
-            sim.feed(sim.hand(at=rng.uniform(-3, 4, 2)))
+        elif action < 0.12:
+            sim.turn(aspect=float(rng.choice([9 / 16, 16 / 9])))
+        elif action < 0.15:
+            sim.feed(sim.hand(at=rng.uniform(-1, 1, 2)))
         elif sim.mode is Mode.IDLE:
-            sim.go(OPEN, to=(0.5, 0.5))
+            sim.go(OPEN, to=(0.0, 0.0))
             sim.hold(0.8)
         else:
-            to = rng.uniform(-0.3, 1.4, 2) if rng.random() < 0.6 else (0.98, 0.03)
+            to = rng.uniform(-0.15, 0.15, 2) if rng.random() < 0.6 else (0.16, -0.14)
             pose = poses[rng.integers(len(poses))]
             sim.go(pose, to, float(rng.uniform(0.08, 0.6)), linear=bool(rng.random() < 0.5))
             if rng.random() < 0.5:
                 sim.hold(float(rng.uniform(0.1, 1.4)))
         checker.feed(c for _, c in sim.log[start:])
-        assert checker.held == HELD_IN.get(sim.mode)
+        if sim.mode is not Mode.SCROLLING:  # com os dedos "no ar" a página já está solta
+            assert checker.held == HELD_IN.get(sim.mode)
         seen.update(s.mode for s in sim.states)
     checker.feed(sim.engine.reset().commands)
     assert checker.held is None

@@ -4,7 +4,7 @@ from airken.config import Config
 def test_ida_e_volta(tmp_path):
     path = tmp_path / "config.json"
     config = Config()
-    config.gestures.zone_x0 = 0.1
+    config.gestures.pointer_speed = 0.1
     config.save(path)
     assert Config.load(path) == config
 

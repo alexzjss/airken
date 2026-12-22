@@ -40,6 +40,21 @@ MOUSE_ABSOLUTE = 0x8000
 
 WHEEL_DELTA = 120
 
+# Códigos virtuais de tecla
+VK_TAB = 0x09
+VK_CONTROL = 0x11
+VK_MENU = 0x12  # Alt
+VK_PRIOR = 0x21  # Page Up
+VK_NEXT = 0x22  # Page Down
+VK_LEFT = 0x25
+VK_RIGHT = 0x27
+VK_D = 0x44
+VK_H = 0x48
+VK_LWIN = 0x5B
+VK_VOLUME_DOWN = 0xAE
+VK_VOLUME_UP = 0xAF
+VK_MEDIA_PLAY_PAUSE = 0xB3
+
 
 class Rect(NamedTuple):
     left: int
@@ -119,6 +134,11 @@ class MouseEvent(NamedTuple):
     data: int = 0
 
 
+class KeyEvent(NamedTuple):
+    key: int
+    down: bool
+
+
 class Win32Api(Protocol):
     """Operações finas e sem decisões. Falhas viram ``False``/``None``, nunca exceções."""
 
@@ -128,7 +148,11 @@ class Win32Api(Protocol):
         """O principal primeiro; os demais por (left, top). A interface conta com essa ordem."""
         ...
 
-    def send_mouse(self, events: Sequence[MouseEvent]) -> bool:
+    def cursor(self) -> tuple[int, int] | None:
+        """``None`` quando não há acesso ao cursor (tela de bloqueio, UAC)."""
+        ...
+
+    def send_input(self, events: Sequence[MouseEvent | KeyEvent]) -> bool:
         """Entrega os eventos em bloco, sem outra entrada no meio."""
         ...
 
@@ -150,9 +174,17 @@ class Win32Api(Protocol):
         """O processo tem integridade maior, então o UIPI descarta o que enviarmos."""
         ...
 
+    def foreground(self) -> int: ...
+
+    def min_size(self, hwnd: int) -> tuple[int, int]:
+        """Menor tamanho que a janela aceita; (0, 0) se ela não responde."""
+        ...
+
     def activate(self, hwnd: int) -> None: ...
 
     def move_window(self, hwnd: int, x: int, y: int) -> bool: ...
+
+    def resize_window(self, hwnd: int, rect: Rect) -> bool: ...
 
     def set_placement(
         self, hwnd: int, show: Show, normal: Rect, *, restore_to_maximized: bool = False

@@ -33,6 +33,7 @@ class Pose:
     curls: tuple[float, float, float, float]  # 0 esticado .. 1 punho
     thumb: tuple[float, float, float]  # deslocamento da ponta em relação a ``touch``
     touch: int | None = None  # ponto da mão que a ponta do polegar segue
+    splay: float = 1.0  # abertura lateral do indicador; negativa = encostado no médio
 
 
 OPEN = Pose((0.0, 0.0, 0.0, 0.0), (-0.085, -0.080, -0.015))
@@ -42,11 +43,21 @@ GRIP = Pose((0.52, 0.55, 0.58, 0.60), (-0.004, 0.004, -0.012), 8)  # pinça com 
 POINT_PINCH = Pose((0.48, 0.85, 0.95, 0.95), (-0.004, 0.004, -0.012), 8)
 MIDDLE_PINCH = Pose((0.05, 0.52, 0.10, 0.05), (-0.004, 0.004, -0.012), 12)
 FIST = Pose((1.0, 1.0, 1.0, 1.0), (0.004, 0.0, -0.014), 6)
-TWO = Pose((0.0, 0.0, 0.90, 0.92), (0.0, 0.0, -0.014), 14)
+TWO = Pose((0.0, 0.0, 0.90, 0.92), (0.0, 0.0, -0.014), 14, -0.5)
+
+# Como o usuário do primeiro teste usa a mão: dedos soltos, polegar descansando por perto e
+# pinça em que as pontas mal se encostam.
+LOOSE = Pose((0.08, 0.68, 0.74, 0.72), (-0.024, 0.008, -0.012), 10)  # um dedo
+LOOSE_V = Pose((0.05, 0.08, 0.62, 0.60), (-0.022, 0.010, -0.010), 6, 2.4)  # dois separados
+LOOSE_TWO = Pose((0.08, 0.10, 0.62, 0.60), (-0.022, 0.010, -0.010), 6, -0.4)  # dois juntos
+LOOSE_TAP = Pose((0.42, 0.68, 0.74, 0.72), (-0.004, 0.005, -0.012), 8)
+LOOSE_V_TAP = Pose((0.42, 0.25, 0.62, 0.60), (-0.006, 0.007, -0.013), 8, 1.0)
+LOOSE_MIDDLE = Pose((0.05, 0.50, 0.62, 0.60), (-0.006, 0.007, -0.013), 12)
+OBLIQUE = dict(roll=-32, pitch=-38, yaw=18, aspect=9 / 16, scale=1.2, noise=1.5 / 1280)
 
 
-def _finger(i: int, curl: float) -> np.ndarray:
-    joints, angle, side = [_BASES[i]], 0.0, _SPREAD[i] * (1 - curl)
+def _finger(i: int, curl: float, splay: float = 1.0) -> np.ndarray:
+    joints, angle, side = [_BASES[i]], 0.0, _SPREAD[i] * (1 - curl) * splay
     for bone, limit in zip(_BONES[i], (80, 100, 65), strict=True):
         angle += math.radians(limit) * curl
         along = math.cos(angle)
@@ -82,7 +93,8 @@ def joints(a: Pose, b: Pose | None = None, mix: float = 0.0) -> np.ndarray:
     hand = np.zeros((21, 3))
     for i in range(4):
         curl = a.curls[i] + (b.curls[i] - a.curls[i]) * mix
-        hand[5 + 4 * i : 9 + 4 * i] = _finger(i, curl)
+        splay = a.splay + (b.splay - a.splay) * mix if i == 0 else 1.0
+        hand[5 + 4 * i : 9 + 4 * i] = _finger(i, curl, splay)
     hand[1:5] = _thumb(_tip(a, hand) * (1 - mix) + _tip(b, hand) * mix)
     return hand
 
@@ -123,30 +135,32 @@ def render(hand: np.ndarray, anchor, view: View, rng: np.random.Generator | None
 
 
 class Sim:
-    """Conduz um motor com movimentos suaves, em coordenadas de TELA."""
+    """Conduz um motor com movimentos suaves; posições em METROS a partir do centro da imagem."""
 
-    def __init__(self, fps: float = 30, config: GestureConfig | None = None, seed=0, **view):
+    def __init__(
+        self, fps: float = 30, config: GestureConfig | None = None, seed=0, flicker=0.0, **view
+    ):
         self.config = config or GestureConfig()
         self.engine = GestureEngine(self.config)
         self.view = View(**view)
         self.rng = np.random.default_rng(seed)
         self.fps = fps
+        self.flicker = flicker  # fração dos quadros com o rótulo da mão trocado
         self.t = 100.0
         self.pose = OPEN
-        self.at = np.array([0.5, 0.5])
+        self.at = np.zeros(2)
         self.log: list[tuple[float, object]] = []
         self.states: list = []
 
-    def anchor(self, screen) -> np.ndarray:
-        c = self.config
-        x, y = screen
-        return np.array(
-            [c.zone_x0 + x * (c.zone_x1 - c.zone_x0), c.zone_y0 + y * (c.zone_y1 - c.zone_y0)]
-        )
+    def anchor(self, at) -> np.ndarray:
+        return 0.5 + np.asarray(at) * self.view.scale / (self.view.aspect, 1.0)
 
     def hand(self, pose: Pose | None = None, at=None, target: Pose | None = None, mix=0.0) -> Hand:
         at = self.at if at is None else at
-        return render(joints(pose or self.pose, target, mix), self.anchor(at), self.view, self.rng)
+        hand = render(joints(pose or self.pose, target, mix), self.anchor(at), self.view, self.rng)
+        if self.flicker and self.rng.random() < self.flicker:
+            hand = replace(hand, side="left" if hand.side == "right" else "right")
+        return hand
 
     def feed(self, *hands: Hand) -> list:
         """Um quadro. Sem mãos, um quadro vazio."""
@@ -181,7 +195,7 @@ class Sim:
         self.t += secs
         return self._record(self.engine.tick(self.t))
 
-    def arm(self, at=(0.5, 0.5)) -> Sim:
+    def arm(self, at=(0.0, 0.0)) -> Sim:
         self.at, self.pose = np.asarray(at, dtype=float), OPEN
         self.hold(self.config.arm_seconds + 0.3)
         assert self.mode.value == "pointing", self.mode
@@ -195,6 +209,10 @@ class Sim:
     @property
     def mode(self):
         return self.engine._state().mode
+
+    @property
+    def cursor(self) -> np.ndarray:
+        return np.array(self.engine._state().cursor)
 
 
 def kinds(commands, *ignore) -> list[str]:

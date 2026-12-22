@@ -3,6 +3,12 @@
 Controle o Windows com gestos da mão, usando o celular como câmera. O celular só filma: a imagem
 vai pela rede local até o PC, que faz todo o reconhecimento. Nada vai para a nuvem.
 
+Feito para dois momentos em que esticar a mão até o mouse atrapalha:
+
+- **Relaxado, longe da mesa:** vídeos, navegação, leitura e música.
+- **Ao lado do teclado:** trocar de janela, rolar e pausar com um gesto rápido, sem disparar
+  enquanto você digita.
+
 > Versão inicial. Ainda precisa de validação com celulares e PCs reais; veja [Limites](#limites).
 
 ## Começar
@@ -15,28 +21,62 @@ Android ou iPhone na mesma rede Wi-Fi.
 3. Leia o QR code com a câmera do celular e abra o link. O navegador avisa sobre o certificado,
    porque ele é criado no seu próprio PC. No Safari: *Mostrar detalhes → visitar este site*.
    No Chrome: *Avançado → continuar*.
-4. Toque em **Começar**, permita a câmera e apoie o celular de frente para você, a uma distância
-   de 0,5 a 1 m, com a mão inteira visível.
-5. No PC, clique em **Calibrar zona** e siga as instruções. Escolha uma área que você alcance com o
-   cotovelo apoiado.
+4. Toque em **Começar**, permita a câmera e apoie o celular de frente para você, em pé ou deitado,
+   com a mão inteira visível.
+5. No PC, clique em **Treinar meus gestos**. Leva cerca de 20 segundos e deixa o clique bem mais
+   fácil.
 6. Ligue o **Controle**.
 
-**F8 para tudo na hora.** O controle sempre começa desligado e se desliga se o celular cair.
+O celular é pareado uma vez só: crie um atalho da página na tela inicial e, nas próximas vezes, basta
+tocar nele. O QR code só volta a ser preciso se o endereço do PC na rede mudar (reservar o IP no
+roteador evita isso). O navegador pode repetir de tempos em tempos o aviso do certificado.
+
+Em **Ajustes → No dia a dia**, o airken pode iniciar com o Windows e
+ligar o controle quando o celular conectar.
+
+**F8 para tudo na hora.** O controle começa desligado, a menos que você peça o contrário nos ajustes,
+e se desliga se o celular cair. Para atualizar, rode `atualizar.bat`.
 
 ## Gestos
 
 | Gesto | Ação |
 |---|---|
 | Palma aberta por 0,5 s | Ativa o cursor |
-| Mão relaxada | Move o cursor |
+| Mão relaxada | Empurra o cursor, como o dedo num touchpad: não há zona nem posição certa |
 | Pinça polegar + indicador | Clica e arrasta; na borda de uma janela, redimensiona |
 | Pinça polegar + médio | Botão direito |
-| Indicador e médio esticados | Rola a página |
+| Dois dedos esticados | Rola, com embalo |
 | Punho fechado | Agarra e move a janela |
 | Lançar para cima / baixo | Maximiza / minimiza |
 | Lançar para os lados | Encaixa em metade da tela |
 | Segurar no canto superior direito por 1 s | Fecha a janela (o app ainda pode pedir para salvar) |
+| Palma varrendo para os lados / cima / baixo | Troca de janela / todas as janelas / área de trabalho |
+| Palma parada por 1 s | Toca ou pausa |
+| Virar o rosto para fora da tela | Pausa o controle |
 | Baixar a mão | Desativa |
+
+Alguns mudam conforme o aplicativo em primeiro plano:
+
+| Onde | Gesto | Ação |
+|---|---|---|
+| Vídeo em tela cheia | Dois dedos para cima / baixo | Volume |
+| Vídeo em tela cheia | Dois dedos para os lados | Avança ou volta |
+| Navegador | Peteleco de dois dedos para os lados | Página anterior ou seguinte |
+| Apresentação | Peteleco de dois dedos para os lados | Troca de slide |
+| Campo de texto | Palma parada por 1 s | Ditado do Windows (precisa de microfone no PC) |
+
+Para isso o airken olha só qual programa está na frente e se há um campo de texto em foco. Ele não lê
+títulos, textos nem endereços. Gestos de duas mãos e de corpo existem como extras, em **Ajustes**.
+
+## Gravar uma sessão
+
+Se algo falhar, clique em **Gravar sessão**, use o PC e aperte **F9** quando der errado. O arquivo
+fica em `%LOCALAPPDATA%\airken\sessions` e guarda só os pontos da mão, do rosto e do corpo e os
+comandos: nenhuma imagem, texto ou nome de janela. Para analisar:
+
+```powershell
+.venv\Scripts\python -m airken.replay caminho\da\sessao.jsonl.gz
+```
 
 ## Latência
 
@@ -55,7 +95,7 @@ luz faz a câmera reduzir os quadros por segundo) e confira se o processador mos
 
 - Programas abertos como administrador ignoram os gestos: o Windows bloqueia a entrada vinda de um
   programa comum.
-- Uma mão por vez. Duas mãos, corpo e uso em pé ficam para as próximas etapas.
+- O ímã depende de o programa informar onde estão os botões; em jogos e alguns apps ele não atua.
 - O iPhone pode entregar menos de 60 quadros por segundo pelo navegador.
 - A página precisa ficar aberta no celular, com a tela ligada.
 
@@ -66,8 +106,11 @@ celular (navegador) ──WebRTC──► capture ─► FrameSlot (só o quadro
                                                 │
             ui ◄── snapshot ── pipeline ◄───────┘
                                   ├─ vision    MediaPipe: 21 pontos da mão
-                                  ├─ gestures  pontos → estado e comandos
-                                  └─ desktop   comandos → Win32
+                                  ├─ gestures  pontos → cursor, clique, rolagem, janela
+                                  ├─ big       palma, cabeça, duas mãos, corpo
+                                  ├─ context   mesmo gesto, ação conforme o aplicativo
+                                  └─ output    120 Hz: predição, embalo e ímã
+                                       └─ desktop  comandos → Win32
 ```
 
 Os módulos em `src/airken` não importam uns aos outros: conversam pelos tipos de `types.py`, e só

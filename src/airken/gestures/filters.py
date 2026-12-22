@@ -19,7 +19,7 @@ class OneEuroFilter:
     trajetórias diagonais.
     """
 
-    def __init__(self, min_cutoff: float = 1.2, beta: float = 0.02, d_cutoff: float = 2.0):
+    def __init__(self, min_cutoff: float = 1.2, beta: float = 0.02, d_cutoff: float = 4.0):
         self.min_cutoff = min_cutoff
         self.beta = beta
         self.d_cutoff = d_cutoff

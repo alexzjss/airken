@@ -1,10 +1,8 @@
 """Máquina de estados: quadros de mão -> comandos de cursor e janela.
 
-Espaços usados aqui:
-- alvo: posição da mão na tela, 0..1 mas SEM limitar às bordas, para que arrastar e rolar
-  continuem coerentes quando a mão passa um pouco da zona;
-- metros: posição física estimada, para limiares de velocidade que valham perto e longe da
-  câmera e para qualquer tamanho de zona.
+O cursor é relativo (``pointer``): só importa quanto a mão andou, em metros. Clique
+(``pinch``) e rolagem (``scroll``) têm módulo próprio; aqui ficam a identidade da mão, a
+ativação e as transições entre modos.
 """
 
 from __future__ import annotations
@@ -17,7 +15,9 @@ import numpy as np
 from airken.config import GestureConfig
 from airken.gestures import features as ft
 from airken.gestures.features import HandFeatures, Latch
-from airken.gestures.filters import OneEuroFilter
+from airken.gestures.pinch import PinchTracker, Press
+from airken.gestures.pointer import Motion, Pointer
+from airken.gestures.scroll import Scroller
 from airken.types import (
     ButtonDown,
     ButtonUp,
@@ -34,45 +34,45 @@ from airken.types import (
     Mode,
     MoveTo,
     ReleaseAll,
-    Scroll,
+    ScrollStart,
 )
-
-# O beta usual do One Euro supõe pixels; o filtro roda numa tela virtual desta largura.
-FILTER_UNITS = 1000.0
-MIN_ZONE = 0.02  # evita ganho infinito com uma zona degenerada na configuração
-OVERSHOOT = 1.0  # quanto o alvo pode passar da tela, em telas
 
 # Identidade da mão, em metros
 FOLLOW_BASE, FOLLOW_SPEED = 0.08, 5.0  # alcance = base + velocidade * dt
 FOLLOW_MAX = 0.35
 # Salto que nenhuma mão faz em um quadro: m, mais aceleração (m/s²) * dt²
 GLITCH_BASE, GLITCH_ACCEL = 0.05, 10.0
-OTHER_SIDE_PENALTY = 2.0  # o rótulo esquerda/direita oscila; pesa, mas não decide sozinho
+OTHER_SIDE_PENALTY = 2.0  # só com duas mãos à vista; o rótulo oscila e não decide sozinho
 
 ARM_GRACE = 0.15  # palma pode falhar por este tempo sem zerar o progresso
 ARM_MAX_SPEED = 0.5  # m/s; aceno não é pedido de ativação
-LOW_SECONDS = 0.15
-LOW_SECONDS_GRAB = 0.5  # lançar para baixo passa da zona de propósito
+REARM_WINDOW, REARM_FACTOR = 4.0, 0.5  # voltar logo depois de soltar o controle é mais rápido
 
-# Coleira: o cursor só anda quando o alvo se afasta mais que o raio
-LEASH_PINCH, LEASH_FIST = 0.03, 0.05
-LEASH_AFTER_CLICK, AFTER_CLICK_SECONDS = 0.025, 0.4
-LEASH_DECAY = 0.10  # s; como a folga some quando deixa de ser necessária
-DRAG_START, GRAB_MOVE_START = 0.018, 0.010
+# Baixar a mão: ela sai pela borda de baixo ou os dedos pendem. Uma mão baixa apoiada na
+# mesa não faz nem uma coisa nem outra.
+OUT_Y, OUT_SECONDS, OUT_SECONDS_GRAB = 0.98, 0.2, 0.6
+HANG, HANG_SECONDS = -0.45, 0.35  # em palmas, como HandFeatures.upright
+DROP_FROM = 0.80  # altura na imagem de onde uma mão perdida conta como abaixada
+DROP_TRAVEL, DROP_SPEED = 0.05, 0.15  # m, m/s
+
+DRAG_EARLY, DRAG_START, EARLY_SECONDS = 0.012, 0.007, 0.25  # m; logo ao apertar, a mão treme
+GRAB_MOVE_START = 0.006
+AFTER_CLICK, AFTER_CLICK_SECONDS = 0.008, 0.35
 DOUBLE_CLICK_SECONDS, DOUBLE_CLICK_RADIUS = 0.6, 0.04
+UP_REWIND = 0.02  # telas; soltar o arraste desfaz o tremor da abertura até aqui
+PINCH_FREEZE_SPEED = 0.25  # m/s; mirando devagar, fechar os dedos freia o cursor
 
 # Projeta o fechamento da mão para não clicar antes de agarrar. Mais que 0,2 s já engole
 # toques rápidos feitos com os outros dedos dobrados.
 FIST_LOOKAHEAD, OPENNESS_WINDOW = 0.20, 0.05  # s
 CLOSING_NOISE = 0.4  # 1/s; com a mão longe, o ruído sozinho parece fechamento lento
-TAP_RELEASE = 0.15  # abertura, a partir do mínimo, que solta um clique ainda parado
-TAP_REPRESS = 0.12
+FIRM, LOOSE_OPENNESS = 0.33, 0.52  # palmas; abertura projetada mínima sem contato firme
 DRAG_RELEASE_SECONDS = 0.06
 
-SCROLL_X, SCROLL_Y = 17.0, 10.0  # ~100 px por clique em 16:9: o conteúdo segue a mão
-SCROLL_START = 0.015
-SCROLL_RAIL = 1.7  # razão entre eixos acima da qual a rolagem trava em um deles
-SCROLL_PAUSE = 0.25
+SCROLL_FAST, SCROLL_FAST_SECONDS = 0.35, 0.25  # apontando depressa, exige mais certeza
+SCROLL_AGAIN = 1.2  # s; quem acabou de rolar volta a rolar já em movimento
+AFTER_SCROLL = 0.25  # s sem clique: soltar os dois dedos parece uma pinça
+RETURN_SECONDS, RETURN_AWAY, RETURN_REST = 1.0, 0.012, 0.15
 
 THROW_SPEED = 0.5  # m/s
 THROW_TRAVEL = 0.04  # m
@@ -88,13 +88,20 @@ _Vec = np.ndarray
 
 
 class GestureEngine:
-    """Sem relógio próprio: todo o tempo vem de ``HandFrame.t`` e de ``tick``."""
+    """Sem relógio próprio: todo o tempo vem de ``HandFrame.t`` e de ``tick``.
+
+    ``start``: onde o cursor aparece ao ativar (tela normalizada). O motor guarda ali a
+    última posição; quem integra pode escrever a posição real do ponteiro.
+    ``screen_aspect``: largura / altura do monitor controlado.
+    """
 
     def __init__(self, config: GestureConfig):
         self.config = config
-        self._filter = OneEuroFilter()
+        self.start: tuple[float, float] = (0.5, 0.5)
+        self.screen_aspect = 16 / 9
+        self._t = self._released_t = -math.inf
+        self._aspect = 0.0
         self._clear()
-        self._t = -math.inf
 
     # --- API ---
 
@@ -102,9 +109,14 @@ class GestureEngine:
         t = frame.t
         if not math.isfinite(t) or t <= self._t:
             return EngineOutput(self._state())
+        if not (math.isfinite(frame.aspect) and frame.aspect > 0):
+            return EngineOutput(self._state())
         # Um buraco maior que a tolerância conta como mão perdida mesmo sem tick.
         out = self._expire(t)
         self._t = t
+        if abs(frame.aspect - self._aspect) > 0.02 * frame.aspect:
+            self._aspect = frame.aspect
+            self._reframe(out)
         hand = self._pick(frame)
         if hand is not None:
             if self._active:
@@ -121,143 +133,186 @@ class GestureEngine:
 
     def reset(self) -> EngineOutput:
         out = self._deactivate()
-        self._t = -math.inf
+        self._t = self._released_t = -math.inf
         return EngineOutput(EngineState(), tuple(out))
 
     # --- Ciclo de vida ---
 
     def _clear(self) -> None:
-        self._mode = Mode.IDLE
         self._active = False
+        self._mode = Mode.IDLE
+        self._pointer = Pointer(self.start)
+        self._seen_t = 0.0
+        self._side = ""
+        self._votes = 0
+        self._palm_t = self._arm_t = 0.0
+        self._forget()
+
+    def _forget(self) -> None:
+        """Esquece movimento e gestos; preserva ativação e cursor."""
         self._progress = 0.0
         self._pinch = 0.0
-        self._cursor: _Vec | None = None
-        self._seen_t = 0.0
         self._scale = 0.0
-        self._side = ""
+        self._last: tuple[float, float] | None = None  # âncora em alturas de imagem
         self._suspect = False
-        self._trail: deque[tuple[float, float, float]] = deque()  # t, posição (alturas)
-        self._palm_t = self._arm_t = 0.0
-        self._low_t: float | None = None
-        self._zone: tuple[float, float, float, float] | None = None
-        self._filter.reset()
+        self._jump_t = -math.inf
+        self._motion = Motion()
+        self._out_t: float | None = None
+        self._hang_t: float | None = None
 
-        self._left = Latch(0.03, 0.03)
-        self._right = Latch(0.06, 0.03)
+        self._right = Latch(0.08, 0.03)
         self._fist = Latch(0.05, 0.03)
-        self._scrolling = Latch(0.08, 0.05)
-        self._left_ready = self._right_ready = self._fist_ready = True
+        self._scrolling = Latch(0.09, 0.06)
+        self._release = Latch(0.03, 0.03)
+        self._index = PinchTracker()
+        self._middle = PinchTracker()
+        self._press: Press | None = None
+        self._press_t = self._release_t = 0.0
+        self._no_pinch_until = -math.inf
+        self._fist_ready = True
         self._must_open = False
-        self._pinch_low = 0.0  # mínimo durante a pinça
-        self._pinch_high = math.inf  # máximo desde a última
-        self._open_trail: deque[tuple[float, float]] = deque()
+        self._fingers: deque[tuple[float, tuple[float, ...], float]] = deque()
         self._fist_t = 0.0  # último instante com a mão realmente fechada
 
-        self._slack = 0.0
-        self._last_t = 0.0
-        self._hold_ref: _Vec | None = None  # alvo quando o botão desceu / a mão fechou
-        self._offset = np.zeros(2)
-        self._moved = False
-        self._beyond = False
+        self._hold_ref: _Vec | None = None  # mão quando o botão desceu / o punho fechou
+        self._moved = self._beyond = False
+        self._gate: tuple[_Vec, float] | None = None  # cursor preso: onde, até quando
         self._click: tuple[float, _Vec] | None = None
         self._corner_t: float | None = None
-        self._scroll_pose = False
-        self._scroll_ref = np.zeros(2)
-        self._scroll_t = 0.0
-        self._scroll_axes = (0.0, 0.0)
+        self._scroller: Scroller | None = None
+        self._scroll_ok_t = self._scrolled_t = -math.inf
+        self._return: tuple[_Vec, _Vec, float] | None = None  # onde, curso, quando
+
+    def _reframe(self, out: list[Command]) -> None:
+        """O celular girou: a altura da imagem, unidade de tudo aqui, mudou de tamanho."""
+        if not self._active:
+            self._clear()
+            return
+        if self._mode is not Mode.POINTING:
+            out.append(ReleaseAll())
+            self._mode = Mode.POINTING
+        self._pointer.jump(self._pointer.xy)
+        self._forget()
+        self._fist_ready = False
 
     def _deactivate(self) -> list[Command]:
         out: list[Command] = [ReleaseAll()] if self._active else []
+        if self._active:
+            self.start = self._xy()
+            self._released_t = self._t
         self._clear()
         return out
 
     def _expire(self, t: float) -> list[Command]:
         if self._mode is Mode.IDLE or t - self._seen_t <= self.config.lost_seconds:
             return []
-        return self._deactivate()
+        dropped = self._last is not None and self._last[1] > DROP_FROM
+        return (self._undo_drop() if dropped else []) + self._deactivate()
+
+    def _undo_drop(self) -> list[Command]:
+        """Baixar a mão é a embreagem do cursor: a descida em si não deve arrastá-lo."""
+        trail = self._motion.trail
+        if self._mode is not Mode.POINTING or len(trail) < 2:
+            return []
+        t1, _, y1 = trail[-1]
+        top = min(p[2] for p in trail)
+        t0 = max(p[0] for p in trail if p[2] <= top + max(0.01 * (y1 - top), 0.003))
+        if y1 - top < DROP_TRAVEL or (y1 - top) / max(t1 - t0, 1e-3) < DROP_SPEED:
+            return []
+        self._pointer.rewind(t0)
+        return [MoveTo(*self._xy())]
 
     def _state(self) -> EngineState:
         if self._mode is Mode.IDLE:
             return EngineState()
-        cursor = None if self._cursor is None else self._xy()
-        return EngineState(self._mode, cursor, self._progress, self._pinch)
+        return EngineState(self._mode, self._xy(), self._progress, self._pinch)
 
     def _xy(self) -> tuple[float, float]:
-        x, y = np.clip(self._cursor, 0.0, 1.0)
+        x, y = self._pointer.xy
         return float(x), float(y)
 
     # --- Qual mão ---
 
     def _pick(self, frame: HandFrame) -> HandFeatures | None:
         aspect = frame.aspect
-        if not (math.isfinite(aspect) and aspect > 0):
-            return None
         seen = [(h, f) for h in frame.hands if (f := ft.extract(h, aspect)) is not None]
         if self._mode is Mode.IDLE:
-            return self._pick_new(seen, aspect)
-        _, x0, y0 = self._trail[-1]
-        dt = frame.t - self._seen_t
-        reach = min(FOLLOW_BASE + FOLLOW_SPEED * dt, FOLLOW_MAX)
-        best, best_d = None, reach
+            return self._pick_new(seen)
+        if self._last is None:  # logo após girar o celular não há posição anterior
+            if not seen:
+                return None
+            hand, f = max(seen, key=lambda p: (p[0].side == self._side, p[0].score))
+            self._track(hand, f)
+            return f
+        x0, y0 = self._last
+        reach = min(FOLLOW_BASE + FOLLOW_SPEED * (frame.t - self._seen_t), FOLLOW_MAX)
+        best = None
         for hand, f in seen:
             d = math.hypot(f.anchor[0] * aspect - x0, f.anchor[1] - y0) / self._scale
-            if hand.side != self._side:
+            if len(seen) > 1 and hand.side != self._side:
                 d *= OTHER_SIDE_PENALTY
-            if d < best_d:
-                best, best_d = f, d
+            if d < reach:
+                best, reach = (hand, f), d
         if best is None:
             return None
-        # Um quadro implausível é descartado; se o seguinte confirmar, era movimento mesmo.
-        self._suspect = not self._suspect and self._jumped(best, frame.t, aspect)
-        if self._suspect:
+        # Um quadro implausível é descartado; se o seguinte confirmar, o rastreador se
+        # corrigiu: segue dali, sem transformar o salto em movimento.
+        jumped = self._jumped(best[1])
+        if jumped and not self._suspect:
+            self._suspect = True
             return None
-        self._track(best, frame.t, aspect)
-        return best
+        self._suspect = False
+        self._track(*best, still=jumped)
+        return best[1]
 
-    def _jumped(self, f: HandFeatures, t: float, aspect: float) -> bool:
-        t1, x1, y1 = self._trail[-1]
+    def _jumped(self, f: HandFeatures) -> bool:
+        trail = self._motion.trail
+        dt = self._t - trail[-1][0]
         vx = vy = 0.0
-        if len(self._trail) > 1:
-            t0, x0, y0 = self._trail[-2]
+        if len(trail) > 1:
+            (t0, x0, y0), (t1, x1, y1) = trail[-2], trail[-1]
             vx, vy = (x1 - x0) / (t1 - t0), (y1 - y0) / (t1 - t0)
-        dt = t - t1
-        off = math.hypot(f.anchor[0] * aspect - x1 - vx * dt, f.anchor[1] - y1 - vy * dt)
-        return off / self._scale > GLITCH_BASE + GLITCH_ACCEL * dt * dt
+        dx, dy = self._step_of(f)
+        return math.hypot(dx - vx * dt, dy - vy * dt) > GLITCH_BASE + GLITCH_ACCEL * dt * dt
 
-    def _pick_new(self, seen: list[tuple[Hand, HandFeatures]], aspect: float):
+    def _step_of(self, f: HandFeatures) -> tuple[float, float]:
+        """Deslocamento desde o último quadro, em metros."""
+        x, y = self._last
+        return (f.anchor[0] * self._aspect - x) / self._scale, (f.anchor[1] - y) / self._scale
+
+    def _pick_new(self, seen: list[tuple[Hand, HandFeatures]]) -> HandFeatures | None:
         wanted = self.config.control_side
         palms = [
-            (h.score, h.side, f)
+            (h, f)
             for h, f in seen
-            if wanted in ("any", h.side) and ft.is_palm(f, held=False) and not self._is_low(f)
+            if wanted in ("any", h.side)
+            and ft.is_palm(f, held=False)
+            and f.anchor[1] < OUT_Y - 0.03
         ]
         if not palms:
             return None
-        _, self._side, f = max(palms, key=lambda p: p[0])
-        self._scale = f.scale
-        self._track(f, self._t, aspect)
+        hand, f = max(palms, key=lambda p: p[0].score)
+        self._side = hand.side
+        self._track(hand, f)
         return f
 
-    def _track(self, f: HandFeatures, t: float, aspect: float) -> None:
-        self._seen_t = t
+    def _track(self, hand: Hand, f: HandFeatures, still: bool = False) -> None:
+        self._seen_t = self._t
+        self._votes += 1 if hand.side == self._side else -1
+        if self._last is None:
+            self._scale = f.scale
+            self._last = (f.anchor[0] * self._aspect, f.anchor[1])
         # A escala oscila com a pose; suavizada, não vira velocidade falsa.
         self._scale += 0.2 * (f.scale - self._scale)
-        self._trail.append((t, f.anchor[0] * aspect, f.anchor[1]))
-        while self._trail[0][0] < t - 0.5:
-            self._trail.popleft()
+        step = np.zeros(2) if still else np.array(self._step_of(f))
+        if still:
+            self._jump_t = self._t
+        self._last = (f.anchor[0] * self._aspect, f.anchor[1])
+        self._motion.update(step, self._t, self._smoothing)
 
-    def _speed(self, t: float, window: float = 0.15) -> float:
-        """Velocidade média em m/s na janela; infinita sem histórico suficiente."""
-        old = next((p for p in self._trail if p[0] >= t - window - 1e-6), None)
-        if old is None or t - old[0] < window * 0.5:
-            return math.inf
-        _, x, y = self._trail[-1]
-        return math.hypot(x - old[1], y - old[2]) / self._scale / (t - old[0])
-
-    def _is_low(self, f: HandFeatures) -> bool:
-        y0, y1 = sorted((self.config.zone_y0, self.config.zone_y1))
-        # Com a zona perto do rodapé, o limite ainda precisa caber dentro da imagem.
-        return f.anchor[1] > min(y1 + 0.5 * (y1 - y0), max(0.93, y1 + 0.04))
+    @property
+    def _smoothing(self) -> float:
+        return min(max(self.config.smoothing, 0.0), 1.0)
 
     # --- Ativação ---
 
@@ -265,19 +320,23 @@ class GestureEngine:
         if self._mode is Mode.IDLE:
             self._mode = Mode.ARMING
             self._arm_t = self._palm_t = t
-        speed = self._speed(t)
-        calm = speed < ARM_MAX_SPEED or math.isinf(speed)
-        palm = ft.is_palm(f, held=True) and calm and not self._is_low(f)
+        speed = self._motion.average_speed()
+        calm = (speed < ARM_MAX_SPEED or math.isinf(speed)) and t - self._jump_t > 0.2
+        palm = ft.is_palm(f, held=True) and calm and f.anchor[1] < OUT_Y
         if palm:
             self._palm_t = t
         elif t - self._palm_t > ARM_GRACE:
             self._clear()
             return
-        self._last_t = t
-        self._cursor = self._target(f, t)
-        elapsed = t - self._arm_t
-        self._progress = min(elapsed / max(self.config.arm_seconds, 1e-3), 1.0)
-        if palm and self._progress >= 1.0 and len(self._trail) > 1:
+        self._pointer.jump(np.clip(np.array(self.start, dtype=float), 0.0, 1.0))
+        seconds = self.config.arm_seconds
+        if t - self._released_t < REARM_WINDOW:
+            seconds *= REARM_FACTOR
+        self._progress = min((t - self._arm_t) / max(seconds, 1e-3), 1.0)
+        # O rótulo oscila: vale o da maioria dos quadros, não o do primeiro.
+        if self._progress >= 1.0 and self._votes < 0:
+            self._clear()
+        elif palm and self._progress >= 1.0 and len(self._motion.trail) > 2:
             self._active = True
             self._mode = Mode.POINTING
             self._progress = 0.0
@@ -286,247 +345,291 @@ class GestureEngine:
     # --- Controle ---
 
     def _step(self, f: HandFeatures, t: float, out: list[Command]) -> None:
-        if self._check_low(f, t):
-            out.extend(self._deactivate())
+        if self._is_down(f, t):
+            out.extend(self._undo_drop() + self._deactivate())
             return
-        dt = t - self._last_t
-        self._last_t = t
-        target = self._target(f, t)
         self._read_pose(f, t)
-
         if self._mode is Mode.PINCHING:
-            self._step_pinch(f, t, target, out)
+            self._step_pinch(f, t, out)
         elif self._mode in (Mode.GRABBING, Mode.CLOSING):
-            self._step_grab(t, target, out)
+            self._step_grab(f, t, out)
         elif self._mode is Mode.SCROLLING:
-            self._step_scroll(t, target, out)
+            self._step_scroll(f, t, out)
         else:
-            self._step_point(f, t, dt, target, out)
-        self._pinch = self._pinch_value(f)
+            self._step_point(f, t, out)
+        if self._mode is Mode.PINCHING:
+            self._pinch = 1.0
+        elif self._mode is Mode.POINTING and f.openness > ft.PINCH_MIN_OPENNESS:
+            self._pinch = _ramp(self._index.score, 0.15, 1.0)
+        else:
+            self._pinch = 0.0
 
-    def _check_low(self, f: HandFeatures, t: float) -> bool:
-        if not self._is_low(f):
-            self._low_t = None
-            return False
-        if self._low_t is None:
-            self._low_t = t
+    def _is_down(self, f: HandFeatures, t: float) -> bool:
         grabbing = self._mode in (Mode.GRABBING, Mode.CLOSING)
-        return t - self._low_t >= (LOW_SECONDS_GRAB if grabbing else LOW_SECONDS)
-
-    def _target(self, f: HandFeatures, t: float) -> _Vec:
-        c = self.config
-        zone = (c.zone_x0, c.zone_y0, c.zone_x1, c.zone_y1)
-        changed = self._zone is not None and zone != self._zone
-        self._zone = zone
-        x0, x1 = sorted((c.zone_x0, c.zone_x1))
-        y0, y1 = sorted((c.zone_y0, c.zone_y1))
-        raw = np.array(
-            [
-                (f.anchor[0] - x0) / max(x1 - x0, MIN_ZONE),
-                (f.anchor[1] - y0) / max(y1 - y0, MIN_ZONE),
-            ]
+        self._out_t = _since(self._out_t, f.anchor[1] > OUT_Y, t)
+        self._hang_t = _since(self._hang_t, f.upright < HANG and not grabbing, t)
+        # Lançar para baixo sai da imagem de propósito; daí a tolerância maior.
+        limit = OUT_SECONDS_GRAB if grabbing else OUT_SECONDS
+        return (self._out_t is not None and t - self._out_t >= limit) or (
+            self._hang_t is not None and t - self._hang_t >= HANG_SECONDS
         )
-        raw = np.clip(raw, -OVERSHOOT, 1.0 + OVERSHOOT)
-        if changed:
-            self._rebase(raw)
-        self._filter.min_cutoff = c.filter_min_cutoff
-        self._filter.beta = c.filter_beta
-        return self._filter(raw * FILTER_UNITS, t) / FILTER_UNITS
-
-    def _rebase(self, raw: _Vec) -> None:
-        """Zona trocada em uso: o cursor fica onde está em vez de saltar."""
-        self._filter.reset()
-        self._scroll_ref = raw
-        self._scroll_axes = (0.0, 0.0)
-        if self._cursor is not None:
-            self._slack = _dist(raw, self._cursor)
-            self._offset = self._cursor - raw
-            self._hold_ref = raw
 
     def _read_pose(self, f: HandFeatures, t: float) -> None:
-        self._open_trail.append((t, f.openness))
-        while len(self._open_trail) > 2 and self._open_trail[1][0] <= t - OPENNESS_WINDOW:
-            self._open_trail.popleft()
-        self._scroll_pose = ft.is_scroll(f, held=True)
+        self._fingers.append((t, f.fingers, f.openness))
+        while self._fingers[0][0] < t - 0.6:
+            self._fingers.popleft()
         if f.openness < ft.FIST_ON:
             self._fist_t = t
-        # Reabilitações: cada gesto exige que o anterior tenha sido desfeito de verdade.
-        if f.pinch_index > ft.PINCH_OFF and f.openness > ft.FIST_OFF:
-            self._left_ready = True
-        # Apontando, o polegar descansa sobre o médio dobrado: esse contato não é um toque.
-        if f.fingers[1] < ft.MIDDLE_FREE:
-            self._right_ready = False
-        elif f.pinch_middle > ft.RIGHT_OFF:
-            self._right_ready = True
         if f.openness > ft.FIST_OFF:
             self._fist_ready = True
-        if self._must_open and f.openness > 0.6 and f.pinch_index > ft.PINCH_OFF:
+        if self._must_open and f.openness > 0.6:
             self._must_open = False
+            self._clear_pinches(t)
+        if self._mode is not Mode.POINTING:
+            return
+        c = self.config
+        rush = _ramp(self._motion.speed, 0.35, 0.80)
+        again = self._click is not None and t - self._click[0] < DOUBLE_CLICK_SECONDS
+        index, middle, ring, pinky = f.fingers
+        self._index.update(
+            t,
+            f.pinch_index,
+            index,
+            (middle, ring, pinky),
+            c.pinch_open,
+            c.pinch_closed,
+            rush,
+            again,
+        )
+        self._middle.update(
+            t,
+            f.pinch_middle,
+            middle,
+            (index, ring, pinky),
+            c.middle_open,
+            c.middle_closed,
+            rush,
+            False,
+        )
+
+    def _clear_pinches(self, t: float, block: float = 0.0) -> None:
+        self._index.clear()
+        self._middle.clear()
+        self._right.reset()
+        self._no_pinch_until = max(self._no_pinch_until, t + block)
 
     def _projected_openness(self, f: HandFeatures, t: float) -> float:
-        t0, o0 = self._open_trail[0]
+        t0, _, o0 = next(s for s in self._fingers if s[0] >= t - OPENNESS_WINDOW - 1e-6)
+        if len(self._fingers) > 1 and t0 == t:
+            t0, _, o0 = self._fingers[-2]
         if t - t0 < 1e-3:
             return f.openness
         rate = (f.openness - o0) / (t - t0) + CLOSING_NOISE
         return f.openness + min(rate, 0.0) * FIST_LOOKAHEAD
 
-    def _step_point(
-        self, f: HandFeatures, t: float, dt: float, target: _Vec, out: list[Command]
-    ) -> None:
-        self._follow(f, t, dt, target)
+    def _step_point(self, f: HandFeatures, t: float, out: list[Command]) -> None:
+        self._follow(t)
         if self._must_open:
             self._emit_move(out)
             return
+        # Fechando o punho o polegar também passa pelo indicador: sem contato firme, o
+        # clique só vale se a mão não vai continuar fechando.
+        firm = min(f.pinch_index, f.pinch_middle) < FIRM
+        least = ft.PINCH_MIN_OPENNESS if firm else LOOSE_OPENNESS
+        solid = t >= self._no_pinch_until and self._projected_openness(f, t) > least
+        middle = solid and self._middle_pinch(f)
+        left = solid and self._index.closed and not middle and not self._middle_wins(f)
 
-        self._pinch_high = max(self._pinch_high, f.pinch_index)
-        closing = self._projected_openness(f, t) < ft.PINCH_MIN_OPENNESS
-        left = (
-            self._left_ready
-            and not closing
-            and ft.is_left_pinch(f)
-            and f.pinch_index < self._pinch_high - TAP_REPRESS
-        )
-        right = self._right_ready and not closing and ft.is_right_pinch(f, held=False)
-        fist = self._fist_ready and ft.is_fist(f, held=False)
-
-        if self._fist.update(t, fist):
-            self._hold(target)
+        # Repetindo a rolagem os dedos já chegam correndo; apontando depressa, não.
+        fast = self._motion.speed > SCROLL_FAST and t - self._scrolled_t > SCROLL_AGAIN
+        since = self._scrolling.since
+        if self._fist.update(t, self._fist_ready and ft.is_fist(f, held=False)):
+            self._pointer.rewind(self._closing_since(t))
+            self._begin_hold()
             self._mode = Mode.GRABBING
             self._corner_t = None
-            self._left_ready = self._right_ready = self._fist_ready = False
+            self._fist_ready = False
             out.append(GrabStart(*self._xy()))
-        elif self._left.update(t, left):
-            if self._click is not None:
-                # O Windows só reconhece o duplo clique a poucos pixels do primeiro.
-                at, where = self._click
-                near = _dist(where, self._cursor) < DOUBLE_CLICK_RADIUS
-                if near and t - at < DOUBLE_CLICK_SECONDS:
-                    self._cursor = where.copy()
-            self._hold(target)
-            self._mode = Mode.PINCHING
-            self._pinch_low = f.pinch_index
-            self._fist_ready = self._right_ready = False
-            out.append(ButtonDown(*self._xy()))
-        elif self._right.update(t, right):
-            self._right.reset()
-            self._right_ready = False
+        elif left:
+            self._begin_press(f, t, out)
+        elif self._right.update(t, middle):
+            self._pointer.rewind(self._middle.onset)
+            self._clear_pinches(t, 0.3)
+            self._hold_cursor(t)
             out += (ButtonDown(*self._xy(), "right"), ButtonUp(*self._xy(), "right"))
-        elif self._scrolling.update(t, ft.is_scroll(f, held=False)):
+        elif self._scrolling.update(
+            t, ft.is_scroll(f, held=False), SCROLL_FAST_SECONDS if fast else None
+        ):
+            self._pointer.rewind(since)
             self._mode = Mode.SCROLLING
-            self._scroll_ref = target
-            self._scroll_t = t
-            self._scroll_axes = (0.0, 0.0)
+            self._scroller = Scroller(self._motion)
+            out += (MoveTo(*self._xy()), ScrollStart())
         else:
             self._emit_move(out)
             return
         if self._mode is not Mode.POINTING:
-            self._idle_latches()
+            self._latch_mode()
 
-    def _idle_latches(self) -> None:
+    def _middle_wins(self, f: HandFeatures) -> bool:
+        """O polegar está indo para o médio e o indicador só ficou perto do caminho."""
+        return (
+            f.fingers[1] > ft.MIDDLE_FREE
+            and f.pinch_middle < f.pinch_index - 0.08
+            and self._middle.score > 0.7 * self._index.score
+        )
+
+    def _middle_pinch(self, f: HandFeatures) -> bool:
+        # Apontando, o polegar descansa sobre o médio dobrado: só vale o médio que estava
+        # esticado e desceu até o polegar, com o indicador longe.
+        return (
+            self._middle.score >= 1.0
+            and f.pinch_index > f.pinch_middle + 0.18
+            and f.fingers[1] > ft.MIDDLE_FREE
+            and max(s[1][1] for s in self._fingers) > 0.6
+        )
+
+    def _closing_since(self, t: float) -> float:
+        high = max(s[2] for s in self._fingers)
+        floor = high - 0.15 * (high - self._fingers[-1][2])
+        return max((s[0] for s in self._fingers if s[2] >= floor), default=t)
+
+    def _latch_mode(self) -> None:
         """Confirmações pela metade não atravessam a troca de modo."""
-        self._left.reset(self._mode is Mode.PINCHING)
         self._fist.reset(self._mode is Mode.GRABBING)
         self._scrolling.reset(self._mode is Mode.SCROLLING)
         self._right.reset()
+        self._release.reset()
 
-    def _to_pointing(self, target: _Vec) -> None:
+    def _to_pointing(self, t: float) -> None:
         self._mode = Mode.POINTING
         self._progress = 0.0
-        self._idle_latches()
-        self._hold_ref = None
-        self._open_trail.clear()
-        # A folga atual some aos poucos: o cursor desliza até a mão em vez de saltar.
-        self._slack = _dist(target, self._cursor)
+        self._latch_mode()
+        self._press = None
+        self._scroller = None
+        self._clear_pinches(t)
+        self._pointer.hold(self._motion.pos, t)
 
     # --- Cursor ---
 
-    def _pinch_value(self, f: HandFeatures) -> float:
-        if self._mode is Mode.PINCHING:
-            return 1.0
-        if self._mode is not Mode.POINTING or f.openness < ft.PINCH_MIN_OPENNESS:
-            return 0.0
-        return _ramp(f.pinch_index, 0.80, ft.PINCH_ON)
+    def _follow(self, t: float) -> None:
+        """Apontando: segue a mão, salvo logo depois de um clique ou na volta da rolagem."""
+        pos = self._motion.pos
+        if self._gate is not None:
+            where, until = self._gate
+            if t >= until or _dist(pos, where) > AFTER_CLICK:
+                self._gate = None
+        if self._return is not None and not self._is_returning(t):
+            self._return = None
+        if self._gate is not None or self._return is not None:
+            self._pointer.hold(pos, t)
+            return
+        closing = _ramp(self._index.score, 0.45, 0.95) if t >= self._no_pinch_until else 0.0
+        closing *= 1.0 - _ramp(self._motion.speed, 0.5 * PINCH_FREEZE_SPEED, PINCH_FREEZE_SPEED)
+        self._advance(t, 1.0 - 0.8 * closing)
 
-    def _follow(self, f: HandFeatures, t: float, dt: float, target: _Vec) -> None:
-        gap = f.pinch_index
-        if f.fingers[1] > ft.MIDDLE_FREE:
-            gap = min(gap, f.pinch_middle)
-        radius = LEASH_PINCH * _ramp(gap, 0.62, 0.42)
-        radius = max(radius, LEASH_FIST * _ramp(f.openness, 0.65, 0.35))
-        if self._click is not None and t - self._click[0] < AFTER_CLICK_SECONDS:
-            radius = max(radius, LEASH_AFTER_CLICK)
-        self._slack = max(radius, self._slack * math.exp(-dt / LEASH_DECAY))
-        if self._slack < 5e-4:
-            self._slack = 0.0
-        gap_vec = target - self._cursor
-        distance = float(np.linalg.norm(gap_vec))
-        if distance > self._slack:
-            self._cursor = target - gap_vec * (self._slack / distance)
+    def _advance(self, t: float, factor: float = 1.0) -> None:
+        speed = max(self.config.pointer_speed, 0.0) * factor
+        self._pointer.follow(self._motion, t, speed, max(self.screen_aspect, 0.1), self._smoothing)
+
+    def _is_returning(self, t: float) -> bool:
+        """A mão volta ao começo do curso para rolar de novo; o cursor não vai junto."""
+        where, stroke, since = self._return
+        length = _dist(stroke, np.zeros(2))
+        if t - since > RETURN_SECONDS or length < 0.01:
+            return False
+        moved = self._motion.pos - where
+        way = stroke / length
+        along = float(moved @ way)
+        aside = abs(float(moved[0] * way[1] - moved[1] * way[0]))
+        if along > RETURN_AWAY or along < -length - 0.03 or aside > max(0.03, 0.5 * -along):
+            return False
+        return not (t - since > 0.3 and self._motion.average_speed(RETURN_REST) < 0.04)
+
+    def _hold_cursor(self, t: float) -> None:
+        """Abrir os dedos treme a mão, e o segundo toque de um duplo clique vem logo."""
+        self._gate = (self._motion.pos, t + AFTER_CLICK_SECONDS)
+        self._pointer.hold(self._motion.pos, t)
 
     def _emit_move(self, out: list[Command]) -> None:
         out.append(MoveTo(*self._xy()))
 
-    def _hold(self, target: _Vec) -> None:
-        self._cursor = np.clip(self._cursor, 0.0, 1.0)
-        self._hold_ref = target
+    def _begin_hold(self) -> None:
+        self._hold_ref = self._motion.pos
         self._moved = self._beyond = False
+        self._gate = self._return = None
 
-    def _drag(self, target: _Vec, threshold: float) -> bool:
-        """Move o cursor com deslocamento fixo depois de vencer o limiar, sem salto."""
+    def _drag(self, t: float, threshold: float) -> bool:
+        """Move o cursor depois de vencer o limiar; o percurso até ali é descartado."""
         if not self._moved:
-            before, self._beyond = self._beyond, _dist(target, self._hold_ref) >= threshold
-            if not (before and self._beyond):  # dois quadros: um ponto ruim não arrasta
-                return False
-            self._moved = True
-            # Desconta só o limiar: o resto do percurso até aqui foi movimento de verdade.
-            step = target - self._hold_ref
-            step *= threshold / np.linalg.norm(step)
-            self._offset = self._cursor - self._hold_ref - step
-        self._cursor = target + self._offset
+            before = self._beyond
+            self._beyond = _dist(self._motion.pos, self._hold_ref) >= threshold
+            self._pointer.hold(self._motion.pos, t)
+            if before and self._beyond:  # dois quadros: um ponto ruim não arrasta
+                self._moved = True
+            return False
+        self._advance(t)
         return True
 
     # --- Pinça ---
 
-    def _step_pinch(self, f: HandFeatures, t: float, target: _Vec, out: list[Command]) -> None:
-        gap = f.pinch_index
-        self._pinch_low = min(self._pinch_low, gap)
-        if self._moved:
-            released = gap > ft.PINCH_OFF
-        else:
-            # Entre os toques de um duplo clique os dedos mal se afastam.
-            released = gap > min(max(self._pinch_low + TAP_RELEASE, ft.PINCH_ON), ft.PINCH_OFF)
-        delay = DRAG_RELEASE_SECONDS if self._moved else None
-        if self._left.update(t, not released, delay):
+    def _begin_press(self, f: HandFeatures, t: float, out: list[Command]) -> None:
+        self._pointer.rewind(self._index.onset)
+        if self._click is not None:
+            # O Windows só reconhece o duplo clique a poucos pixels do primeiro.
+            at, where = self._click
+            near = _dist(where, self._pointer.xy) < DOUBLE_CLICK_RADIUS
+            if near and t - at < DOUBLE_CLICK_SECONDS:
+                self._pointer.jump(where)
+        self._begin_hold()
+        self._mode = Mode.PINCHING
+        self._press = Press(f.pinch_index, self._index.peak)
+        self._press_t = t
+        out.append(ButtonDown(*self._xy()))
+
+    def _step_pinch(self, f: HandFeatures, t: float, out: list[Command]) -> None:
+        opening = self._press.released(f.pinch_index, self._moved)
+        if self._release.update(t, opening, DRAG_RELEASE_SECONDS if self._moved else None):
+            if self._moved:
+                before = self._pointer.at(self._release_t - 0.05)
+                if _dist(before, self._pointer.xy) < UP_REWIND:
+                    self._pointer.jump(before)
+            self._click = None if self._moved else (t, self._pointer.xy)
             out.append(ButtonUp(*self._xy()))
-            self._click = None if self._moved else (t, self._cursor.copy())
-            self._pinch_high = gap
-            self._to_pointing(target)
+            self._to_pointing(t)
+            self._hold_cursor(t)
+            return
         # Abrindo os dedos o alvo treme; o botão deve subir onde a mão parou.
-        elif not self._left.pending and self._drag(target, DRAG_START):
+        if self._release.pending:
+            self._release_t = self._release.since
+            self._pointer.hold(self._motion.pos, t)
+            return
+        early = t - self._press_t < EARLY_SECONDS
+        if self._drag(t, DRAG_EARLY if early else DRAG_START):
             self._emit_move(out)
 
     # --- Agarrar ---
 
-    def _step_grab(self, t: float, target: _Vec, out: list[Command]) -> None:
-        _, openness = self._open_trail[-1]
-        if self._fist.update(t, openness < ft.FIST_OFF):
+    def _step_grab(self, f: HandFeatures, t: float, out: list[Command]) -> None:
+        if self._fist.update(t, f.openness < ft.FIST_OFF):
             throw = None if self._mode is Mode.CLOSING else self._throw()
             out.append(GrabEnd(*self._xy(), throw))
-            self._to_pointing(target)
+            self._to_pointing(t)
+            self._hold_cursor(t)
             return
         if self._fist.pending:
+            self._pointer.hold(self._motion.pos, t)
             return
-        if self._drag(target, GRAB_MOVE_START):
+        if self._drag(t, GRAB_MOVE_START):
             out.append(GrabMove(*self._xy()))
         self._check_corner(t, out)
         if self._must_open:
-            self._to_pointing(target)
+            self._to_pointing(t)
 
     def _check_corner(self, t: float, out: list[Command]) -> None:
         inside = self._corner_t is not None
         x, y = self._xy()
         margin, limit = (CORNER_OUT, CORNER_MOVING) if inside else (CORNER_IN, CORNER_STILL)
-        if max(1.0 - x, y) > margin or self._speed(t) > limit:
+        if max(1.0 - x, y) > margin or self._motion.average_speed() > limit:
             self._corner_t = None
             self._mode = Mode.GRABBING
             self._progress = 0.0
@@ -552,17 +655,17 @@ class GestureEngine:
         """
         # Punho frouxo pode passar muito tempo sem contar como fechado; daí o segundo limite.
         opening = max(self._fist_t, self._t - THROW_OPENING)
-        points = [p for p in self._trail if p[0] >= opening - THROW_BEFORE - 1e-6]
+        points = [p for p in self._motion.trail if p[0] >= opening - THROW_BEFORE - 1e-6]
         best, best_speed = None, THROW_SPEED
         for i, (t0, x0, y0) in enumerate(points):
             for j in range(i + 2, len(points)):
                 t1, x1, y1 = points[j]
                 if t1 - t0 < THROW_SPAN - 1e-6:
                     continue
-                dx, dy = (x1 - x0) / self._scale, (y1 - y0) / self._scale
+                dx, dy = x1 - x0, y1 - y0
                 travel = math.hypot(dx, dy)
                 biggest = max(
-                    math.hypot(b[1] - a[1], b[2] - a[2]) / self._scale
+                    math.dist(a[1:], b[1:])
                     for a, b in zip(points[i:j], points[i + 1 : j + 1], strict=True)
                 )
                 # Quase todo o percurso em um único passo é erro do rastreador.
@@ -579,39 +682,28 @@ class GestureEngine:
 
     # --- Rolagem ---
 
-    def _step_scroll(self, t: float, target: _Vec, out: list[Command]) -> None:
-        if self._scrolling.update(t, self._scroll_pose):
-            self._to_pointing(target)
-            return
-        if self._scrolling.pending:
-            self._scroll_ref = target  # dedos se fechando não rolam a página
-            return
-        delta = target - self._scroll_ref
-        if self._scroll_axes == (0.0, 0.0):
-            ax, ay = abs(delta[0]) * SCROLL_X, abs(delta[1]) * SCROLL_Y
-            if np.linalg.norm(delta) < SCROLL_START:
-                return
-            self._scroll_axes = (float(ax * SCROLL_RAIL > ay), float(ay * SCROLL_RAIL > ax))
-            self._scroll_ref = target
-            self._scroll_t = t
-            return
-        if np.linalg.norm(delta) < 2e-3:
-            if t - self._scroll_t > SCROLL_PAUSE:  # após uma pausa, escolhe o eixo de novo
-                self._scroll_axes = (0.0, 0.0)
-            return
-        self._scroll_ref = target
-        self._scroll_t = t
-        # O conteúdo acompanha a mão: mão para baixo mostra o topo (roda positiva) e mão
-        # para a direita mostra o que está à esquerda (roda horizontal negativa).
-        k = self.config.scroll_speed
-        dx = -float(delta[0]) * SCROLL_X * self._scroll_axes[0] * k
-        dy = float(delta[1]) * SCROLL_Y * self._scroll_axes[1] * k
-        if dx or dy:
-            out.append(Scroll(dx, dy))
+    def _step_scroll(self, f: HandFeatures, t: float, out: list[Command]) -> None:
+        self._pointer.hold(self._motion.pos, t)
+        factor = max(self.config.scroll_speed, 0.0)
+        if self._scrolling.update(t, ft.is_scroll(f, held=True)):
+            out += self._scroller.finish(self._scroll_ok_t, factor)
+            self._return = (self._motion.pos, self._scroller.stroke, t)
+            self._scrolled_t = t
+            self._to_pointing(t)
+            self._clear_pinches(t, AFTER_SCROLL)
+        elif not self._scrolling.pending:  # dedos se separando não rolam a página
+            self._scroll_ok_t = t
+            out += self._scroller.update(t, factor)
 
 
 def _dist(a: _Vec, b: _Vec) -> float:
     return float(np.linalg.norm(a - b))
+
+
+def _since(start: float | None, on: bool, t: float) -> float | None:
+    if not on:
+        return None
+    return t if start is None else start
 
 
 def _ramp(value: float, start: float, end: float) -> float:

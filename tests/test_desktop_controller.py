@@ -15,12 +15,15 @@ from airken.desktop import (
     _structs,
     api,
     create_desktop,
+    cursor_position,
     list_monitors,
     set_dpi_awareness,
 )
-from airken.desktop.api import Monitor, MouseEvent, Rect, Show, WindowInfo
-from airken.desktop.controller import DesktopController, to_absolute, to_pixel
+from airken.desktop.api import KeyEvent, Monitor, MouseEvent, Rect, Show, WindowInfo
+from airken.desktop.controller import DesktopController, from_pixel, to_absolute, to_pixel
+from airken.desktop.targets import create_target_source
 from airken.types import (
+    Action,
     ButtonDown,
     ButtonUp,
     CloseGrabbed,
@@ -30,7 +33,14 @@ from airken.types import (
     GrabStart,
     MoveTo,
     ReleaseAll,
+    Resize,
+    ResizeEnd,
+    ResizeStart,
     Scroll,
+    ScrollEnd,
+    ScrollStart,
+    Shortcut,
+    Zoom,
 )
 
 MAIN = Monitor("A", Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1040), True)
@@ -81,17 +91,20 @@ class FakeApi:
         self.placements: list[tuple] = []
         self.moves: list[tuple[int, int, int]] = []
         self.closed: list[int] = []
+        self.resizes: list[Rect] = []
         self.activated: list[int] = []
         self.hung: set[int] = set()
         self.input_works = True
         self.deferred: list | None = None  # lista = placements só valem em settle()
         self.hits = 0
         self.hit_override: int | None = None
+        self.front = 0
+        self.least = (136, 39)
 
     def monitors(self):
         return self.screens
 
-    def send_mouse(self, events):
+    def send_input(self, events):
         if self.input_works:
             self.events += events
         return self.input_works
@@ -133,8 +146,27 @@ class FakeApi:
     def is_above_us(self, pid):
         return pid == ADMIN_PID
 
+    def foreground(self):
+        return self.front
+
+    def min_size(self, hwnd):
+        return self.least
+
     def activate(self, hwnd):
         self.activated.append(hwnd)
+        self.front = hwnd
+
+    def resize_window(self, hwnd, rect):
+        def apply():
+            frame = Rect(rect.left + 7, rect.top, rect.right - 7, rect.bottom - 7)
+            self.update(hwnd, rect=rect, frame=frame)
+
+        self.resizes.append(rect)
+        if self.deferred is None:
+            apply()
+        else:
+            self.deferred.append(apply)
+        return True
 
     def move_window(self, hwnd, x, y):
         info = self.window(hwnd)
@@ -318,7 +350,7 @@ def test_errors_never_escape_and_log_once(caplog):
     def explode(events):
         raise OSError("boom")
 
-    fake.send_mouse = explode
+    fake.send_input = explode
     for _ in range(5):
         desktop.execute(MoveTo(0.5, 0.5))
     assert len(caplog.records) == 1
@@ -657,6 +689,247 @@ def test_window_from_another_monitor_maximizes_on_the_controlled_one():
     assert MAIN.work.covers(normal)
 
 
+# --- Ritmo alto: repetições ---
+
+
+def test_same_pixel_is_sent_once_until_something_else_happens():
+    fake, desktop = make()
+    for _ in range(5):
+        desktop.execute(MoveTo(0.5, 0.5))
+    assert len(fake.events) == 1
+    desktop.execute(Scroll(0, 1))
+    desktop.execute(MoveTo(0.5, 0.5))
+    assert len(fake.events) == 3
+    desktop.release_all()
+    desktop.execute(MoveTo(0.5, 0.5))
+    assert len(fake.events) == 4
+
+
+def test_refused_move_is_tried_again():
+    fake, desktop = make()
+    fake.input_works = False
+    desktop.execute(MoveTo(0.5, 0.5))
+    fake.input_works = True
+    desktop.execute(MoveTo(0.5, 0.5))
+    assert len(fake.events) == 1
+
+
+def test_geometry_refreshes_by_time(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr("airken.desktop.controller.time.monotonic", lambda: now[0])
+    fake, desktop = make()
+    desktop.execute(MoveTo(1, 1))
+    fake.screens = [Monitor("A", Rect(0, 0, 1280, 720), Rect(0, 0, 1280, 680), True)]
+    now[0] += 1.1
+    desktop.execute(MoveTo(1, 1))
+    assert pointer(fake.events[1], fake.screens[0].rect) == (1279, 719)
+
+
+def test_pointer_follows_the_grab_only_while_it_holds():
+    fake, desktop = make(window())
+    desktop.execute(GrabMove(*norm(300, 300)))
+    assert fake.events == []
+    grab(desktop, 700, 400)
+    desktop.execute(GrabMove(*norm(750, 420)))
+    assert pointer(fake.events[-1]) == (750, 420)
+    desktop.execute(GrabEnd(*norm(760, 430)))
+    assert pointer(fake.events[-1]) == (760, 430)
+    count = len(fake.events)
+    desktop.execute(GrabEnd(*norm(10, 10)))
+    assert len(fake.events) == count
+    assert all(e.flags & api.MOUSE_MOVE for e in fake.events)
+
+
+def test_from_pixel_inverts_to_pixel():
+    assert from_pixel(LEFT.rect, -2560, -200) == (0, 0)
+    assert from_pixel(LEFT.rect, -1, 1239) == (1, 1)
+    assert from_pixel(LEFT.rect, 0, 0) is None
+    assert to_pixel(LEFT.rect, *from_pixel(LEFT.rect, -777, 333)) == (-777, 333)
+
+
+# --- Atalhos e zoom ---
+
+
+def held_keys(events):
+    held = set()
+    for event in events:
+        if isinstance(event, KeyEvent):
+            (held.add if event.down else held.discard)(event.key)
+    return held
+
+
+def test_zoom_accumulates_inside_ctrl():
+    fake, desktop = make()
+    desktop.execute(ScrollStart())
+    desktop.execute(ScrollEnd(1, 2))
+    desktop.execute(Zoom(0.004))
+    assert fake.events == []
+    desktop.execute(Zoom(0.5))
+    assert fake.events == [
+        KeyEvent(api.VK_CONTROL, True),
+        MouseEvent(api.MOUSE_WHEEL, data=60),
+        KeyEvent(api.VK_CONTROL, False),
+    ]
+
+
+def test_every_action_does_something():
+    for action in Action:
+        fake, desktop = make(window(hwnd=10), window(hwnd=11))
+        fake.front = 10
+        desktop.execute(Shortcut(action))
+        assert fake.activated or held_keys(fake.events[: len(fake.events) // 2]), action
+
+
+@pytest.mark.parametrize(
+    "action", [a for a in Action if a not in (Action.NEXT_WINDOW, Action.PREV_WINDOW)]
+)
+def test_shortcut_keys_are_released_in_reverse(action):
+    fake, desktop = make()
+    desktop.execute(ButtonDown(0.5, 0.5))
+    desktop.execute(Shortcut(action))
+    assert api.MOUSE_LEFTUP in [e.flags for e in fake.events if isinstance(e, MouseEvent)]
+    keys = [e for e in fake.events if isinstance(e, KeyEvent)]
+    half = len(keys) // 2
+    assert half and all(k.down for k in keys[:half])
+    assert [k.key for k in keys[:half]] == [k.key for k in reversed(keys[half:])]
+    assert held_keys(keys) == set()
+
+
+@pytest.mark.parametrize("failure", ["refuse", "raise"])
+def test_failed_shortcut_releases_the_keys_later(failure):
+    fake, desktop = make()
+    send = fake.send_input
+    got = []
+
+    def partial(events):
+        got.append(events[0])
+        if failure == "raise":
+            raise OSError("boom")
+        return False
+
+    fake.send_input = partial
+    desktop.execute(Shortcut(Action.TASK_VIEW))
+    fake.send_input = send
+    desktop.release_all()
+    assert set(fake.events) == {KeyEvent(api.VK_LWIN, False), KeyEvent(api.VK_TAB, False)}
+    desktop.release_all()
+    assert len(fake.events) == 2
+
+
+def test_switching_goes_around_and_back():
+    ours = window(hwnd=1, pid=OWN_PID)
+    shell = window(hwnd=2, class_name="Shell_TrayWnd")
+    fake, desktop = make(ours, window(hwnd=10), shell, window(hwnd=11), window(hwnd=12))
+    fake.front = 10
+
+    def activate(hwnd):  # ativar traz para a frente, mudando a ordem no Windows
+        fake.front = hwnd
+        fake.windows.sort(key=lambda info: info.hwnd != hwnd)
+
+    fake.activate = activate
+    seen = []
+    for step in ["NEXT", "NEXT", "NEXT", "PREV", "PREV"]:
+        desktop.execute(Shortcut(Action[f"{step}_WINDOW"]))
+        seen.append(fake.front)
+    assert seen == [11, 12, 10, 12, 11]
+
+
+def test_switching_from_our_window_shows_the_front_app():
+    fake, desktop = make(window(hwnd=1, pid=OWN_PID), window(hwnd=10), window(hwnd=11))
+    fake.front = 1
+    desktop.execute(Shortcut(Action.PREV_WINDOW))
+    assert fake.front == 10
+
+
+def test_switching_without_windows_does_nothing():
+    fake, desktop = make()
+    desktop.execute(Shortcut(Action.NEXT_WINDOW))
+    assert fake.activated == []
+
+
+# --- Redimensionar ---
+
+
+def test_resize_scales_about_the_centre():
+    fake, desktop = make(window())
+    desktop.execute(ResizeStart(*norm(800, 500)))
+    assert fake.activated == [10]
+    desktop.execute(Resize(1.005, 1.0))
+    assert fake.resizes == []
+    desktop.execute(Resize(1.25, 0.5))
+    assert fake.windows[0].frame == Rect(300, 350, 1300, 650)
+    desktop.execute(Resize(1.0, 1.0, dx=0.1))
+    assert fake.windows[0].frame == Rect(592, 200, 1392, 800)
+    desktop.execute(ResizeEnd())
+    count = len(fake.resizes)
+    desktop.execute(Resize(2, 2))
+    assert len(fake.resizes) == count
+
+
+def test_resize_respects_minimum_and_work_area():
+    fake, desktop = make(window())
+    fake.least = (514, 407)  # 500 x 400 visíveis
+    desktop.execute(ResizeStart(*norm(800, 500)))
+    desktop.execute(Resize(0.1, 0.1))
+    assert fake.windows[0].frame == Rect(550, 300, 1050, 700)
+    desktop.execute(Resize(9, 9))
+    assert fake.windows[0].frame == MAIN.work
+    desktop.execute(Resize(1, 1, dx=-1, dy=1))
+    assert fake.windows[0].frame == Rect(0, 440, 800, 1040)
+
+
+def test_fixed_window_only_moves():
+    fake, desktop = make(window(style=NORMAL_STYLE & ~api.WS_THICKFRAME))
+    desktop.execute(ResizeStart(*norm(800, 500)))
+    desktop.execute(Resize(2, 2, dy=-0.05))
+    assert fake.windows[0].frame == Rect(400, 146, 1200, 746)
+
+
+def test_maximized_is_restored_only_when_it_shrinks():
+    fake, desktop = make(maximized())
+    desktop.execute(ResizeStart(*norm(800, 500)))
+    desktop.execute(Resize(1.3, 1.3))
+    assert fake.placements == []
+    desktop.execute(Resize(0.5, 0.5))
+    assert not fake.windows[0].maximized
+    assert fake.windows[0].frame == Rect(480, 260, 1440, 780)
+
+
+def test_slow_window_gets_only_the_newest_size():
+    fake, desktop = make(window())
+    fake.deferred = []
+    desktop.execute(ResizeStart(*norm(800, 500)))
+    for scale in (1.1, 1.2, 1.3, 1.25):
+        desktop.execute(Resize(scale, 1))
+    assert len(fake.resizes) == 1
+    desktop.execute(ResizeEnd())
+    fake.settle()
+    assert len(fake.resizes) == 2 and fake.windows[0].frame.width == 1000
+
+
+def test_resize_falls_back_to_the_foreground_window():
+    fake, desktop = make(window(hwnd=2, class_name="Progman", frame=(0, 0, 300, 300)), window())
+    fake.front = 10
+    desktop.execute(ResizeStart(*norm(50, 50)))
+    desktop.execute(Resize(0.5, 0.5))
+    assert len(fake.resizes) == 1
+
+
+@pytest.mark.parametrize("end", ["release", "vanish", "recycle"])
+def test_resize_hold_ends_harmlessly(end, caplog):
+    fake, desktop = make(window())
+    desktop.execute(ResizeStart(*norm(800, 500)))
+    if end == "release":
+        desktop.release_all()
+    elif end == "vanish":
+        fake.windows.clear()
+    else:
+        fake.update(10, pid=99)
+    desktop.execute(Resize(0.5, 0.5))
+    desktop.execute(ResizeEnd())
+    assert fake.resizes == [] and caplog.records == []
+
+
 # --- Fora do Windows ---
 
 
@@ -666,6 +939,7 @@ def test_struct_sizes_match_win64():
         _structs.INPUT: 40,
         _structs.MOUSEINPUT: 32,
         _structs.KEYBDINPUT: 24,
+        _structs.MINMAXINFO: 40,
         _structs.WINDOWPLACEMENT: 44,
         _structs.MONITORINFOEXW: 104,
         _structs.MSG: 48,
@@ -684,6 +958,8 @@ def test_everything_is_inert_off_windows():
     desktop.close()
     assert set_dpi_awareness() is False
     assert list_monitors() == []
+    assert cursor_position(DesktopConfig()) is None
+    assert create_target_source(DesktopConfig()) is None
     hotkey = EmergencyHotkey(lambda: None)
     assert hotkey.start() is False and hotkey.registered is False and hotkey.error
     hotkey.stop()

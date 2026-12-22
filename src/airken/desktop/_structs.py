@@ -66,6 +66,16 @@ class WINDOWPLACEMENT(ctypes.Structure):
     ]
 
 
+class MINMAXINFO(ctypes.Structure):
+    _fields_ = [
+        ("ptReserved", POINT),
+        ("ptMaxSize", POINT),
+        ("ptMaxPosition", POINT),
+        ("ptMinTrackSize", POINT),
+        ("ptMaxTrackSize", POINT),
+    ]
+
+
 class MONITORINFOEXW(ctypes.Structure):
     _fields_ = [
         ("cbSize", c_uint32),

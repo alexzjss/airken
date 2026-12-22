@@ -6,8 +6,6 @@ integrador pelos sinais.
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
@@ -27,15 +25,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from airken.config import Config
+from airken.config import AssistConfig, BigConfig, Config, GestureConfig
 from airken.types import CaptureStatus, EngineState, HandFrame, Mode, PipelineStats
 
 from . import theme
+from .live import LivePage
 from .screens import ordered_screens
-from .widgets import PreviewView, QrView, Switch
-
-# Passos que encerram a calibração; qualquer outro nome mantém o aviso aberto.
-CALIBRATION_END = {"", "idle", "done", "cancelled", "error", "failed"}
+from .widgets import OptionSwitch, QrView, Switch
 
 MODE_NAMES = {
     Mode.IDLE: "Em espera",
@@ -47,17 +43,158 @@ MODE_NAMES = {
     Mode.CLOSING: "Fechando…",
 }
 
-GESTURES = (
-    ("Palma aberta por 0,5 s", "Ativa o controle"),
-    ("Mão relaxada", "Move o cursor"),
-    ("Pinça polegar + indicador", "Clica e arrasta; na borda, redimensiona"),
-    ("Pinça polegar + médio", "Botão direito"),
-    ("Dois dedos", "Rola a página"),
-    ("Punho fechado", "Agarra a janela"),
-    ("Lançar para cima / baixo", "Maximiza / minimiza"),
-    ("Lançar para os lados", "Encaixa à esquerda ou direita"),
-    ("Segurar no canto superior direito", "Fecha a janela (cerca de 1 s)"),
-    ("Baixar a mão", "Desativa"),
+TIP = (
+    "Apoie o cotovelo na mesa ou na cadeira e deixe a mão baixa: cansa bem menos. "
+    "O cursor é relativo, como num touchpad, então a mão vale em qualquer lugar."
+)
+
+GUIDE = (
+    (
+        "Cursor",
+        (
+            ("Palma aberta por 0,5 s", "Ativa o controle"),
+            ("Mão relaxada em movimento", "Empurra o cursor, como o dedo num touchpad"),
+            (
+                "Pinça polegar + indicador",
+                "Clica, arrasta e redimensiona pela borda. Após o treino, não precisa ser perfeita",
+            ),
+            ("Pinça polegar + médio", "Botão direito"),
+            (
+                "Dois dedos juntos",
+                "Rola como no celular; solte com um peteleco para seguir no embalo",
+            ),
+            ("Baixar a mão", "Desativa"),
+        ),
+    ),
+    (
+        "Conforme o app",
+        (
+            ("Vídeo em tela cheia: dois dedos para cima / baixo", "Volume"),
+            ("Vídeo em tela cheia: dois dedos para os lados", "Avança ou volta"),
+            ("Navegador: peteleco de dois dedos para os lados", "Página anterior ou seguinte"),
+            ("Apresentação: peteleco de dois dedos para os lados", "Troca de slide"),
+            ("Campo de texto: palma parada por 1 s", "Ditado por voz do Windows"),
+        ),
+    ),
+    (
+        "Janelas",
+        (
+            ("Punho fechado", "Agarra a janela"),
+            ("Lançar para cima / baixo", "Maximiza / minimiza"),
+            ("Lançar para os lados", "Encaixa à esquerda ou direita"),
+            ("Segurar no canto superior direito", "Fecha a janela (cerca de 1 s)"),
+        ),
+    ),
+    (
+        "Comandos grandes",
+        (
+            ("Palma aberta varrendo para os lados", "Troca de janela"),
+            ("Palma aberta varrendo para cima", "Mostra todas as janelas"),
+            ("Palma aberta varrendo para baixo", "Vai para a área de trabalho"),
+            ("Palma parada por 1 s", "Toca ou pausa a mídia"),
+            ("Olhar para fora da tela", "Pausa o controle"),
+            ("Extra: dois punhos afastando / aproximando", "Redimensiona a janela"),
+            ("Extra: duas pinças afastando / aproximando", "Zoom"),
+            ("Extra: braços cruzados", "Pausa ou retoma"),
+            ("Extra: braço erguido", "Mostra todas as janelas"),
+            ("Extra: inclinar-se para a frente ou para trás", "Zoom"),
+        ),
+    ),
+)
+
+# (campo de config.big, título, explicação)
+BIG = (
+    ("context", "Gestos conforme o app", "No vídeo, dois dedos mudam volume e tempo"),
+    ("palm", "Mão inteira", "Varrer ou segurar a palma aberta"),
+    ("head", "Cabeça", "Olhar para fora da tela pausa o controle"),
+    ("two_hands", "Duas mãos", "Redimensionar e dar zoom"),
+    ("body", "Braços e corpo", "Braços cruzados, braço erguido, inclinar-se"),
+)
+
+# (campo de config.startup, título, explicação)
+DAILY = (
+    ("with_windows", "Iniciar com o Windows", "Abre escondido, perto do relógio"),
+    ("control_on_connect", "Ligar ao conectar", "O controle liga quando o celular conecta"),
+)
+
+STATS = [
+    ("fps", "QUADROS/S"),
+    ("inference", "INFERÊNCIA"),
+    ("pipeline", "ATRASO NO PC"),
+    ("delegate", "PROCESSADOR"),
+]
+# Abaixo disso o cursor fica visivelmente aos saltos; a folga evita o aviso piscando.
+SLOW_FPS, GOOD_FPS = 27, 28
+
+
+def _decimal(value: float) -> str:
+    return f"{value:.1f}".replace(".", ",")
+
+
+def _percent(value: float) -> str:
+    return f"{value:.0%}"
+
+
+def _times(value: float) -> str:
+    return f"{_decimal(value)}×" if value else "Desligado"
+
+
+# (campo, seção, título, explicação, mínimo, máximo, passos por unidade, extremos, texto)
+SLIDERS = (
+    (
+        "pointer_speed",
+        "gestures",
+        "Velocidade do cursor",
+        "Quanto o cursor anda para cada movimento da mão.",
+        (0.4, 2.5, 100),
+        ("lenta", "rápida"),
+        _times,
+    ),
+    (
+        "smoothing",
+        "gestures",
+        "Estabilidade",
+        "Filtra o tremor. Demais, o cursor parece atrasado.",
+        (0.0, 1.0, 100),
+        ("mais ágil", "mais firme"),
+        _percent,
+    ),
+    (
+        "magnet",
+        "assist",
+        "Ímã nos botões",
+        "Puxa o cursor para botões e links próximos.",
+        (0.0, 1.0, 100),
+        ("desligado", "forte"),
+        lambda v: _percent(v) if v else "Desligado",
+    ),
+    (
+        "predict_ms",
+        "assist",
+        "Antecipação",
+        "Compensa o atraso da câmera adivinhando o movimento.",
+        (0.0, 60.0, 1),
+        ("nenhuma", "mais"),
+        lambda v: f"{v:.0f} ms" if v else "Desligada",
+    ),
+    (
+        "scroll_speed",
+        "gestures",
+        "Velocidade de rolagem",
+        "Quanto a página anda quando os dois dedos se movem.",
+        (0.25, 3.0, 100),
+        ("lenta", "rápida"),
+        _times,
+    ),
+    (
+        "scroll_inertia",
+        "assist",
+        "Embalo da rolagem",
+        "Quanto a página continua rolando depois do peteleco.",
+        (0.0, 2.0, 100),
+        ("nenhum", "longo"),
+        _times,
+    ),
 )
 
 STEPS = (
@@ -66,7 +203,7 @@ STEPS = (
     "O navegador vai avisar sobre o certificado (ele é criado aqui no seu PC).<br>"
     "<b>Safari:</b> “Mostrar detalhes” → “visitar este site”.<br>"
     "<b>Chrome:</b> “Avançado” → continuar.",
-    "Permita a câmera e apoie o celular de frente para você.",
+    "Permita a câmera e apoie o celular de frente para você, em pé ou deitado.",
 )
 
 
@@ -93,29 +230,31 @@ def _frame(role: str) -> QFrame:
 
 class ControlPanel(QMainWindow):
     control_toggled = Signal(bool)
-    calibrate_requested = Signal()
-    calibration_cancelled = Signal()
+    training_requested = Signal()
+    training_cancelled = Signal()
+    record_toggled = Signal(bool)
+    mark_requested = Signal()
+    open_recordings_requested = Signal()
     latency_test_requested = Signal()
+    startup_changed = Signal()
+    forget_requested = Signal()
     config_changed = Signal()
     closing = Signal()
 
     def __init__(self, config: Config) -> None:
         super().__init__()
         self.config = config
+        self._paired = False
         self._phase = "starting"
         self._busy = False
-        self._calibrating = False
+        self._training = False  # a tela de treino está aberta
+        self._slow_camera = False
         self._mode = Mode.IDLE
 
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(300)
         self._debounce.timeout.connect(self.config_changed)
-        self._calibration_done = QTimer(self)
-        self._calibration_done.setSingleShot(True)
-        self._calibration_done.setInterval(2500)
-        self._calibration_done.timeout.connect(lambda: self.calibration_box.hide())
-
         self.setWindowTitle("airken")
         self.setFont(theme.font(13))
         self.setStyleSheet(theme.STYLE)
@@ -132,11 +271,21 @@ class ControlPanel(QMainWindow):
         body.setSpacing(12)
         body.addLayout(self._build_main(), 1)
         body.addWidget(self._build_sidebar())
+        self.train_button.clicked.connect(self.training_requested)
+        self.latency_button.clicked.connect(self.latency_test_requested)
+        record = self.dock.record
+        record.record_toggled.connect(self.record_toggled)
+        record.mark_requested.connect(self.mark_requested)
+        record.open_requested.connect(self.open_recordings_requested)
+        self.training.cancel_requested.connect(self._cancel_training)
+        self.training.retry_requested.connect(self.training_requested)
+        self.training.closed.connect(self._close_training)
         layout.addLayout(body, 1)
         self.setCentralWidget(root)
 
         escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
-        escape.activated.connect(self._cancel_calibration)
+        escape.activated.connect(self._escape)
+        self.reload_config()
         self.set_capture_status(CaptureStatus())
 
     # --- montagem ---
@@ -194,33 +343,31 @@ class ControlPanel(QMainWindow):
         self.busy_box.hide()
         column.addWidget(self.busy_box)
 
-        self.calibration_box = _frame("calib")
-        calib = QHBoxLayout(self.calibration_box)
-        calib.setContentsMargins(14, 10, 10, 10)
-        text = QVBoxLayout()
-        self.calibration_label = _label(wrap=True)
-        self.calibration_label.setStyleSheet("font-size: 15px; font-weight: 600;")
-        self.calibration_bar = QProgressBar()
-        self.calibration_bar.setTextVisible(False)
-        self.calibration_bar.setRange(0, 1000)
-        self.calibration_bar.setAccessibleName("Progresso da calibração")
-        text.addWidget(self.calibration_label)
-        text.addWidget(self.calibration_bar)
-        calib.addLayout(text, 1)
-        self.cancel_button = QPushButton("Cancelar (Esc)")
-        self.cancel_button.clicked.connect(self._cancel_calibration)
-        calib.addWidget(self.cancel_button)
-        self.calibration_box.hide()
-        column.addWidget(self.calibration_box)
+        # Se o celular cair durante uma gravação, o QR code toma a tela: parar segue ao alcance.
+        self.recording_box = _frame("recording")
+        row = QHBoxLayout(self.recording_box)
+        row.setContentsMargins(12, 8, 8, 8)
+        row.addWidget(_label("Gravação em andamento, sem vídeo do celular.", wrap=True), 1)
+        self.banner_stop_button = QPushButton("Parar gravação")
+        self.banner_stop_button.clicked.connect(lambda: self.record_toggled.emit(False))
+        row.addWidget(self.banner_stop_button)
+        self.recording_box.hide()
+        column.addWidget(self.recording_box)
 
         self.stack = QStackedWidget()
         self.connect_page = self._build_connect()
-        self.preview = PreviewView(self.config.gestures)
+        self.live_page = LivePage(STATS)
+        self.preview = self.live_page.preview
+        self.dock = self.live_page.dock
+        self.training = self.live_page.training
+        self.train_button = self.dock.train_button
+        self.latency_button = self.dock.latency_button
+        self.record_button = self.dock.record.start_button
+        self.latency_label = self.dock.latency_label
+        self.stat_values = self.dock.values
         self.stack.addWidget(self.connect_page)
-        self.stack.addWidget(self.preview)
+        self.stack.addWidget(self.live_page)
         column.addWidget(self.stack, 1)
-        self.footer = self._build_footer()
-        column.addWidget(self.footer)
         return column
 
     def _build_connect(self) -> QWidget:
@@ -249,7 +396,8 @@ class ControlPanel(QMainWindow):
         steps = QVBoxLayout()
         steps.setSpacing(10)
         steps.addStretch(1)
-        steps.addWidget(_label("Conecte o celular", "title"))
+        self.connect_title = _label("Conecte o celular", "title")
+        steps.addWidget(self.connect_title)
         self.connect_message = _label("", "muted", wrap=True)
         steps.addWidget(self.connect_message)
         for number, text in enumerate(STEPS, 1):
@@ -273,43 +421,6 @@ class ControlPanel(QMainWindow):
         row.addLayout(steps, 1)
         return page
 
-    def _build_footer(self) -> QWidget:
-        footer = QWidget()
-        column = QVBoxLayout(footer)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(8)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.stat_values: dict[str, QLabel] = {}
-        for key, title in (
-            ("fps", "QUADROS/S"),
-            ("inference", "INFERÊNCIA"),
-            ("pipeline", "ATRASO NO PC"),
-            ("delegate", "PROCESSADOR"),
-        ):
-            tile = QVBoxLayout()
-            tile.setSpacing(0)
-            tile.addWidget(_label(title, "section"))
-            value = _label("—", "value")
-            value.setAccessibleName(title.capitalize())
-            tile.addWidget(value)
-            self.stat_values[key] = value
-            row.addLayout(tile, 1)
-        column.addLayout(row)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.calibrate_button = QPushButton("&Calibrar zona")
-        self.calibrate_button.clicked.connect(self.calibrate_requested)
-        self.latency_button = QPushButton("Testar &latência")
-        self.latency_button.clicked.connect(self.latency_test_requested)
-        row.addWidget(self.calibrate_button, 1)
-        row.addWidget(self.latency_button, 1)
-        column.addLayout(row)
-        self.latency_label = _label("", "muted", wrap=True)
-        self.latency_label.hide()
-        column.addWidget(self.latency_label)
-        return footer
-
     def _build_sidebar(self) -> QTabWidget:
         tabs = QTabWidget()
         tabs.setFixedWidth(300)
@@ -332,13 +443,24 @@ class ControlPanel(QMainWindow):
         column = QVBoxLayout(page)
         column.setContentsMargins(14, 12, 14, 12)
         column.setSpacing(0)
-        for gesture, action in GESTURES:
-            name = _label(gesture, wrap=True)
-            name.setStyleSheet("font-weight: 600;")
-            effect = _label(action, "muted", wrap=True)
-            effect.setStyleSheet("font-size: 12px; padding-bottom: 8px;")
-            column.addWidget(name)
-            column.addWidget(effect)
+        tip = _frame("tip")
+        box = QVBoxLayout(tip)
+        box.setContentsMargins(10, 8, 10, 8)
+        text = _label(TIP, wrap=True)
+        text.setStyleSheet("font-size: 12px;")
+        box.addWidget(text)
+        column.addWidget(tip)
+        for title, gestures in GUIDE:
+            header = _label(title.upper(), "section")
+            header.setStyleSheet(f"color: {theme.ACCENT}; padding: 14px 0 6px 0;")
+            column.addWidget(header)
+            for gesture, action in gestures:
+                name = _label(gesture, wrap=True)
+                name.setStyleSheet("font-weight: 600;")
+                effect = _label(action, "muted", wrap=True)
+                effect.setStyleSheet("font-size: 12px; padding-bottom: 8px;")
+                column.addWidget(name)
+                column.addWidget(effect)
         column.addStretch(1)
         return page
 
@@ -358,44 +480,91 @@ class ControlPanel(QMainWindow):
             column.addSpacing(10)
             return box
 
-        def slider(title: str, low: str, high: str) -> QSlider:
-            control = QSlider(Qt.Orientation.Horizontal)
-            control.setRange(0, 100)
-            control.setPageStep(10)
-            control.setAccessibleName(title)
-            column.addWidget(_label(title))
-            column.addWidget(control)
-            ends = QHBoxLayout()
-            for text, side in ((low, Qt.AlignmentFlag.AlignLeft), (high, None)):
-                end = _label(text, "muted")
-                end.setStyleSheet("font-size: 11px;")
-                if side is None:
-                    ends.addStretch(1)
-                ends.addWidget(end)
-            column.addLayout(ends)
-            column.addSpacing(10)
-            return control
+        self.sliders: dict[str, QSlider] = {}
+        self.slider_values: dict[str, QLabel] = {}
+        for spec in SLIDERS:
+            self._add_slider(column, spec)
+
+        header = _label("COMANDOS GRANDES", "section")
+        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
+        column.addWidget(header)
+        self.big_switches: dict[str, OptionSwitch] = {}
+        for name, title, help_text in BIG:
+            switch = OptionSwitch(title, help_text)
+            switch.clicked.connect(lambda checked, n=name: self._on_big(n, checked))
+            column.addWidget(switch)
+            self.big_switches[name] = switch
+        column.addSpacing(12)
+
+        header = _label("NO DIA A DIA", "section")
+        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
+        column.addWidget(header)
+        self.daily_switches: dict[str, OptionSwitch] = {}
+        for name, title, help_text in DAILY:
+            switch = OptionSwitch(title, help_text)
+            switch.clicked.connect(lambda checked, n=name: self._on_daily(n, checked))
+            column.addWidget(switch)
+            self.daily_switches[name] = switch
+        self.forget_button = QPushButton("Esquecer celulares")
+        self.forget_button.setToolTip("Será preciso ler o QR code de novo")
+        self.forget_button.setEnabled(False)
+        self.forget_button.clicked.connect(self.forget_requested)
+        column.addWidget(self.forget_button)
+        column.addSpacing(12)
 
         self.hand_combo = combo(
             "Mão de controle",
             (("Qualquer uma", "any"), ("Direita", "right"), ("Esquerda", "left")),
         )
         self.monitor_combo = combo("Monitor controlado", self._monitors())
-        self.sensitivity_slider = slider("Sensibilidade", "mais movimento", "menos movimento")
-        self.smoothing_slider = slider("Suavização", "mais ágil", "mais estável")
-        self.speed_slider = slider("Velocidade de rolagem", "lenta", "rápida")
+        self.defaults_button = QPushButton("Restaurar pa&drões")
+        self.defaults_button.clicked.connect(self._restore_defaults)
+        column.addWidget(self.defaults_button)
+        note = _label(
+            "Volta os controles e os comandos grandes. Seu treino é mantido.", "muted", wrap=True
+        )
+        note.setStyleSheet("font-size: 11px;")
+        column.addWidget(note)
         column.addStretch(1)
-        self.reload_config()
 
         app = QGuiApplication.instance()
         app.screenAdded.connect(self._refresh_monitors)
         app.screenRemoved.connect(self._refresh_monitors)
         self.hand_combo.currentIndexChanged.connect(self._on_hand)
         self.monitor_combo.currentIndexChanged.connect(self._on_monitor)
-        self.sensitivity_slider.valueChanged.connect(self._on_sensitivity)
-        self.smoothing_slider.valueChanged.connect(self._on_smoothing)
-        self.speed_slider.valueChanged.connect(self._on_speed)
         return page
+
+    def _add_slider(self, column: QVBoxLayout, spec) -> None:
+        name, _, title, help_text, (low, high, scale), ends, _ = spec
+        head = QHBoxLayout()
+        label = _label(title)
+        label.setStyleSheet("font-weight: 600;")
+        head.addWidget(label)
+        head.addStretch(1)
+        value = _label("", "muted")
+        head.addWidget(value)
+        column.addLayout(head)
+        explanation = _label(help_text, "muted", wrap=True)
+        explanation.setStyleSheet("font-size: 11px;")
+        column.addWidget(explanation)
+        control = QSlider(Qt.Orientation.Horizontal)
+        control.setRange(round(low * scale), round(high * scale))
+        control.setPageStep(max(round((high - low) * scale / 10), 1))
+        control.setAccessibleName(title)
+        control.setAccessibleDescription(help_text)
+        control.valueChanged.connect(lambda position, s=spec: self._on_slider(s, position))
+        column.addWidget(control)
+        row = QHBoxLayout()
+        for index, text in enumerate(ends):
+            end = _label(text, "muted")
+            end.setStyleSheet(f"font-size: 11px; color: {theme.FAINT};")
+            if index:
+                row.addStretch(1)
+            row.addWidget(end)
+        column.addLayout(row)
+        column.addSpacing(12)
+        self.sliders[name] = control
+        self.slider_values[name] = value
 
     def _monitors(self) -> list[tuple[str, int]]:
         items = []
@@ -420,7 +589,7 @@ class ControlPanel(QMainWindow):
         self.reload_config()
 
     def reload_config(self) -> None:
-        """Relê o Config nos controles (por exemplo, depois de calibrar)."""
+        """Relê o Config nos controles (por exemplo, depois do treino)."""
         gestures = self.config.gestures
         values = (
             (self.hand_combo, max(self.hand_combo.findData(gestures.control_side), 0)),
@@ -430,21 +599,23 @@ class ControlPanel(QMainWindow):
             box.blockSignals(True)
             box.setCurrentIndex(index)
             box.blockSignals(False)
-        width = gestures.zone_x1 - gestures.zone_x0
-        for control, position in (
-            (self.sensitivity_slider, (0.8 - width) / 0.6),
-            # escala logarítmica: 3 Hz (ágil) até 0,3 Hz (estável)
-            (self.smoothing_slider, math.log10(3.0 / max(gestures.filter_min_cutoff, 1e-3))),
-            (self.speed_slider, (gestures.scroll_speed - 0.25) / 2.75),
-        ):
+        for name, section, _, _, (_, _, scale), _, text in SLIDERS:
+            control = self.sliders[name]
             control.blockSignals(True)
-            control.setValue(round(min(max(position, 0.0), 1.0) * 100))
+            control.setValue(round(getattr(getattr(self.config, section), name) * scale))
             control.blockSignals(False)
-        if hasattr(self, "preview"):
-            self.preview.update()
+            self.slider_values[name].setText(text(control.value() / scale))
+        for name, switch in self.big_switches.items():
+            switch.setChecked(getattr(self.config.big, name))
+        for name, switch in self.daily_switches.items():
+            switch.setChecked(getattr(self.config.startup, name))
+        # O treino é o que mais muda a experiência: fica em destaque até ser feito.
+        _tone(self.train_button, "" if gestures.trained else "primary")
+        self.train_button.setToolTip(
+            "Refazer o treino" if gestures.trained else "Leva um minuto e facilita muito o clique"
+        )
 
     def _changed(self) -> None:
-        self.preview.update()
         self._debounce.start()
 
     def _on_hand(self) -> None:
@@ -455,30 +626,31 @@ class ControlPanel(QMainWindow):
         self.config.desktop.monitor = self.monitor_combo.currentData()
         self._changed()
 
-    def _on_sensitivity(self, value: int) -> None:
-        g = self.config.gestures
-        width = max(g.zone_x1 - g.zone_x0, 0.01)
-        height = max(g.zone_y1 - g.zone_y0, 0.01)
-        new_width = 0.8 - 0.6 * value / 100
-        new_height = min(height * new_width / width, 0.95)
-        for axis, size, center in (
-            ("x", new_width, (g.zone_x0 + g.zone_x1) / 2),
-            ("y", new_height, (g.zone_y0 + g.zone_y1) / 2),
-        ):
-            start = min(max(center - size / 2, 0.0), 1.0 - size)
-            setattr(g, f"zone_{axis}0", start)
-            setattr(g, f"zone_{axis}1", start + size)
+    def _on_slider(self, spec, position: int) -> None:
+        name, section, _, _, (_, _, scale), _, text = spec
+        value = position / scale
+        setattr(getattr(self.config, section), name, value)
+        self.slider_values[name].setText(text(value))
         self._changed()
 
-    def _on_smoothing(self, value: int) -> None:
-        self.config.gestures.filter_min_cutoff = round(3.0 * 10 ** (-value / 100), 3)
+    def _on_big(self, name: str, checked: bool) -> None:
+        setattr(self.config.big, name, checked)
         self._changed()
 
-    def _on_speed(self, value: int) -> None:
-        self.config.gestures.scroll_speed = round(0.25 + 2.75 * value / 100, 2)
+    def _on_daily(self, name: str, checked: bool) -> None:
+        setattr(self.config.startup, name, checked)
+        self.startup_changed.emit()
+
+    def _restore_defaults(self) -> None:
+        defaults = {"gestures": GestureConfig(), "assist": AssistConfig()}
+        for name, section, *_ in SLIDERS:
+            setattr(getattr(self.config, section), name, getattr(defaults[section], name))
+        for name, _, _ in BIG:
+            setattr(self.config.big, name, getattr(BigConfig(), name))
+        self.reload_config()
         self._changed()
 
-    # --- controle e calibração ---
+    # --- controle, treino e gravação ---
 
     def _on_switch(self, checked: bool) -> None:
         self._update_enabled()
@@ -494,30 +666,68 @@ class ControlPanel(QMainWindow):
         # Desligar é sempre permitido; ligar exige câmera.
         self.switch.setEnabled(ready or self.switch.isChecked())
         self.switch.setToolTip("" if ready else "Conecte o celular para ligar o controle")
-        self.calibrate_button.setEnabled(ready and not self._calibrating)
-        self.latency_button.setEnabled(ready and not self._calibrating)
+        self.train_button.setEnabled(ready)
+        self.latency_button.setEnabled(ready)
+        self.record_button.setEnabled(ready)
+        self.recording_box.setVisible(self.dock.record.active and not streaming)
         self._update_badge()
 
-    def set_calibration(self, step: str, progress: float, message: str) -> None:
-        self._calibrating = step not in CALIBRATION_END
-        self.calibration_label.setText(message)
-        self.calibration_bar.setValue(round(min(max(progress, 0.0), 1.0) * 1000))
-        self.calibration_bar.setVisible(self._calibrating)
-        self.cancel_button.setVisible(self._calibrating)
-        self._calibration_done.stop()
-        self.calibration_box.setVisible(self._calibrating or bool(message))
-        if not self._calibrating:
-            self._calibration_done.start()
-            self.reload_config()
-        self._update_enabled()
-
-    def _cancel_calibration(self) -> None:
-        if not self._calibrating:
+    def set_training(self, step: str, progress: float, message: str) -> None:
+        if not step:
+            self._close_training()
             return
-        self.set_calibration("cancelled", 0.0, "")
-        self.calibration_cancelled.emit()
+        self.training.set_training(step, progress, message)
+        if not self._training:
+            self._show_training(True)
+            self.training.cancel_button.setFocus()
+        if step == "done":
+            self.reload_config()
+
+    def _show_training(self, shown: bool) -> None:
+        self._training = shown
+        self.tabs.setVisible(not shown)  # o espaço vai para o texto grande
+        self.live_page.show_training(shown)
+
+    def _close_training(self) -> None:
+        if not self._training:
+            return
+        self.training.reset()
+        self._show_training(False)
+        self.reload_config()
+
+    def _cancel_training(self) -> None:
+        self._close_training()
+        self.training_cancelled.emit()
+
+    def _escape(self) -> None:
+        if not self._training:
+            return
+        if self.training.active:
+            self._cancel_training()
+        else:
+            self._close_training()
+
+    def set_recording(self, active: bool, seconds: float, frames: int, marks: int) -> None:
+        changed = active != self.dock.record.active
+        self.dock.record.set_recording(active, seconds, frames, marks)
+        self._update_enabled()
+        if changed:
+            self.live_page.refresh()
+
+    def set_recording_saved(self, path: str) -> None:
+        self.dock.record.set_saved(path)
+        self.live_page.refresh()
+
+    def set_mark_hotkey(self, available: bool, key: str) -> None:
+        self.dock.record.set_mark_hotkey(available, key)
 
     # --- dados do pipeline ---
+
+    def set_paired(self, paired: bool) -> None:
+        """Um celular já conhecido só precisa abrir a página, sem ler o QR de novo."""
+        self._paired = paired
+        self.connect_title.setText("Abra o airken no celular" if paired else "Conecte o celular")
+        self.forget_button.setEnabled(paired)
 
     def set_capture_status(self, status: CaptureStatus) -> None:
         previous, self._phase = self._phase, status.phase
@@ -541,7 +751,10 @@ class ControlPanel(QMainWindow):
 
         messages = {
             "starting": "Iniciando o servidor local…",
-            "waiting": "Leva menos de um minuto e não precisa instalar nada no celular.",
+            "waiting": "Toque no ícone do airken na tela inicial, ou reabra a página. "
+            "O QR code só é preciso para outro celular ou se a rede mudou."
+            if self._paired
+            else "Leva menos de um minuto e não precisa instalar nada no celular.",
             "connecting": "Celular encontrado. Estabelecendo o vídeo…",
             "streaming": "",
             "error": "Não foi possível receber o vídeo.",
@@ -551,11 +764,22 @@ class ControlPanel(QMainWindow):
             f"color: {theme.WARN};" if status.phase == "error" else ""
         )
 
-        # Números e calibração só fazem sentido com vídeo; antes, o QR code usa o espaço.
-        self.footer.setVisible(status.phase == "streaming")
+        limit = GOOD_FPS if self._slow_camera else SLOW_FPS
+        self._slow_camera = status.phase == "streaming" and 0 < status.fps < limit
+        self.dock.hint.setText(
+            f"Câmera a {status.fps:.0f} quadros/s: mais luz de frente deixa o cursor mais fluido"
+            if self._slow_camera
+            else ""
+        )
+        self.dock.hint.setVisible(self._slow_camera)
+
         if status.phase == "streaming":
-            self.stack.setCurrentWidget(self.preview)
+            self.stack.setCurrentWidget(self.live_page)
         else:
+            if self._training and self.training.active:
+                self._cancel_training()  # sem vídeo não há o que aprender
+            else:
+                self._close_training()
             self.stack.setCurrentWidget(self.connect_page)
             if previous == "streaming":
                 self.preview.clear()

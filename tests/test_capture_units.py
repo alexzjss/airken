@@ -32,7 +32,7 @@ def test_certificate_meets_ios_requirements(home):
     certificate = _load(cert_path)
     assert cert_path.parent == home / "certs"
     validity = certificate.not_valid_after_utc - certificate.not_valid_before_utc
-    assert validity <= datetime.timedelta(days=397)
+    assert validity <= datetime.timedelta(days=825)
     usage = certificate.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
     assert ExtendedKeyUsageOID.SERVER_AUTH in usage
     for ip in ("192.168.0.10", "10.0.0.2", "127.0.0.1"):
@@ -48,8 +48,12 @@ def test_certificate_is_reused_until_ip_or_expiry_changes(monkeypatch):
 
     second = _load(cert.ensure_certificate(["192.168.0.11"])[0]).serial_number
     assert second != first
+    # Voltar para a rede anterior não gera outro: o IP antigo continua no certificado.
+    assert _load(cert.ensure_certificate(["192.168.0.10"])[0]).serial_number == second
+    san = _load(path).extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert any(name.endswith(".local") for name in san.get_values_for_type(x509.DNSName))
 
-    later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=380)
+    later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=800)
     monkeypatch.setattr(cert, "_now", lambda: later)
     assert _load(cert.ensure_certificate(["192.168.0.11"])[0]).serial_number != second
 

@@ -40,17 +40,19 @@ class VisionConfig:
 
 @dataclass(slots=True)
 class GestureConfig:
-    # Zona calibrada, em coordenadas de imagem espelhada
-    zone_x0: float = 0.35
-    zone_y0: float = 0.30
-    zone_x1: float = 0.80
-    zone_y1: float = 0.70
+    # O cursor é relativo: não há zona. 1.0 = velocidade padrão.
+    pointer_speed: float = 1.0
     control_side: str = "any"  # any | left | right
     arm_seconds: float = 0.5
     close_seconds: float = 1.0
     lost_seconds: float = 0.25  # tolerância sem mão antes de soltar tudo
-    filter_min_cutoff: float = 1.2
-    filter_beta: float = 0.02
+    smoothing: float = 0.5  # 0 = resposta direta, 1 = máximo de estabilidade
+    # Perfil da mão, aprendido no treino: distâncias polegar-dedo em palmas
+    trained: bool = False
+    pinch_open: float = 0.90
+    pinch_closed: float = 0.25
+    middle_open: float = 0.95
+    middle_closed: float = 0.25
     scroll_speed: float = 1.0
 
 
@@ -61,11 +63,38 @@ class DesktopConfig:
 
 
 @dataclass(slots=True)
+class AssistConfig:
+    magnet: float = 0.6  # 0 = desligado, 1 = máximo
+    predict_ms: float = 30.0  # atraso compensado por extrapolação; 0 = desligado
+    scroll_inertia: float = 1.0  # 0 = sem embalo
+
+
+@dataclass(slots=True)
+class BigConfig:
+    """Comandos grandes; cada grupo pode ser desligado."""
+
+    palm: bool = True  # varrer e segurar a palma
+    head: bool = True  # pausar ao olhar para fora, trocar de monitor
+    two_hands: bool = False  # extra: redimensionar e zoom
+    body: bool = False  # extra: braços e tronco
+    context: bool = True  # os mesmos gestos mudam conforme o app
+
+
+@dataclass(slots=True)
+class StartupConfig:
+    with_windows: bool = False
+    control_on_connect: bool = False  # liga o controle sozinho quando o celular pareado volta
+
+
+@dataclass(slots=True)
 class Config:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
     gestures: GestureConfig = field(default_factory=GestureConfig)
     desktop: DesktopConfig = field(default_factory=DesktopConfig)
+    assist: AssistConfig = field(default_factory=AssistConfig)
+    big: BigConfig = field(default_factory=BigConfig)
+    startup: StartupConfig = field(default_factory=StartupConfig)
 
     @classmethod
     def load(cls, path: Path | None = None) -> Config:

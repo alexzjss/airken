@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import hmac
+import ipaddress
 import logging
-import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -16,6 +15,7 @@ from pathlib import Path
 from aiohttp import web
 
 from airken.capture import cert, net
+from airken.capture.pairing import Pairing
 from airken.capture.receiver import Converter, PhoneSession
 from airken.config import CaptureConfig
 from airken.types import CaptureStatus, FrameSlot
@@ -27,11 +27,15 @@ PAGES = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/icon.png": ("icon.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
 }
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-        "media-src 'self' blob: mediastream:; img-src data:; base-uri 'none'; "
+        "media-src 'self' blob: mediastream:; img-src 'self' data:; manifest-src 'self'; "
+        "base-uri 'none'; "
         "form-action 'none'; frame-ancestors 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -44,6 +48,10 @@ PORT_ATTEMPTS = 10
 STALL_SECONDS = 2.0
 CONNECT_SECONDS = 15.0  # sem imagem por tanto tempo, a conexão é descartada
 ANSWER_SECONDS = 10.0
+COOKIE = "airken"
+COOKIE_SECONDS = 400 * 86400  # teto dos navegadores; renovado a cada visita
+MAX_FAILURES = 10  # tokens errados por IP dentro da janela
+FAILURE_WINDOW = 60.0
 
 WAITING = "Aguardando o celular. Leia o QR code."
 
@@ -60,7 +68,9 @@ class CaptureServer:
         self._config = config
         self._slot = slot
         self._on_status = on_status
-        self._token = secrets.token_urlsafe(24)
+        self._pairing = Pairing()
+        self._failures: dict[str, list[float]] = {}
+        self._address: tuple[str, int] = ("", 0)
         self._status = CaptureStatus()
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
@@ -79,6 +89,34 @@ class CaptureServer:
     @property
     def url(self) -> str:
         return self._status.url
+
+    @property
+    def paired(self) -> bool:
+        """Algum celular já conectou: basta abrir o airken nele, sem QR code."""
+        return self._pairing.paired
+
+    def forget_devices(self) -> None:
+        """Troca o segredo e derruba quem está conectado; só um QR novo volta a valer."""
+        self._pairing.rotate()
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        if threading.current_thread() is self._thread:
+            loop.create_task(self._forget())
+        else:
+            asyncio.run_coroutine_threadsafe(self._forget(), loop).result(timeout=10)
+
+    async def _forget(self) -> None:
+        async with self._offer_lock:
+            await self._drop_session()
+            if self._status.url:
+                self._update(
+                    phase="waiting", message=WAITING, url=self._url(), width=0, height=0, fps=0.0
+                )
+
+    def _url(self) -> str:
+        host, port = self._address
+        return f"https://{host}:{port}/#{self._pairing.token}"
 
     def start(self) -> None:
         """Retorna quando já está escutando (ou falhou: veja ``status``)."""
@@ -159,7 +197,9 @@ class CaptureServer:
         self._publish(CaptureStatus(phase="starting", message="Iniciando a captura..."))
 
         ips = net.lan_ips()
-        host = self._config.host or (ips[0] if ips else "")
+        # O IP que já funcionou tem preferência: Wi-Fi e cabo juntos não trocam o endereço.
+        known = self._pairing.host if self._pairing.host in ips else ""
+        host = self._config.host or known or (ips[0] if ips else "")
         if not host:
             self._publish(
                 CaptureStatus(
@@ -180,8 +220,11 @@ class CaptureServer:
             port = await self._listen(runner, context)
             if port is None:
                 return
-            url = f"https://{host}:{port}/#{self._token}"
-            self._publish(CaptureStatus(phase="waiting", url=url, message=WAITING))
+            self._address = (host, port)
+            if not self._pairing.port:  # a primeira porta fica; uma ocupação passageira não muda
+                self._pairing.port = port
+                self._pairing.save()
+            self._publish(CaptureStatus(phase="waiting", url=self._url(), message=WAITING))
             monitor = asyncio.ensure_future(self._monitor())
             self._ready.set()
             await self._stopping.wait()
@@ -194,7 +237,10 @@ class CaptureServer:
 
     async def _listen(self, runner: web.AppRunner, context) -> int | None:
         first = self._config.port
-        ports = [0] if first == 0 else range(first, min(first + PORT_ATTEMPTS, 65536))
+        ports = [0] if first == 0 else list(range(first, min(first + PORT_ATTEMPTS, 65536)))
+        saved = self._pairing.port
+        if saved and (first == 0 or saved in ports):
+            ports = [saved, *(port for port in ports if port != saved)]
         error: OSError | None = None
         for port in ports:
             site = web.TCPSite(runner, "0.0.0.0", port, ssl_context=context)
@@ -269,7 +315,7 @@ class CaptureServer:
     # --- HTTP ---
 
     def _application(self) -> web.Application:
-        app = web.Application(client_max_size=MAX_BODY)
+        app = web.Application(client_max_size=MAX_BODY, middlewares=[self._lan_only])
 
         async def add_headers(request: web.Request, response: web.StreamResponse) -> None:
             response.headers.update(SECURITY_HEADERS)
@@ -283,23 +329,57 @@ class CaptureServer:
         app.router.add_post("/api/offer", self._post_offer)
         return app
 
+    @web.middleware
+    async def _lan_only(self, request: web.Request, handler) -> web.StreamResponse:
+        # Se o roteador ou o firewall expuserem a porta, a internet não entra.
+        try:
+            public = ipaddress.ip_address(request.remote or "").is_global
+        except ValueError:
+            public = True
+        if public:
+            raise web.HTTPForbidden(text="somente na rede local")
+        return await handler(request)
+
     def _authorize(self, request: web.Request) -> None:
-        given = request.headers.get("X-Airken-Token", "")
-        if not hmac.compare_digest(given.encode("utf-8", "replace"), self._token.encode()):
-            raise web.HTTPForbidden(text="token inválido")
+        client, now = request.remote or "", time.monotonic()
+        recent = [t for t in self._failures.get(client, ()) if now - t < FAILURE_WINDOW]
+        if len(recent) >= MAX_FAILURES:
+            raise web.HTTPTooManyRequests(text="muitas tentativas; espere um minuto")
+        header = request.headers.get("X-Airken-Token")
+        # O cookie só vale junto do cabeçalho próprio, que outro site não consegue enviar.
+        if header is not None and (
+            self._pairing.matches(header) or self._pairing.matches(request.cookies.get(COOKIE, ""))
+        ):
+            return
+        if len(self._failures) > 256:
+            self._failures.clear()
+        self._failures[client] = [*recent, now]
+        raise web.HTTPForbidden(text="token inválido")
 
     async def _page(self, request: web.Request) -> web.Response:
         name, content_type = PAGES[request.path]
+        charset = None if content_type == "image/png" else "utf-8"
         return web.Response(
-            body=(WEB_DIR / name).read_bytes(), content_type=content_type, charset="utf-8"
+            body=(WEB_DIR / name).read_bytes(), content_type=content_type, charset=charset
         )
 
     async def _get_config(self, request: web.Request) -> web.Response:
         self._authorize(request)
         config = self._config
-        return web.json_response(
+        response = web.json_response(
             {"width": config.width, "height": config.height, "fps": config.fps}
         )
+        # Segunda memória do pareamento: o Safari pode apagar o localStorage, não este cookie.
+        response.set_cookie(
+            COOKIE,
+            self._pairing.token,
+            max_age=COOKIE_SECONDS,
+            path="/",
+            secure=True,
+            httponly=True,
+            samesite="Strict",
+        )
+        return response
 
     async def _get_status(self, request: web.Request) -> web.Response:
         self._authorize(request)
@@ -307,6 +387,7 @@ class CaptureServer:
 
     async def _post_offer(self, request: web.Request) -> web.Response:
         self._authorize(request)
+        token = self._pairing.token
         try:
             data = await request.json()
         except (ValueError, LookupError):
@@ -316,6 +397,8 @@ class CaptureServer:
             raise web.HTTPBadRequest(text="oferta inválida")
 
         async with self._offer_lock:
+            if token != self._pairing.token:  # "esquecer" no meio da negociação
+                raise web.HTTPForbidden(text="token inválido")
             await self._drop_session()
             session = PhoneSession(self._converter, lambda: self._first_frame(session))
             try:
@@ -338,4 +421,13 @@ class CaptureServer:
 
     def _first_frame(self, session: PhoneSession) -> None:
         if session is self._session:
+            self._remember()
             self._streaming(session, 0.0)
+
+    def _remember(self) -> None:
+        """Vídeo chegou: o celular está pareado e este endereço funciona."""
+        pairing = self._pairing
+        host = self._address[0]
+        if not pairing.paired or pairing.host != host:
+            pairing.paired, pairing.host = True, host
+            pairing.save()

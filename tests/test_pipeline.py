@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from airken import pipeline as module
+from airken.big import BigOutput
 from airken.config import GestureConfig
 from airken.pipeline import Pipeline
 from airken.types import (
@@ -15,6 +16,8 @@ from airken.types import (
     FrameSlot,
     HandFrame,
     Mode,
+    ReleaseAll,
+    ResizeStart,
 )
 
 
@@ -32,6 +35,9 @@ class FakeTracker:
         if self.fail:
             raise RuntimeError("quebrou")
         return HandFrame(frame.seq, frame.t_recv, 16 / 9)
+
+    def set_num_hands(self, count):
+        pass
 
     def close(self):
         self.closed = True
@@ -152,6 +158,54 @@ def test_falha_no_modelo_aparece_na_interface():
     pipe.set_enabled(True)
     assert not pipe.snapshot().enabled
     pipe.stop()
+
+
+def test_nao_liga_durante_o_treino_nem_o_teste(rig):
+    pipe, slot, _, desktop = rig
+    pipe.start_training()
+    pipe.set_enabled(True)
+    assert not pipe.snapshot().enabled
+    pipe.cancel_training()
+    pipe.set_enabled(True)
+    slot.put(frame(1))
+    wait(lambda: pipe.snapshot().state.mode is Mode.PINCHING)
+    pipe.set_frame_tap(lambda _: None)
+    assert pipe.snapshot().state.mode is Mode.IDLE
+    pipe.set_enabled(True)
+    assert not pipe.snapshot().enabled
+
+
+def test_gesto_grande_solta_a_janela_sem_video(rig, monkeypatch):
+    pipe, slot, _, desktop = rig
+    hold = BigOutput((ResizeStart(0.5, 0.5),), True, False, None, "")
+    monkeypatch.setattr(pipe._big, "update", lambda *args: hold)
+    pipe.set_enabled(True)
+    slot.put(frame(1))
+    wait(lambda: ResizeStart(0.5, 0.5) in desktop.commands)
+    wait(lambda: desktop.commands[-1] == ReleaseAll())
+
+
+def test_quem_digita_nao_ativa_a_mao(rig):
+    pipe, slot, _, desktop = rig
+    pipe._idle_seconds = lambda: 0.1
+    pipe.set_enabled(True)
+    slot.put(frame(1))
+    wait(lambda: pipe.snapshot().frame is not None)
+    assert not desktop.commands
+    pipe._idle_seconds = lambda: 5.0
+    slot.put(frame(2))
+    wait(lambda: desktop.commands)
+
+
+def test_girar_o_celular_recomeca(rig, monkeypatch):
+    pipe, slot, tracker, desktop = rig
+    pipe.set_enabled(True)
+    slot.put(frame(1))
+    wait(lambda: desktop.commands)
+    resets = pipe._engine.resets
+    monkeypatch.setattr(tracker, "process", lambda f: HandFrame(f.seq, f.t_recv, 9 / 16))
+    slot.put(frame(2))
+    wait(lambda: pipe._engine.resets > resets)
 
 
 def test_desvio_de_quadros_desliga_o_controle(rig):
