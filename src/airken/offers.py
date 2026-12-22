@@ -87,7 +87,7 @@ class Downloads:
     """Avisa quando um arquivo novo termina de chegar. Só olha nomes e tamanhos."""
 
     def __init__(self, folder: Path, found: Callable[[Path], None]) -> None:
-        self._folder, self._found = folder, found
+        self.folder, self._found = folder, found
         self._known: set[str] | None = None
         self._sizes: dict[str, int] = {}
         self._stop = threading.Event()
@@ -111,7 +111,7 @@ class Downloads:
 
     def look(self) -> None:
         now: dict[str, int] = {}
-        with os.scandir(self._folder) as entries:
+        with os.scandir(self.folder) as entries:
             for entry in entries:
                 hidden = entry.name.startswith((".", "~$")) or entry.name.lower() == "desktop.ini"
                 if hidden or Path(entry.name).suffix.lower() in UNFINISHED or not entry.is_file():
@@ -124,7 +124,7 @@ class Downloads:
                 continue
             if size and self._sizes.get(name) == size:  # parou de crescer
                 self._known.add(name)
-                self._found(self._folder / name)
+                self._found(self.folder / name)
         self._known &= set(now)
         self._sizes = now
 

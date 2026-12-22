@@ -42,7 +42,8 @@ from PySide6.QtCore import (  # noqa: E402
 from PySide6.QtGui import QDesktopServices, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from airken import cheat  # noqa: E402
+from airken import cheat, sorting  # noqa: E402
+from airken.around import Around, Pin  # noqa: E402
 from airken.assistant import Assistant  # noqa: E402
 from airken.capture import CaptureServer  # noqa: E402
 from airken.catalog import BY_ID, Gesture  # noqa: E402
@@ -144,6 +145,9 @@ class App(QObject):
     object_asked = Signal(str)
     repeated = Signal(object)
     macro_wanted = Signal(object)
+    folder_found = Signal(str)
+    place_asked = Signal(str, str)
+    said = Signal(str)
     received = Signal(str, str, object)
     scanned = Signal(object)
     speak_chosen = Signal(bool)
@@ -242,6 +246,9 @@ class App(QObject):
         self.shell.on_ran = self._on_ran
         self.repeated.connect(self._on_repeated, Qt.ConnectionType.QueuedConnection)
         self.macro_wanted.connect(self._make_macro, Qt.ConnectionType.QueuedConnection)
+        self.folder_found.connect(self._open_album, Qt.ConnectionType.QueuedConnection)
+        self.place_asked.connect(self._on_place, Qt.ConnectionType.QueuedConnection)
+        self.around = Around(data_dir() / "around.json")
         self._paused_since: float | None = None
         self.remote = create_remote()
         self.updater = Updater(
@@ -319,6 +326,8 @@ class App(QObject):
         self._tutorial: Tutorial | None = None
         self._game: GameWindow | None = None
         self.panel.custom_page.progress.usage = self.usage
+        self.pipeline.around, self.pipeline.on_place = self.around, self.place_asked.emit
+        self.said.connect(self.overlay.flash, Qt.ConnectionType.QueuedConnection)
         self.pipeline.playing = lambda: (track := self.room.track) is not None and track.playing
         self.panel.custom_page.progress.play_requested.connect(self._play)
         self.panel.custom_page.progress.fix_requested.connect(self._fix_slip)
@@ -728,12 +737,77 @@ class App(QObject):
             self._start_scan()
         elif what == "panel":
             self.companion.panel()
+        elif what == "album":
+            self.shell.folder(self.folder_found.emit)
+        elif what.startswith("open:"):
+            self.shell.run(f"app:{target_of(Path(what[5:]))}")
+        elif what.startswith("sort:"):
+            plan = json.loads(what[5:])
+            threading.Thread(target=self._sort, args=(plan,), name="airken-sort").start()
         elif what.startswith("shot:"):
             box = [float(side) for side in what[5:].split(",")]
             # A moldura some antes da foto: ela não é parte da tela
             QTimer.singleShot(SHOT_AFTER, lambda: self._shoot(box))
         else:
             self.carrier.ask(what)
+
+    def _open_album(self, folder: str) -> None:
+        """A pasta do Explorador em uso ou, sem ele, Downloads."""
+        try:
+            self.stage.album = sorting.read(Path(folder or self.downloads.folder))
+        except OSError:
+            self.overlay.flash("Não consegui ler a pasta")
+            return
+        self.stage.show("album")
+
+    def _sort(self, plan: list[list[str]]) -> None:
+        """Em thread própria: outro disco pode demorar."""
+        moved, binned, failed = sorting.apply([tuple(step) for step in plan], sorting.recycle)
+        parts = [
+            f"{len(moved)} na pasta" if moved else "",
+            f"{binned} na Lixeira" if binned else "",
+        ]
+        parts.append(f"{failed} não deu para mover" if failed else "")
+        said = ", ".join(part for part in parts if part)
+        if not moved:
+            self.said.emit(said)
+            return
+
+        def back() -> None:
+            self.said.emit(f"{sorting.put_back(moved)} de volta")
+
+        key = f"sort:{time.monotonic()}"
+        if not self.offers.add(Offer(key, said, "Desfazer o que mudou de pasta", back)):
+            self.said.emit(said)
+
+    def _on_place(self, side: str, way: str) -> None:
+        """Da mesa em volta: ``push`` deixa ali o que está em uso, ``pull`` traz."""
+        if way == "push":
+            if (item := self.carrier.held) is not None:
+                self.carrier.put_down()
+                self.around.leave(side, Pin(item.label, item=item.id))
+                self.overlay.flash(f"Guardado: {item.label}")
+                return
+            front = next(iter(self.shell.windows()), None)
+            if front is None or not front.window:
+                self.overlay.flash("Nenhuma janela para deixar ali")
+                return
+            name = name_of(f"app:{front.path}").removeprefix("Abrir ") if front.path else ""
+            self.around.leave(side, Pin(name or front.label, front.window, front.path))
+            self.shell.run(f"place:{front.window}:minimize")
+            return
+        pin = self.around.get(side)
+        if pin is None:
+            self.overlay.flash("Nada guardado desse lado")
+        elif pin.item:
+            if (item := self.bin.get(pin.item)) is not None:
+                self.carrier.receive(item, "Pronto para colar")
+            else:
+                self.overlay.flash("Isso já saiu da bandeja")
+        elif any(option.window == pin.window for option in self.shell.windows() if pin.window):
+            self.shell.run(f"win:{pin.window}")
+        elif pin.path:
+            self.shell.run(f"app:{pin.path}")
 
     def _shoot(self, box: list[float]) -> None:
         shown = self.overlay.isVisible()

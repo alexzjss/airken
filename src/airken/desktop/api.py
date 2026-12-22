@@ -51,6 +51,7 @@ VK_PRIOR = 0x21  # Page Up
 VK_NEXT = 0x22  # Page Down
 VK_LEFT = 0x25
 VK_RIGHT = 0x27
+VK_SPACE = 0x20
 VK_D = 0x44
 VK_H = 0x48
 VK_R = 0x52

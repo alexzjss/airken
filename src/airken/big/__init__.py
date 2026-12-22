@@ -69,6 +69,14 @@ class BigGestures:
         return self._palm.since
 
     @property
+    def patient(self) -> bool:
+        return self._head.patient
+
+    @patient.setter
+    def patient(self, on: bool) -> None:
+        self._head.patient = on
+
+    @property
     def travel(self) -> float:
         return self._palm.travel
 

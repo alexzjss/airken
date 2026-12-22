@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
+from airken.around import NAMES, Around, Glance
 from airken.big import BigGestures, BigOutput, HeadPointer, People
 from airken.big.gaze import Gaze
 from airken.big.hands import look, raised
@@ -89,6 +90,16 @@ SWEEP_LABELS = {
 ASIDE = (Action.NEXT_WINDOW, Action.PREV_WINDOW)
 UNAIMED, NEAR = 2.0, 0.05  # s e telas entre erguer a mão e fechá-la
 SEEK_TRAVEL = 0.05  # m de varredura por passo num vídeo
+FORM_SECONDS = 60.0  # s em que um botão em foco ainda é o fim do formulário
+THUMB_LABELS = {
+    ("", "yes"): "Segure: sim",
+    ("", "no"): "Segure: não",
+    ("edit", "yes"): "Segure: próximo campo",
+    ("edit", "no"): "Segure: campo anterior",
+    ("button", "yes"): "Segure: apertar o botão",
+    ("button", "no"): "Segure: campo anterior",
+}
+SIDE_SECONDS, SIDE_AGAIN = 0.25, 1.2  # s de rosto virado com a palma; s depois de agir
 GOING_BACK = 2.5  # s em que o movimento contrário é só a mão voltando
 OPEN_SECONDS = 0.6  # de palma aberta antes de empurrar ou puxar; nas gravações, puxar nunca enganou
 FACE_TURN, FACE_STILL, FACE_SECONDS = 9.0, 4.0, 0.30  # graus desde a última vez; graus; s parado
@@ -208,6 +219,12 @@ class Pipeline:
         self._thumb, self._nod, self._talk = Thumb(), Nod(), Talk()
         self.offers: Offers | None = None
         self._pushes = Reach()
+        self._walked = -math.inf  # quando o polegar andou pelos campos
+        self.around: Around | None = None
+        self.on_place: Callable[[str, str], None] = lambda side, way: None
+        self._aside = Reach()
+        self._glimpse = Glance()
+        self._side, self._side_t = "", -math.inf
         self._steer = Steer()
         self._steering = ""
         # Há mídia tocando, mesmo com o player atrás de tudo
@@ -472,6 +489,10 @@ class Pipeline:
                 self._pair.reset()
                 self._steer.reset()
                 self._steering, self._came = "", None
+                self._side, self._walked = "", -math.inf
+                self._glimpse.reset()
+                if self._stage is not None:
+                    self._stage.surround(None)
                 self._thumb.reset()
                 self._nod.reset()
                 self._talk.reset()
@@ -541,6 +562,9 @@ class Pipeline:
         # Sempre passa pelo mapa, mesmo sem comandos: passos e petelecos dependem do tempo.
         now = time.perf_counter()
         mapped = self._mapper.map(tuple(output.commands), self._scene(), now)
+        if self._undo.shook and self._stage is not None and self._stage.undo_scene():
+            self._undo.forget()
+        self._undo.shook = False
         self._undo.note(mapped, now)
         mapped += self._undo.take()
         return EngineOutput(output.state, mapped)
@@ -663,7 +687,7 @@ class Pipeline:
             gesture = self._reach.update(hands) if self._stage.open else self._reach.forget()
             if gesture:
                 self._stage.gesture(gesture)
-        big = self._replied(big, hands)
+        big = self._around(self._replied(big, hands), hands, state)
         big = self._depth(self._both(big, hands, state), hands, state)
         big = self._steered(self._measured(big), hands, state)
         since, posing = self._big.since, False
@@ -862,7 +886,8 @@ class Pipeline:
             return big
         offer = self.offers.current()[0] if self.offers is not None else None
         dialog = self._scene().dialog
-        if not (offer or dialog or stage.asking) or big.paused:
+        form = "" if offer or dialog or stage.asking else self._form(hands.t)
+        if not (offer or dialog or stage.asking or form) or big.paused:
             if not self._thumb.done:
                 self._thumb.reset()
                 return big
@@ -875,9 +900,11 @@ class Pipeline:
                 return replace(big, commands=(Shortcut(action),), capture=True)
             elif offer:
                 self.offers.answer(way == "yes")
+            elif form:
+                return replace(big, commands=(self._walk(form, way, hands.t),), capture=True)
         if self._thumb.way:  # também o resto da pose que já respondeu
             if not self._thumb.done:
-                self._publish(label="Segure: sim" if self._thumb.way == "yes" else "Segure: não")
+                self._publish(label=THUMB_LABELS[form if form else "", self._thumb.way])
             return replace(big, commands=(), capture=True)
         swept = [c for c in big.commands if isinstance(c, Shortcut) and c.action in ASIDE]
         if offer and swept and not (dialog or stage.asking):
@@ -885,6 +912,58 @@ class Pipeline:
             self._big.say(hands.t, "Dispensado")
             return replace(big, commands=tuple(c for c in big.commands if c not in swept))
         return big
+
+    def _form(self, t: float) -> str:
+        """Numa página ou caixa com campos: ``edit`` ou ``button``, onde está o teclado."""
+        context = self._scene()
+        if not self._stage.config.forms or context.scene is not Scene.BROWSER:
+            return ""
+        if context.field == "button":  # só se foi o polegar que chegou ali
+            return "button" if t - self._walked < FORM_SECONDS else ""
+        return "edit" if context.field == "edit" and (context.editing or context.secret) else ""
+
+    def _walk(self, form: str, way: str, t: float) -> Command:
+        if self._stage.keyboard is not None:
+            self._stage.keyboard.next_field()
+        if way == "no":
+            self._walked = t
+            return Shortcut(Action.PREV_FIELD)
+        if form == "button":
+            self._walked = -math.inf
+            return Shortcut(Action.PRESS)
+        self._walked = t
+        return Shortcut(Action.NEXT_FIELD)
+
+    def _around(self, big: BigOutput, hands: HandFrame, state: EngineState) -> BigOutput:
+        """De rosto virado, a mão aberta deixa algo naquele lado ou traz o que está lá."""
+        stage = self._stage
+        on = stage is not None and stage.config.places and self.around is not None
+        self._big.patient = on
+        side = ""
+        if on and self._big.config.head and not self._head_on and not stage.open:
+            seen = look(hands)
+            palm = len(seen) == 1 and seen[0].flat(True) and raised(seen[0])
+            moving = state.mode not in (Mode.IDLE, Mode.ARMING, Mode.POINTING)
+            faced = self._glimpse.update(hands.t, self._big.turn)
+            if palm and not moving:
+                side = faced
+        if side != self._side:
+            self._side, self._side_t = side, hands.t
+            self._aside.forget()
+            if stage is not None:
+                stage.surround(None)
+        if not side or hands.t - self._side_t < SIDE_SECONDS:
+            return big
+        pin = self.around.card(side)
+        stage.surround(StageView("place", NAMES[side], options=(pin,), reading=side))
+        way = self._aside.update(hands)
+        if way:
+            self._side_t = hands.t + SIDE_AGAIN
+            stage.surround(None)
+            self.on_place(side, way)
+        # O rosto parado de lado com a palma à mostra é um pedido: nada mais age
+        kept = tuple(c for c in big.commands if not isinstance(c, Shortcut))
+        return replace(big, commands=kept, capture=True)
 
     def _suggest(self) -> None:
         if self.offers is None or self._stage is None:

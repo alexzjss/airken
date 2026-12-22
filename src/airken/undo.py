@@ -70,6 +70,7 @@ class Shake:
 class Undo:
     def __init__(self) -> None:
         self._shake = Shake()
+        self.shook = False  # balançou agora, haja ou não o que desfazer
         self.forget()
 
     def forget(self) -> None:
@@ -90,7 +91,10 @@ class Undo:
                     self._back = None
 
     def see(self, frame: HandFrame) -> None:
-        if self._shake.update(frame) and self._back is not None:
+        if not self._shake.update(frame):
+            return
+        self.shook = True
+        if self._back is not None:
             self._ready = frame.t - self._t < SECONDS
 
     def take(self) -> tuple[Command, ...]:

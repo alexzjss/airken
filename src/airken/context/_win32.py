@@ -132,7 +132,7 @@ class Win32Probe:
         return Front(hwnd, self._exe_of[1], class_name, _fullscreen(hwnd, class_name))
 
     def editing(self, hwnd: int) -> bool:
-        self.secret = False
+        self.secret, self.kind = False, 0
         if win.IsHungAppWindow(hwnd):
             return False
         if hwnd != self._hwnd:  # outro programa merece nova chance
@@ -141,6 +141,7 @@ class Win32Probe:
                 self._retry_at, self._wait = 0.0, BACKOFF
         focus = self._focus() if time.perf_counter() >= self._retry_at else None
         self.secret = focus is not None and focus.password
+        self.kind = focus.kind if focus is not None else 0
         decided = is_editable(focus) if focus else None
         return self._caret(hwnd) if decided is None else decided
 

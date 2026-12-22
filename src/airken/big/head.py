@@ -23,12 +23,13 @@ AWAY, BACK = 0.6, 0.2
 FACE_GONE = 1.0
 GAP = 0.5
 DEAD_FEED = 2.0
-PALM_RECENTER = 0.7
+PALM_RECENTER, PALM_PATIENT = 0.7, 3.0
 DRAGGING = (Mode.PINCHING, Mode.GRABBING, Mode.CLOSING, Mode.CHOOSING)
 
 
 class Head:
     def __init__(self) -> None:
+        self.patient = False  # a palma de lado também serve à mesa em volta
         self.reset()
 
     def reset(self) -> None:
@@ -77,7 +78,9 @@ class Head:
             # Mostrar a palma olhando para lá é pedir controle ali: vale para o segundo
             # monitor e conserta uma referência aprendida errada.
             self._palm = (self._palm if self._palm is not None else t) if palm else None
-            if self._palm is not None and t - self._palm >= PALM_RECENTER:
+            if self._palm is not None and t - self._palm >= (
+                PALM_PATIENT if self.patient else PALM_RECENTER
+            ):
                 self.recenter()
         elif self._away is not None and self._away_t - self._away >= AWAY - 1e-6:
             if not busy and mode not in DRAGGING:

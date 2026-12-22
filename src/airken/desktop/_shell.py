@@ -193,6 +193,30 @@ class WindowsSystem:
         else:
             os.startfile(target)
 
+    def folder(self) -> str:
+        import comtypes.client
+
+        front = self._api.foreground()
+        shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
+        title = create_unicode_buffer(512)
+        GetWindowTextW(front, title, len(title))
+        found = ""
+        windows = shell.Windows()
+        for index in range(windows.Count):
+            try:
+                window = windows.Item(index)
+                if window is None or window.HWND != front:
+                    continue
+                path, name = window.Document.Folder.Self.Path, window.LocationName
+            except Exception:  # abas de outros tipos não têm pasta
+                continue
+            if os.path.isdir(path):
+                # Cada aba aparece com a mesma janela; o título é o da que está à vista
+                if name and title.value.startswith(name):
+                    return path
+                found = found or path
+        return found
+
     # --- som ---
 
     def set_volume(self, percent: int) -> bool:
@@ -285,3 +309,31 @@ def _endpoint_volume(comtypes):
     )
     device = enumerator.GetDefaultAudioEndpoint(0, 1)
     return device.Activate(byref(Volume._iid_), 23, None).QueryInterface(Volume)
+
+
+class SHFILEOPSTRUCTW(ctypes.Structure):
+    _fields_ = (
+        ("hwnd", win.HANDLE),
+        ("wFunc", win.UINT),
+        ("pFrom", ctypes.c_wchar_p),
+        ("pTo", ctypes.c_wchar_p),
+        ("fFlags", ctypes.c_ushort),
+        ("fAnyOperationsAborted", win.BOOL),
+        ("hNameMappings", ctypes.c_void_p),
+        ("lpszProgressTitle", ctypes.c_wchar_p),
+    )
+
+
+FO_DELETE = 3
+# Sem perguntas, menos uma: onde não há Lixeira, o Windows avisa antes de apagar de vez
+BIN_FLAGS = 0x0040 | 0x0010 | 0x0004 | 0x4000  # ALLOWUNDO, NOCONFIRMATION, SILENT, WANTNUKEWARNING
+
+
+def recycle(paths: Sequence[str]) -> bool:
+    """Manda para a Lixeira. Falso se algo falhou ou a pessoa cancelou."""
+    joined = ctypes.create_unicode_buffer("\0".join(paths) + "\0")
+    job = SHFILEOPSTRUCTW(wFunc=FO_DELETE, fFlags=BIN_FLAGS)
+    job.pFrom = ctypes.cast(joined, ctypes.c_wchar_p)
+    call = ctypes.windll.shell32.SHFileOperationW
+    call.argtypes, call.restype = (POINTER(SHFILEOPSTRUCTW),), c_int
+    return call(byref(job)) == 0 and not job.fAnyOperationsAborted

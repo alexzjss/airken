@@ -71,6 +71,7 @@ class FakeProbe:
     def __init__(self):
         self.window: Front | None = Front(1, "zen.exe")
         self.typing = self.secret = False
+        self.kind = 0
         self.gate = threading.Event()
         self.gate.set()
         self.broken = self.closed = False

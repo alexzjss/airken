@@ -82,6 +82,8 @@ _RULES: tuple[tuple[str, str, str], ...] = (
      "object", "phone"),
     (r"(?:mostra|mostre|abre|abra|ver)?(?: a)? ?bandeja", "show", "tray"),
     (r"(?:mostra|mostre|abre|abra|fecha|feche)?(?: a)? ?central(?: completa)?", "show", "hub"),
+    (r"(?:folheia|folhear|separa|separar)(?: a| os| minha)? ?(?:pasta|arquivos|fotos|downloads)",
+     "object", "album"),
     (rf"{_SHOW}janelas no (?:espaco|ar)", "show", "space"),
     (r"(?:mostra|mostre|abre|abra|ver|veja|ve)?(?: isso| isto)? ?em (?:3d|tres d)",
      "object", "view"),

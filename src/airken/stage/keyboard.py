@@ -156,6 +156,11 @@ class AirKeyboard:
         self._lay()
         return sent
 
+    def next_field(self) -> None:
+        """O teclado foi para outro campo: a palavra em curso ficou no anterior."""
+        self.word = ""
+        self._lay()
+
     def release(self) -> None:
         self._down = None
 

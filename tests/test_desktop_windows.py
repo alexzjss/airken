@@ -710,3 +710,32 @@ def test_the_keyboard_is_heard_only_while_recording():
     api.send_input(chord("k"))
     time.sleep(0.2)
     assert len(seen) == count
+
+
+def test_files_go_to_the_real_recycle_bin(tmp_path):
+    from airken.sorting import recycle
+
+    paths = [tmp_path / name for name in ("um.txt", "dois ação.txt")]
+    for path in paths:
+        path.write_text("airken")
+    assert recycle([str(path) for path in paths])
+    assert not any(path.exists() for path in paths)
+    assert not recycle([str(tmp_path / "nunca existiu.txt")])
+
+
+def test_no_explorer_in_front_means_no_folder(form):
+    from airken.desktop._shell import WindowsSystem
+
+    found = []
+
+    def ask():
+        system = WindowsSystem()
+        try:
+            found.append(system.folder())
+        finally:
+            system.close()
+
+    thread = threading.Thread(target=ask)
+    thread.start()
+    thread.join(20)
+    assert found == [""]

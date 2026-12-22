@@ -124,6 +124,8 @@ class StageConfig:
     offers: bool = True  # oferece o próximo passo
     routines: bool = True  # percebe sequências repetidas e propõe juntá-las
     talk: bool = True  # pausa quando a pessoa está gesticulando numa conversa
+    forms: bool = True  # o polegar anda pelos campos de um formulário
+    places: bool = True  # janelas e textos guardados em volta da tela, para onde o rosto vira
     glance: bool = False  # experimento: o cursor começa do lado para onde o rosto aponta
     # Poses livres e o que cada uma faz (``Option.id`` de ``airken.stage.menus``); vazio = nada
     horns: str = "do:draw"  # indicador e mínimo

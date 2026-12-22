@@ -9,6 +9,7 @@ Sem relógio nem sistema próprios: o tempo vem de quem chama e o Windows fica a
 
 from __future__ import annotations
 
+import json
 import math
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -18,6 +19,7 @@ from typing import Protocol
 from airken.config import StageConfig
 from airken.objects.ink import Ink
 from airken.stage import dial, hop, menus
+from airken.stage.album import Album, Folder
 from airken.stage.hub import Hub
 from airken.stage.keyboard import AirKeyboard
 from airken.stage.space import Space
@@ -81,7 +83,7 @@ MAX_LABELS = 80
 COLUMNS, MAX_CARDS = 4, 12
 HELP_AFTER = 1.8  # s com o anel aberto e nada escolhido até aparecer a cola
 HELP_CLOSE = 25.0
-SCENES = ("space", "hub", "model")  # ocupam a tela toda
+SCENES = ("space", "hub", "model", "album")  # ocupam a tela toda
 FIST_CLOSES = 0.5  # s de mão fechada para sair delas
 CARD, CARD_GAP = (0.20, 0.22), 0.02  # frações da tela
 
@@ -140,8 +142,9 @@ class Stage:
         self._auto = False  # começou sozinha, com os slides: termina com eles
         self._declined = False  # saiu no meio destes slides: não volta até os próximos
         self._zoom: tuple[float, float] | None = None
+        self.album = Folder()  # o que o álbum mostra ao abrir
         self.model: Callable[[], Model] = Model  # o objeto aberto no visualizador
-        self._scene: Space | Viewer | Hub | None = None  # ocupa a tela toda até ser fechada
+        self._scene: Space | Viewer | Hub | Album | None = None  # ocupa a tela toda até ser fechada
         self._fist: float | None = None  # quando a mão fechou com uma dessas aberta
         self._clock: float | None = None
         self.moved_to: tuple[float, float] | None = None  # o motor precisa seguir daqui
@@ -155,6 +158,7 @@ class Stage:
         self._view = StageView()
         self._lent: StageView | None = None
         self._offered: StageView | None = None
+        self._beside: StageView | None = None
         # Cliques pedidos por escolha ou por voz: onde (None = no cursor), botão e quantos
         self._clicks: list[tuple[tuple[float, float] | None, str, int]] = []
         self._pointer = (0.5, 0.5)
@@ -167,11 +171,15 @@ class Stage:
     def view(self) -> StageView:
         if self._view.kind:
             return self._view
-        return self._lent or self._offered or self._view
+        return self._lent or self._beside or self._offered or self._view
 
     def lend(self, view: StageView | None) -> None:
         """Mostra algo que não é menu daqui; qualquer menu ou pergunta tem a vez."""
         self._lent = view
+
+    def surround(self, view: StageView | None) -> None:
+        """O que há no lado da mesa para onde a pessoa olha."""
+        self._beside = view
 
     def offer(self, view: StageView | None) -> None:
         """O cartão de sugestão: só aparece se nada mais ocupa a tela."""
@@ -258,6 +266,10 @@ class Stage:
             if self._ask is not None:
                 if name == "pull":
                     self._answer(False)
+            elif isinstance(self._scene, Album):
+                if name == "pull":
+                    self._scene.open()
+                    self._after_scene(False)
             elif self._scene is not None:
                 return  # empurrar e puxar também acontecem ao girar um objeto
             elif self._view.kind == "dial":
@@ -266,6 +278,15 @@ class Stage:
                 self._cancel()
             elif self._menu and self._sticky and self._view.selected >= 0:
                 self._choose(self._view.selected)
+
+    def undo_scene(self) -> bool:
+        """Desfaz dentro do álbum. Falso se não é ele que está aberto."""
+        with self._lock:
+            if not isinstance(self._scene, Album):
+                return False
+            self._scene.undo()
+            self._view = self._scene.view
+            return True
 
     def show(self, menu: str) -> None:
         """Abre um menu sem passar pelo anel. ``draw`` ou ``keys`` de novo sai."""
@@ -710,6 +731,8 @@ class Stage:
 
     def _close(self, listening: str = "stop") -> None:
         self._stop_listening(listening)
+        if isinstance(self._scene, Album) and (plan := self._scene.leaving()):
+            self.on_object("sort:" + json.dumps(plan))
         muted = self._muted
         if self._menu == "draw":
             self.ink.clear()
@@ -793,6 +816,8 @@ class Stage:
             self._scene = Space(
                 windows, cards(len(windows)), self.aspect, self.neighbours, self.on_sound
             )
+        elif name == "album":
+            self._scene = Album(self.album, self.aspect, self.on_sound)
         elif name == "model":
             self._scene = Viewer(lambda: self.model(), self.aspect, self.on_sound)
         else:

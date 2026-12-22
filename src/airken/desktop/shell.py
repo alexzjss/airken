@@ -112,6 +112,10 @@ class System(Protocol):
         """A janela em BGRA, reduzida. De qualquer thread."""
         ...
 
+    def folder(self) -> str:
+        """A pasta aberta no Explorador em primeiro plano; vazio se não há."""
+        ...
+
     def quiet(self) -> bool | None:
         """O Não perturbe está ligado?"""
         ...
@@ -357,6 +361,18 @@ class DesktopShell:
         pixels = system.picture(hwnd, PICTURE_WIDTH) if system is not None else None
         if pixels is not None:
             done(hwnd, pixels)
+
+    def folder(self, done: Callable[[str], None]) -> None:
+        """Entrega a pasta aberta no Explorador; ``done`` roda na thread daqui."""
+
+        def ask(system: System) -> None:
+            found = ""
+            try:
+                found = system.folder()
+            finally:
+                done(found)
+
+        self._jobs.put(ask)
 
     def open(self, spoken: str) -> str:
         """Nome do programa ou janela que será aberto; vazio se nada corresponde."""
@@ -859,6 +875,9 @@ class NullShell:
         return ()
 
     def picture(self, windows: Sequence[int], done: Callable) -> None: ...
+
+    def folder(self, done: Callable[[str], None]) -> None:
+        done("")
 
     def ask_levels(self) -> None: ...
 

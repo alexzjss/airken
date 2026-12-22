@@ -229,6 +229,9 @@ class Action(Enum):
     NEXT_TRACK = "next_track"  # teclas de mídia: valem com o player em qualquer lugar
     PREV_TRACK = "prev_track"
     ROTATE = "rotate"  # Ctrl + R, um quarto de volta
+    NEXT_FIELD = "next_field"  # Tab
+    PREV_FIELD = "prev_field"
+    PRESS = "press"  # espaço: aperta o botão em foco
     CONFIRM = "confirm"  # Enter
     CANCEL = "cancel"  # Esc
     UNDO_WINDOW = "undo_window"  # a janela volta para onde estava antes de ser agarrada
@@ -353,6 +356,7 @@ class Context:
     scene: Scene = Scene.GENERAL
     editing: bool = False  # o foco está em um campo de texto
     secret: bool = False  # e é um campo de senha
+    field: str = ""  # onde está o teclado: "edit" (uma linha), "button" ou nada disso
     dialog: bool = False  # uma caixa do Windows espera OK ou Cancelar
 
 
@@ -400,7 +404,7 @@ class StageView:
 
     kind: Literal[
         "", "ring", "grid", "labels", "zone", "lens", "ask", "listen", "dial", "draw", "keys",
-        "present", "space", "hub", "model", "help", "offer",
+        "present", "space", "hub", "model", "help", "offer", "album", "place",
     ] = ""  # fmt: skip
     title: str = ""
     center: tuple[float, float] = (0.5, 0.5)  # tela normalizada

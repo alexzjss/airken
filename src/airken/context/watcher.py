@@ -53,7 +53,8 @@ FRAME_HOST = "applicationframehost.exe"
 DIALOG_CLASS = "#32770"  # mensagens, confirmações, abrir e salvar
 SHELL_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})
 
-EDIT, COMBOBOX, DOCUMENT = 50004, 50003, 50030
+EDIT, COMBOBOX, DOCUMENT, BUTTON = 50004, 50003, 50030, 50000
+FIELDS = {EDIT: "edit", COMBOBOX: "edit", BUTTON: "button"}
 
 
 class Front(NamedTuple):
@@ -105,6 +106,7 @@ def is_editable(focus: Focus) -> bool | None:
 
 
 class Probe(Protocol):
+    kind: int  # tipo do elemento em foco na última leitura de ``editing``; 0 = não se sabe
     secret: bool  # na última leitura de ``editing``, o foco era um campo de senha
 
     def front(self) -> Front | None: ...
@@ -161,9 +163,12 @@ class ContextWatcher:
         # A cena sai antes: descobrir o foco pode esperar pelo outro programa
         same, last = front.hwnd == self._hwnd, self._latest
         dialog = front.class_name == DIALOG_CLASS
-        self._latest = Context(scene, last.editing and same, last.secret and same, dialog)
+        old = (last.editing, last.secret, last.field) if same else (False, False, "")
+        self._latest = Context(scene, *old, dialog)
         self._hwnd = front.hwnd
-        self._latest = Context(scene, probe.editing(front.hwnd), probe.secret, dialog)
+        editing = probe.editing(front.hwnd)
+        field = FIELDS.get(probe.kind, "")
+        self._latest = Context(scene, editing, probe.secret, field, dialog)
 
 
 def create_context_watcher() -> ContextWatcher | None:

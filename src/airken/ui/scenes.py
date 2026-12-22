@@ -8,12 +8,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QImage, QPainter, QPainterPath, QPixmap, QPolygonF, QTransform
+from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt
+from PySide6.QtGui import (
+    QImage,
+    QImageReader,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+    QPolygonF,
+    QTransform,
+)
 
 from airken.companion import Card, Row
 from airken.desktop.machine import Load
 from airken.objects.solid import Solid, project
+from airken.stage.album import CARD as CENTRE
 from airken.stage.hub import AREAS, LEVELS, track
 from airken.stage.space import CARD
 from airken.types import Option, StageView, Target
@@ -22,6 +31,7 @@ from . import holo, icons, theme
 
 EASE = 0.06  # s: os cartões e o objeto chegam suaves aonde o gesto mandou
 NEAR = 0.0008
+PHOTO = 1100  # px do maior lado
 GRID = 0.5  # o objeto é calculado nesta fração da tela; ampliado, o brilho fica macio
 
 
@@ -71,6 +81,7 @@ class Scenes:
         self._icon, self._thumbs = icon, thumbs
         self.hub: Callable[[], HubInfo] = HubInfo
         self.model: Solid | QImage | None = None
+        self._photos: dict[str, QPixmap | None] = {}
         self._glide = Glide()
         self._kind = ""
         self._drawn: tuple[tuple, QImage] | None = None
@@ -79,6 +90,7 @@ class Scenes:
         """Um passo da animação; falso quando tudo chegou."""
         if view.kind != self._kind:
             self._kind, self._glide, self._drawn = view.kind, Glide(), None
+            self._photos.clear()
         if view.kind == "space":
             goal = {o.window: p for o, p in zip(view.options, view.poses, strict=True)}
             return self._glide.step(goal, lambda p: (0.5, 0.5, 0.3, p[3]))
@@ -145,6 +157,73 @@ class Scenes:
             self._icon(painter, option, icon, on)
         name = QRectF(rect.left() + 12, rect.bottom() - 30, rect.width() - 24, 24)
         holo.write(painter, name, option.label, 13, theme.TEXT if on else theme.MUTED)
+
+    # --- arquivos ---
+
+    def _album(self, painter: QPainter, view: StageView, area: QRectF) -> None:
+        _floor(painter, area)
+        *names, where, done = view.reading.split("|")
+        for box, name in zip(view.boxes, names, strict=True):
+            rect, on = _box(box, area).adjusted(14, 10, -14, -10), box.kind == where
+            holo.glass(painter, rect, radius=18, alpha=200, on=on)
+            holo.write(painter, rect.adjusted(6, 0, -6, 0), name, 18 if on else 15,
+                       theme.TEXT if on else theme.MUTED)  # fmt: skip
+        top = QRectF(area.left(), area.top() + 26, area.width(), 34)
+        holo.write(painter, top, view.title, 20)
+        help_ = "Varra para folhear · puxe ou toque para abrir · jogue para separar"
+        if int(done):
+            many = "arquivo separado" if done == "1" else "arquivos separados"
+            help_ = f"{done} {many} · balance a mão para desfazer · mão fechada confirma e sai"
+        holo.write(painter, top.translated(0, 32), help_, 14, theme.MUTED)
+        dx, dy = view.poses[0][0] * area.width(), view.poses[0][1] * area.height()
+        main = _box(CENTRE, area)
+        for index, option in sorted(
+            enumerate(view.options), key=lambda pair: pair[0] == view.selected
+        ):
+            if index == view.selected:
+                # Longe do centro encolhe, para não tapar o destino
+                small = 1 - 0.62 * min(math.hypot(view.poses[0][0], view.poses[0][1]) / 0.32, 1.0)
+                rect = QRectF(0, 0, main.width() * small, main.height() * small)
+                rect.moveCenter(main.center() + QPointF(dx, dy))
+            else:  # as vizinhas espiam por trás
+                rect = main.adjusted(*(main.width() * 0.2 * s for s in (1, 0.4, -1, -0.4)))
+                rect.translate((index - view.selected) * main.width() * 0.48, 0)
+            painter.setOpacity(1.0 if index == view.selected else 0.45)
+            self._file(painter, option, rect, index == view.selected)
+        painter.setOpacity(1.0)
+
+    def _file(self, painter: QPainter, option: Option, rect: QRectF, on: bool) -> None:
+        holo.glass(painter, rect, radius=16, alpha=250, on=on)
+        room = rect.adjusted(14, 14, -14, -52)
+        picture = self._photo_of(option.path)
+        if picture is not None:
+            size = QSizeF(picture.size()).scaled(room.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            place = QRectF(QPointF(), size)
+            place.moveCenter(room.center())
+            painter.drawPixmap(place, picture, QRectF(picture.rect()))
+        else:
+            side = min(room.height() * 0.4, 96)
+            icon = QRectF(0, 0, side, side)
+            icon.moveCenter(room.center())
+            self._icon(painter, Option(option.id, option.label, "file"), icon, on)
+        name = QRectF(rect.left() + 14, rect.bottom() - 44, rect.width() - 28, 34)
+        holo.write(painter, name, option.label, 15)
+
+    def _photo_of(self, path: str) -> QPixmap | None:
+        """A imagem reduzida, ou ``None``. Só as últimas ficam na memória."""
+        if path not in self._photos:
+            reader = QImageReader(path)
+            reader.setAutoTransform(True)
+            size = reader.size()
+            if size.isValid():
+                room = QSize(PHOTO, PHOTO)
+                if size.width() > PHOTO or size.height() > PHOTO:
+                    reader.setScaledSize(size.scaled(room, Qt.AspectRatioMode.KeepAspectRatio))
+            image = reader.read() if size.isValid() else QImage()
+            if len(self._photos) >= 6:
+                self._photos.pop(next(iter(self._photos)))
+            self._photos[path] = None if image.isNull() else QPixmap.fromImage(image)
+        return self._photos[path]
 
     # --- visualizador ---
 

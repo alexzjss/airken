@@ -120,6 +120,12 @@ Alguns mudam conforme o aplicativo em primeiro plano:
 | Apresentação | Peteleco de dois dedos para os lados | Troca de slide |
 | Campo de texto | Palma parada por 1 s | Ditado do Windows (precisa de microfone no PC) |
 
+**Formulários.** Numa página com campos, polegar para cima vai ao próximo e para baixo volta. Chegando ao
+botão, o polegar para cima o aperta. Palma parada dita, e o teclado no ar continua aberto entre os campos.
+
+**Mesa em volta da tela.** Vire o rosto para a esquerda, a direita ou o alto e mostre a palma: empurrar
+deixa ali a janela em uso, ou o que estiver na sua mão; puxar traz de volta.
+
 ### Do seu jeito
 
 - **Ensinar um gesto.** Mostre uma pose três vezes, dê um nome e escolha a ação: uma das prontas, um
@@ -255,13 +261,17 @@ o último risco, a mão fechada apaga e o mesmo gesto, ou segurar polegar e méd
 
 ### No ar
 
-Três telas inteiras, em **Anel → Ações → Objetos** ou pela voz. Fechar a mão sai de qualquer uma.
+Telas inteiras, em **Anel → Ações → Objetos** ou pela voz. Fechar a mão sai de qualquer uma.
 
 ![A central, com janelas, relógio, música, volume, lembretes, estado do PC e bandeja](docs/central.png)
 
 **Central completa.** Tudo num lugar: abra uma janela, troque a música, arraste a barra do volume.
 
 ![Janelas como cartões soltos no espaço](docs/espaco.png)
+
+**Folhear uma pasta.** Os arquivos da pasta aberta no Explorador ou, sem ele, de Downloads, do mais novo ao
+mais velho. Varrer passa, puxar abre, e a pinça joga para uma pasta de cada lado ou para a Lixeira. Nada
+muda de lugar até você fechar a mão; balançar a mão desfaz o último, e **F8** sai sem mexer em nada.
 
 **Janelas no espaço.** A pinça pega um cartão, e o que você faz com ele acontece com a janela.
 
@@ -330,6 +340,7 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - Posição e tipo dos botões. Quando o programa não informa, eles são procurados na imagem da tela,
   que fica na memória só durante a busca.
 - Nomes de programas e títulos de janelas, para mostrar no anel e reconhecer na fala.
+- Os nomes dos arquivos e as imagens da pasta que você manda folhear, só enquanto ela está na tela.
 - O título da música que toca, só para o painel rápido.
 - Os lembretes que você cria ficam em `reminders.json`, no PC, e são apagados quando tocam.
 - Se há alguém diante da câmera, sem guardar imagem nem saber quem é.
@@ -348,6 +359,7 @@ programas, sem títulos de janela. Texto, só o dos lembretes e o que você puse
   (`places.json`);
 - como você pinça, se o cursor passa do ponto e o que você desfaz, para ajustar o controle
   (`habit.json`);
+- que programa ficou em cada lado da mesa (`around.json`);
 - quais dicas de gesto já foram aprendidas (`hints.json`);
 - os gestos que você ensinou, como medidas da mão, e o que cada um faz em cada programa, os lugares do anel e as macros
   (`mine.json`). O texto de uma macro fica sem proteção: não ponha senhas.

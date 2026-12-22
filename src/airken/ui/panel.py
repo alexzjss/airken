@@ -79,6 +79,8 @@ ASSISTANT = (
     ("answers", "stage", "Sim e não com gestos", "Polegar para cima ou para baixo, ou acenar"),
     ("offers", "stage", "Sugerir o próximo passo", "Um cartão discreto; varrer a mão dispensa"),
     ("routines", "stage", "Aprender sequências", "Propõe uma macro para o que você repete"),
+    ("forms", "stage", "Formulários com o polegar", "Para cima, próximo campo; para baixo, volta"),
+    ("places", "stage", "Mesa em volta da tela", "Vire o rosto: empurrar deixa ali, puxar traz"),
     ("talk", "stage", "Pausar em conversas", "Quando você gesticula sem parar"),
     ("speak", "voice", "Responder falando", "Voz do Windows, curta, para timers e respostas"),
 )

@@ -30,6 +30,7 @@ LEVELS = (
 DOCK = (
     Option("do:space", "Espaço", "space", menu="space"),
     Option("obj:view", "Ver em 3D", "cube"),
+    Option("obj:album", "Folhear", "file"),
     Option("do:draw", "Desenhar", "pen", menu="draw"),
     Option("do:keys", "Teclado", "keyboard", menu="keys"),
     Option("do:layouts", "Arranjos", "layout", menu="layouts"),

@@ -1,5 +1,6 @@
 """O aplicativo montado de verdade, com só o modelo de visão trocado por um falso."""
 
+import json
 import os
 import sys
 import time
@@ -14,7 +15,8 @@ from PySide6.QtWidgets import QApplication
 
 import airken.app as module
 from airken.config import Config
-from airken.types import CaptureStatus, EngineState, Frame, HandFrame, Mode, Target
+from airken.objects.tray import text_item
+from airken.types import CaptureStatus, EngineState, Frame, HandFrame, Mode, Option, Target
 from airken.update import Release
 
 
@@ -456,3 +458,38 @@ def test_the_diary_button_changes_the_setting(app):
     app._fix_slip("slip-click")
     app._fix_slip("slip-ring")
     assert app.config.gestures.steady > before and app.habit.learnt.ring > 1
+
+
+def test_a_folder_opens_as_an_album_and_sorting_can_be_undone(app, tmp_path):
+    folder = tmp_path / "fotos"
+    folder.mkdir()
+    (folder / "a.txt").write_text("a")
+    app._open_album(str(folder))
+    assert app.stage.view.kind == "album" and app.stage.view.options[0].label == "a.txt"
+    app.stage.reset()
+    app._on_object("sort:" + json.dumps([[str(folder / "a.txt"), str(folder / "Depois")]]))
+    pump(lambda: app.offers.current()[0] is not None)
+    assert (folder / "Depois" / "a.txt").exists()
+    app.offers.answer(True)
+    assert (folder / "a.txt").exists()
+
+
+def test_a_side_keeps_a_window_and_gives_it_back(app, monkeypatch):
+    ran, open_now = [], [Option("win:7", "Extrato", path="C:/zen.exe", window=7)]
+    monkeypatch.setattr(app.shell, "windows", lambda: open_now)
+    monkeypatch.setattr(app.shell, "run", ran.append)
+    app._on_place("left", "pull")
+    app._on_place("left", "push")
+    app._on_place("left", "pull")
+    open_now.clear()
+    app._on_place("left", "pull")
+    assert ran == ["place:7:minimize", "win:7", "app:C:/zen.exe"]
+
+
+def test_a_side_keeps_what_is_in_the_hand(app):
+    item = app.bin.add(text_item("um recado"))
+    app.carrier.held = item
+    app._on_place("up", "push")
+    assert app.carrier.held is None and app.around.get("up").item == item.id
+    app._on_place("up", "pull")
+    assert app.bin.items[0].text == "um recado"

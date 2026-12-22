@@ -36,7 +36,7 @@ from .scenes import Scenes
 LENS_SIZE, LENS_ZOOM = 220, 3.0
 LENS_GAP = 70
 FRAME_MS, HUB_MS = 16, 500  # o que se move; o relógio e o processador
-WIDE = ("space", "model", "hub", "help")
+WIDE = ("space", "model", "hub", "album", "help")
 PACE = {"hub": HUB_MS, "help": 33}
 HELP_COLUMNS = 4
 
@@ -153,7 +153,9 @@ class StageWindow(QWidget):
                 self._present(painter, view)
             case "help":
                 self._help(painter, view)
-            case "space" | "model" | "hub":
+            case "place":
+                self._place(painter, view)
+            case "space" | "model" | "hub" | "album":
                 self.scenes.paint(painter, view, QRectF(self.rect()))
 
     def _help(self, painter: QPainter, view: StageView) -> None:
@@ -365,6 +367,26 @@ class StageWindow(QWidget):
         painter.drawRoundedRect(rect, 16, 16)
         holo.corners(painter, rect, 16, theme.ACCENT, 5)
         text_in(painter, rect, view.title, 22, theme.TEXT, halo=True)
+
+    def _place(self, painter: QPainter, view: StageView) -> None:
+        """Encostado no lado para onde a pessoa olha."""
+        size, pin = theme.SCALE, view.options[0]
+        wide, tall = 230 * size, 190 * size
+        x = {"left": 28.0, "right": self.width() - wide - 28.0}.get(
+            view.reading, (self.width() - wide) / 2
+        )
+        y = 40.0 if view.reading == "up" else (self.height() - tall) / 2
+        card = QRectF(x, y, wide, tall)
+        holo.glass(painter, card, radius=18, alpha=244, on=bool(pin.label != "Vazio"))
+        holo.write(painter, QRectF(x, y + 12 * size, wide, 20 * size), view.title, 13 * size,
+                   theme.MUTED)  # fmt: skip
+        icon = QRectF(0, 0, 52 * size, 52 * size)
+        icon.moveCenter(QPointF(card.center().x(), y + 72 * size))
+        self.ring.icon(painter, pin, icon, True)
+        holo.write(painter, QRectF(x + 12, y + 108 * size, wide - 24, 26 * size), pin.label,
+                   16 * size)  # fmt: skip
+        holo.write(painter, QRectF(x, y + 146 * size, wide, 20 * size),
+                   "Empurre: deixa aqui · Puxe: traz", 12 * size, theme.MUTED)  # fmt: skip
 
     def _offer(self, painter: QPainter, view: StageView) -> None:
         """No canto de baixo, onde quase nada importante fica: dá para ignorar."""

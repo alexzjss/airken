@@ -2,6 +2,12 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.12.0
+
+- **Folhear uma pasta.** Os arquivos da pasta aberta no Explorador, um por vez: varra para passar, puxe para abrir, jogue para uma pasta de cada lado ou para a Lixeira. Nada muda de lugar até você sair, e balançar a mão desfaz.
+- **Mesa em volta.** Vire o rosto para a esquerda, a direita ou o alto com a palma aberta: empurrar deixa ali a janela em uso ou o que está na mão; puxar traz de volta.
+- **Formulários no navegador.** Polegar para cima vai ao próximo campo, para baixo volta, e no fim aperta o botão. Palma parada dita; o teclado no ar acompanha.
+
 ## 0.11.0
 
 - **Volume com a palma.** Pare a palma aberta e gire: muda o volume do que estiver tocando, mesmo com o player atrás de outro programa. Voltar a mão não desfaz; girar de novo continua.
