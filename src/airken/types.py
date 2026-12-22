@@ -262,6 +262,15 @@ class Resize:
 
 
 @dataclass(frozen=True, slots=True)
+class Split:
+    """A janela da frente e a de trás lado a lado; ``share`` é a parte da esquerda."""
+
+    share: float
+    left: bool = True  # a da frente fica à esquerda
+    done: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ResizeEnd:
     pass
 
@@ -291,6 +300,7 @@ Command = (
     | ResizeStart
     | Resize
     | ResizeEnd
+    | Split
     | ReleaseAll
 )
 

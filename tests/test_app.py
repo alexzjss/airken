@@ -433,3 +433,10 @@ def test_o_jogo_abre_ajusta_guarda_o_recorde_e_sai(app, monkeypatch):
     assert app._game is None and state["practice"] is None
     app.panel.custom_page.progress.undo_button.click()
     assert app.config.gestures.pointer_speed == 1.0
+
+
+def test_the_framed_part_of_the_screen_goes_to_the_tray(app):
+    app._on_object("shot:0.2500,0.2500,0.7500,0.5000")
+    pump(lambda: bool(app.bin.items))
+    item = app.bin.items[0]
+    assert item.kind == "image" and item.image.startswith(b"\x89PNG")

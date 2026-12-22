@@ -87,6 +87,16 @@ ação à sua escolha. Se dois fizerem o mesmo ou usarem poses iguais, o cartão
 | Virar o rosto para fora da tela | Pausa o controle |
 | Baixar a mão para fora da imagem | Desativa; o cursor fica onde estava |
 
+Com as duas mãos (com o celular deitado há mais espaço para elas):
+
+| Gesto | Ação |
+|---|---|
+| Afastar / juntar as palmas abertas | Abre todas as janelas no ar / guarda |
+| Moldura com indicadores e polegares, parada | Captura aquela parte da tela, pronta para colar |
+| Janela no punho e a outra mão se fecha | Divide a tela com a janela de trás; mover as mãos muda a divisão |
+| Apontar para os dedos da outra palma aberta | Cinco ações do programa, uma por dedo; a pinça escolhe |
+| Dois punhos / duas pinças juntos, afastando | Redimensiona a janela / dá zoom |
+
 Onde o programa não informa botões, como num vídeo, o cursor aparece sozinho. Em **Ajustes → Mover-se
 pela tela** dá para ficar só com o cursor ou voltar a empurrá-lo como num touchpad. Ligando **Rosto leva o
 foco**, virar o rosto para um lado da tela leva o foco para lá.

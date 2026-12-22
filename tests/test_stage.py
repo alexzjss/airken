@@ -6,7 +6,7 @@ import pytest
 
 from airken.config import StageConfig
 from airken.gestures.poses import HOLD, POSES, Poses
-from airken.stage import Stage, cards, hop
+from airken.stage import Stage, cards, fingers, hop
 from airken.stage.reach import Reach
 from airken.types import (
     Action,
@@ -27,6 +27,7 @@ from airken.types import (
     RingMove,
     RingStart,
     Shortcut,
+    StageView,
     Target,
     TargetSet,
     Zoom,
@@ -568,3 +569,20 @@ def test_near_finds_the_element_where_the_face_points():
     rig.do()
     assert rig.stage.near((0.8, 0.3)) == pytest.approx((5 / 6, 0.25))
     assert Rig().stage.near((0.8, 0.3)) == (0.8, 0.3)
+
+
+def test_a_lent_view_gives_way_to_menus():
+    rig = Rig()
+    view = StageView("zone", "Segure para capturar", boxes=(button(0.5, 0.5),))
+    rig.stage.lend(view)
+    assert rig.view is view
+    rig.stage.pick(Option("do:main", "Menu", menu="main"))
+    assert rig.view.kind == "ring"
+    rig.stage.close()
+    rig.stage.lend(None)
+    assert rig.view.kind == ""
+
+
+def test_finger_cards_follow_the_order_of_the_hand():
+    row, back = fingers(5, False), fingers(5, True)
+    assert row[0].x0 < row[4].x0 and row == back[::-1] and 0 < row[0].x0 and row[4].x1 < 1

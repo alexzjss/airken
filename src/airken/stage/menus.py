@@ -119,6 +119,12 @@ def action_menu(context: Context) -> tuple[Option, ...]:
     return (BUTTONS, first, COPY, OBJECTS, second, LAYOUTS, PASTE, QUICK)
 
 
+def palm_menu(context: Context) -> tuple[Option, ...]:
+    """Uma opção por dedo, do polegar ao mínimo."""
+    first, second = BY_SCENE.get(context.scene, ELSEWHERE)
+    return (QUICK, KEYBOARD if context.editing else first, second, COPY, PASTE)
+
+
 def layout_menu(names: Sequence[str]) -> tuple[Option, ...]:
     ring = [EMPTY] * 8
     for slot, name in zip((UP, RIGHT, DOWN, UP_RIGHT, DOWN_RIGHT, UP_LEFT), names, strict=False):

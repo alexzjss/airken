@@ -5,6 +5,7 @@ import pytest
 from airken.big import BigOutput
 from airken.config import BigConfig, GestureConfig, StageConfig
 from airken.desktop.shell import NullShell
+from airken.handmodel import CORNER
 from airken.pipeline import Pipeline
 from airken.stage import Stage
 from airken.types import (
@@ -261,3 +262,36 @@ def test_no_navegador_empurrar_avanca_puxar_fecha_e_a_volta_nao_conta():
     assert said == [Action.NEXT_SLIDE]
     go((1.6, 2.5), (1.1, 0.3), (1.1, 0.3))
     assert said == [Action.NEXT_SLIDE, Action.CLOSE_TAB]
+
+
+def test_as_duas_maos_abrem_as_janelas_no_ar_e_capturam_a_moldura():
+    pipe, *_ = staged()
+    asked, t = [], 10.0
+    pipe._stage.on_object = asked.append
+    view = View(scale=1.2)
+
+    def run(pose, first, last, secs):
+        nonlocal t
+        steps = round(secs * 30)
+        for i in range(1, steps + 1):
+            apart = first + (last - first) * i / steps
+            hands = []
+            for way, side in ((-1, "left"), (1, "right")):
+                place = (0.5 + way * apart * view.scale / view.aspect, 0.5)
+                hands.append(render(joints(pose), place, View(side=side, scale=1.2)))
+            t += 1 / 30
+            output = pipe._on_stage(pipe._advance(HandFrame(0, t, view.aspect, tuple(hands))))
+            pipe._publish(state=output.state)
+
+    run(CORNER, 0.12, 0.12, 0.8)
+    assert pipe._stage.view.kind == "zone"
+    run(CORNER, 0.12, 0.12, 0.8)
+    (shot,) = asked
+    assert shot.startswith("shot:") and len(shot.split(",")) == 4
+    run(LOOSE, 0.12, 0.12, 1.5)
+    run(OPEN, 0.09, 0.09, 0.4)
+    run(OPEN, 0.09, 0.20, 0.5)
+    assert pipe._stage.showing == "space"
+    run(OPEN, 0.20, 0.20, 1.2)
+    run(OPEN, 0.20, 0.08, 0.5)
+    assert pipe._stage.showing == ""

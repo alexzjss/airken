@@ -28,7 +28,17 @@ from airken.desktop.targets import create_target_source
 # Precisa vir antes do Qt criar qualquer janela.
 set_dpi_awareness()
 
-from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal  # noqa: E402
+from PySide6.QtCore import (  # noqa: E402
+    QBuffer,
+    QByteArray,
+    QIODevice,
+    QObject,
+    QStandardPaths,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import QDesktopServices, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -103,6 +113,7 @@ PREVIEW_SECONDS = 1 / 24
 STATS_SECONDS = 0.5
 CLICK_MS = 160  # do clique no campo até colar nele
 SCAN_SECONDS = 0.12
+SHOT_AFTER = 120  # ms até a moldura sair da tela
 PRESENCE_SECONDS = 0.3
 SEEN_FRESH = 3.0  # s; sem notícia mais nova da câmera, não se sabe se há alguém
 LENS_WAIT, LENS_SECONDS = 0.25, 0.1  # s parado para abrir a lupa; s entre imagens dela
@@ -632,8 +643,30 @@ class App(QObject):
             self._start_scan()
         elif what == "panel":
             self.companion.panel()
+        elif what.startswith("shot:"):
+            box = [float(side) for side in what[5:].split(",")]
+            # A moldura some antes da foto: ela não é parte da tela
+            QTimer.singleShot(SHOT_AFTER, lambda: self._shoot(box))
         else:
             self.carrier.ask(what)
+
+    def _shoot(self, box: list[float]) -> None:
+        shown = self.overlay.isVisible()
+        self.overlay.hide()
+        QApplication.processEvents()
+        screen = controlled_screen(self.config.desktop.monitor)
+        wide, high = screen.size().width(), screen.size().height()
+        left, top = round(box[0] * wide), round(box[1] * high)
+        size = round(box[2] * wide) - left, round(box[3] * high) - top
+        picture = screen.grabWindow(0, left, top, *size)
+        self.overlay.setVisible(shown)
+        data = QByteArray()
+        buffer = QBuffer(data)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        if picture.isNull() or not picture.save(buffer, "PNG"):
+            self.overlay.flash("Não consegui capturar a tela")
+        else:
+            self.carrier.receive(image_item(bytes(data.data()), "Captura"), "Pronto para colar")
 
     # --- visualizador ---
 

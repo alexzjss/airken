@@ -2,6 +2,13 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.9.0
+
+- **Afaste as duas palmas** e todas as janelas abrem no ar; junte-as para guardar.
+- **Moldura.** Indicador e polegar das duas mãos em volta de uma parte da tela: a prévia mostra o recorte, e segurar por um instante o captura, pronto para colar.
+- **Dividir a tela.** Com uma janela no punho, feche a outra mão: ela pega a janela de trás e as duas ficam lado a lado. Mover as mãos muda a divisão; balançar desfaz.
+- **Menu nos dedos.** Aponte para os dedos da outra palma aberta: cada um é uma ação do programa. A pinça escolhe.
+
 ## 0.8.0
 
 - **Navegador com a palma aberta.** Varrer para os lados troca de aba, empurrar avança uma tela e puxar fecha a aba. Para trocar de janela ali, use o anel.

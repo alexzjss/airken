@@ -17,6 +17,7 @@ from typing import Literal, Protocol
 from airken.big import BigGestures, BigOutput, HeadPointer, People
 from airken.big.gaze import Gaze
 from airken.big.hands import look
+from airken.big.pair import Pair, PairOutput
 from airken.config import BigConfig, ComfortConfig, GestureConfig
 from airken.context import ContextMapper
 from airken.gestures.comfort import ComfortTest
@@ -29,7 +30,8 @@ from airken.gestures.training import TrainingSession, TrainingStatus
 from airken.hints import Hints
 from airken.mine import Mine
 from airken.session import SessionRecorder
-from airken.stage import Stage
+from airken.stage import Stage, fingers
+from airken.stage.menus import palm_menu
 from airken.stage.reach import Reach
 from airken.types import (
     Action,
@@ -186,6 +188,7 @@ class Pipeline:
         self._desk = Desk()
         self._support = Support()
         self._undo = Undo()
+        self._pair = Pair()
         self._pushes = Reach()
         self._open_t = math.inf  # desde quando a palma está aberta
         self._pushed = ("", -math.inf)  # o último empurrão ou puxão aceito
@@ -443,6 +446,8 @@ class Pipeline:
                 self._poses.reset()
                 self._desk.reset()
                 self._support.reset()
+                self._pair.reset()
+                self._undo.forget()
                 self._gaze.reset()
                 self._head.reset()
                 self._head.asleep = False
@@ -599,7 +604,7 @@ class Pipeline:
             gesture = self._reach.update(hands) if self._stage.open else self._reach.forget()
             if gesture:
                 self._stage.gesture(gesture)
-        big = self._depth(big, hands, state)
+        big = self._depth(self._both(big, hands, state), hands, state)
         since, posing = self._big.since, False
         if not (big.capture or big.paused):
             posing = self._pose(hands, state)
@@ -780,6 +785,52 @@ class Pipeline:
         place = self._stage.near(place)
         self._engine.jump(*place)
         return (MoveTo(*place, exact=True),)
+
+    def _both(self, big: BigOutput, hands: HandFrame, state: EngineState) -> BigOutput:
+        """Gestos em que as duas mãos dizem uma coisa só."""
+        stage, config = self._stage, self._big.config
+        if stage is None or big.capture or big.paused or not config.two_hands:
+            self._pair.reset()
+            if stage is not None:
+                stage.lend(None)
+            return big
+        space = stage.showing == "space"
+        busy = bool(stage.showing) and not space
+        pair = PairOutput()
+        if busy:
+            self._pair.reset()
+        else:
+            pair = self._pair.update(
+                hands.t,
+                look(hands),
+                state.mode,
+                self._support.hand,
+                hands.aspect,
+                self._engine.screen_aspect,
+                menu=not space and stage.config.support,
+            )
+        view = None
+        if pair.event in ("spread", "gather"):
+            if (pair.event == "spread") != space:
+                stage.show("space")  # de novo, fecha
+        elif pair.event == "shot" and pair.frame is not None:
+            box = pair.frame
+            stage.on_object(f"shot:{box.x0:.4f},{box.y0:.4f},{box.x1:.4f},{box.y1:.4f}")
+        elif pair.event == "tap":
+            stage.pick(palm_menu(self._scene())[pair.finger])
+        elif pair.frame is not None:
+            title = "Segure para capturar"
+            view = StageView("zone", title, boxes=(pair.frame,), progress=pair.progress)
+        elif pair.finger >= 0:
+            options = palm_menu(self._scene())
+            view = StageView(
+                "grid", "Junte os dedos para escolher", options=options,
+                selected=pair.finger, boxes=fingers(len(options), pair.flip),
+            )  # fmt: skip
+        stage.lend(view)
+        return replace(
+            big, commands=(*big.commands, *pair.commands), capture=big.capture or pair.capture
+        )
 
     def _depth(self, big: BigOutput, hands: HandFrame, state: EngineState) -> BigOutput:
         """No navegador, a palma aberta empurra a página e puxa a aba para fora."""

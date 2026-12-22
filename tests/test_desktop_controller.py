@@ -41,6 +41,7 @@ from airken.types import (
     ScrollEnd,
     ScrollStart,
     Shortcut,
+    Split,
     Zoom,
 )
 
@@ -1018,3 +1019,25 @@ def test_undo_brings_the_window_back_once(way):
     count = len(fake.placements)
     desktop.execute(Shortcut(Action.UNDO_WINDOW))
     assert len(fake.placements) == count
+
+
+def test_split_docks_two_windows_and_undo_puts_both_back():
+    fake, desktop = make(window(hwnd=10), window(hwnd=11, frame=(900, 100, 1500, 600)))
+    fake.front = 10
+    before = {i.hwnd: i.rect for i in fake.windows}
+    desktop.execute(Split(0.5, left=False))
+    desktop.execute(Split(0.25, left=False))
+    desktop.execute(Split(0.25, left=False, done=True))
+    frames = {i.hwnd: i.frame for i in fake.windows}
+    assert frames[11] == Rect(0, 0, 480, 1040) and frames[10] == Rect(480, 0, 1920, 1040)
+    assert fake.activated[-1] == 10
+    desktop.execute(Shortcut(Action.UNDO_WINDOW))
+    assert {i.hwnd: i.rect for i in fake.windows} == before
+
+
+def test_split_needs_two_windows_that_can_change_size():
+    fake, desktop = make(window(hwnd=10))
+    fake.front = 10
+    desktop.execute(Split(0.5))
+    desktop.execute(Split(0.5, done=True))
+    assert fake.placements == []

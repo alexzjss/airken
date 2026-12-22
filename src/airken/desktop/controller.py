@@ -30,6 +30,7 @@ from airken.types import (
     ScrollEnd,
     ScrollStart,
     Shortcut,
+    Split,
     Zoom,
 )
 from airken.zones import SCREENS, ZONES
@@ -258,7 +259,8 @@ class DesktopController:
         self._zoom = 0.0
         self._keys: set[int] = set()  # apertadas por nós e ainda sem soltura confirmada
         self._grab: _Grab | None = None
-        self._dropped: _Grab | None = None  # a última solta, para desfazer
+        self._dropped: tuple[_Grab, ...] = ()  # as últimas que mudaram, para desfazer
+        self._sides: tuple[_Grab, ...] = ()  # as duas que dividem a tela agora
         self._resize: _Resize | None = None
         self._ring: list[int] = []  # ordem fixa das janelas, para ir e voltar entre elas
         self._snaps: dict[int, _Snap] = {}
@@ -280,6 +282,7 @@ class DesktopController:
         with self._lock:
             self._grab = None
             self._resize = None
+            self._sides = ()
             self._offset = (0, 0)
             self._wheel = [0.0, 0.0]
             self._zoom = 0.0
@@ -321,6 +324,8 @@ class DesktopController:
                 self._resize_to(command)
             case ResizeEnd():
                 self._resize_end()
+            case Split(share, left, done):
+                self._divide(share, left, done)
             case GrabStart(x, y):
                 self._grab_start(x, y)
             case GrabMove(x, y):
@@ -474,19 +479,54 @@ class DesktopController:
             self._send_held(_KEYS[action])
 
     def _undo_window(self) -> None:
-        """A última janela solta volta ao lugar, tamanho e encaixe de antes."""
-        grab, self._dropped = self._dropped, None
-        if grab is None:
-            return
-        info = self._api.window(grab.hwnd)
-        if info is None or info.pid != grab.pid or self._api.is_hung(grab.hwnd):
-            return
-        self._snaps.pop(grab.hwnd, None)
-        if grab.maximized:
-            self._api.set_placement(grab.hwnd, Show.MAXIMIZE, grab.normal)
-        elif self._api.set_placement(grab.hwnd, Show.RESTORE, grab.start_rect):
-            if grab.normal != grab.start_rect:  # estava encaixada: lembra o tamanho solto
-                self._remember_snap(grab, grab.start_rect, grab.normal)
+        """As janelas que mudaram por último voltam ao lugar, tamanho e encaixe de antes."""
+        dropped, self._dropped = self._dropped, ()
+        for grab in dropped:
+            info = self._api.window(grab.hwnd)
+            if info is None or info.pid != grab.pid or self._api.is_hung(grab.hwnd):
+                continue
+            self._snaps.pop(grab.hwnd, None)
+            if grab.maximized:
+                self._api.set_placement(grab.hwnd, Show.MAXIMIZE, grab.normal)
+            elif self._api.set_placement(grab.hwnd, Show.RESTORE, grab.start_rect):
+                if grab.normal != grab.start_rect:  # estava encaixada: lembra o tamanho solto
+                    self._remember_snap(grab, grab.start_rect, grab.normal)
+
+    def _divide(self, share: float, left: bool, done: bool) -> None:
+        if not self._sides:
+            self.release_all()
+            self._sides = self._two_in_front()
+        if self._sides:
+            work = self._monitor().work
+            parts = ((0.0, 0.0, share, 1.0), (share, 0.0, 1.0, 1.0))
+            for grab, part in zip(self._sides, parts if left else parts[::-1], strict=True):
+                info = self._api.window(grab.hwnd)
+                if info is None or info.pid != grab.pid or self._api.is_hung(grab.hwnd):
+                    self._sides = ()
+                    break
+                self._snap(grab, info, part_of(work, part))
+        if done:
+            self._dropped, self._sides = self._sides or self._dropped, ()
+
+    def _two_in_front(self) -> tuple[_Grab, ...]:
+        """A janela ativa e a que está logo atrás, se as duas aceitam mudar de tamanho."""
+        self._refresh_monitors()
+        front = self._api.foreground()
+        everywhere = max(self._virtual.width, self._virtual.height) * 2
+        found = [
+            info
+            for info in self._api.windows_near(*self._virtual[:2], everywhere)
+            if self._is_switchable(info)
+            and not info.minimized
+            and info.style & w.WS_THICKFRAME
+            and not self._api.is_hung(info.hwnd)
+        ]
+        found.sort(key=lambda info: info.hwnd != front)  # estável: o resto segue a pilha
+        if len(found) < 2 or found[0].hwnd != front:
+            return ()
+        for info in found[1::-1]:  # a de trás também vem para a frente, sem tomar o lugar da ativa
+            self._api.activate(info.hwnd)
+        return tuple(self._lift(info, info.rect.left, info.rect.top) for info in found[:2])
 
     def _switch(self, step: int) -> None:
         """Vai à janela vizinha numa ordem fixa, para que "anterior" desfaça "próxima".
@@ -645,8 +685,15 @@ class DesktopController:
         if self._warn_if_above_us(info) or self._api.is_hung(info.hwnd):
             return
 
-        snap = self._snaps.pop(info.hwnd, None)
+        self._grab = self._lift(info, px, py)
+        self._api.activate(info.hwnd)
+        self._move_pointer(px, py)
+
+    def _lift(self, info: WindowInfo, px: int, py: int) -> _Grab:
+        """O que é preciso lembrar da janela para movê-la e para devolvê-la ao lugar."""
+        snap = self._snaps.get(info.hwnd)
         if snap and (snap.pid != info.pid or snap.rect != info.rect):
+            del self._snaps[info.hwnd]
             snap = None  # o usuário já mexeu nela, ou o hwnd foi reciclado
         docked = info.maximized or info.arranged or snap is not None
         normal = info.rect
@@ -655,7 +702,7 @@ class DesktopController:
         elif docked and info.normal and info.normal.width > 0 and info.normal.height > 0:
             normal = info.normal
         rect = info.rect
-        self._grab = _Grab(
+        return _Grab(
             hwnd=info.hwnd,
             pid=info.pid,
             start=(px, py),
@@ -666,10 +713,6 @@ class DesktopController:
             docked=docked,
             corner=(rect.left, rect.top),
         )
-        if snap:  # agarrar e soltar sem mover não pode esquecer o encaixe
-            self._snaps[info.hwnd] = snap
-        self._api.activate(info.hwnd)
-        self._move_pointer(px, py)
 
     def _held(self) -> tuple[_Grab, WindowInfo] | None:
         """O agarre e o estado atual da janela; desiste se ela sumiu ou foi minimizada."""
@@ -739,7 +782,7 @@ class DesktopController:
             self._minimize(grab)
         else:
             self._snap(grab, info, half_of(self._monitor().work, throw))
-        self._grab, self._dropped = None, grab
+        self._grab, self._dropped = None, (grab,)
 
     def _grab_zone(self, grab: _Grab, info: WindowInfo, zone: str) -> bool:
         """Solta a janela no encaixe mostrado; falso se ela não aceita aquele tamanho."""

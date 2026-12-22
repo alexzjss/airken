@@ -11,7 +11,7 @@ from collections import deque
 from collections.abc import Sequence
 
 from airken.gestures.features import extract
-from airken.types import Action, Command, GrabEnd, HandFrame, ReleaseAll, Shortcut
+from airken.types import Action, Command, GrabEnd, HandFrame, ReleaseAll, Shortcut, Split
 
 SECONDS = 8.0  # depois disso, balançar a mão não desfaz mais
 TOLD = 2.5  # s com o aviso na tela
@@ -82,7 +82,7 @@ class Undo:
             match command:
                 case Shortcut(action) if action in BACK:
                     self._back, self._t = BACK[action], t
-                case GrabEnd():
+                case GrabEnd() | Split(done=True):
                     self._back, self._t = Action.UNDO_WINDOW, t
                 case ReleaseAll():
                     pass

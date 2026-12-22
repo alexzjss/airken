@@ -153,6 +153,7 @@ class Stage:
         self._steps: tuple[tuple[Target, ...], float] = ((), -math.inf)  # o foco anda entre estes
         self._t = 0.0
         self._view = StageView()
+        self._lent: StageView | None = None
         # Cliques pedidos por escolha ou por voz: onde (None = no cursor), botão e quantos
         self._clicks: list[tuple[tuple[float, float] | None, str, int]] = []
         self._pointer = (0.5, 0.5)
@@ -163,7 +164,19 @@ class Stage:
 
     @property
     def view(self) -> StageView:
-        return self._view
+        return self._view if self._view.kind or self._lent is None else self._lent
+
+    def lend(self, view: StageView | None) -> None:
+        """Mostra algo que não é menu daqui; qualquer menu ou pergunta tem a vez."""
+        self._lent = view
+
+    def pick(self, option: Option) -> None:
+        """Faz o que a opção diz, escolhida fora de um menu."""
+        with self._lock:
+            if option.menu:
+                self._open(option.menu, self._pointer, sticky=True)
+            elif option.id:
+                self._run(option.id)
 
     @property
     def open(self) -> bool:
@@ -1114,3 +1127,13 @@ def cards(count: int) -> tuple[Target, ...]:
         x, y = left + column * (width + CARD_GAP), top + row * (height + CARD_GAP)
         found.append(Target(x, y, x + width, y + height, "card"))
     return tuple(found)
+
+
+def fingers(count: int, flip: bool) -> tuple[Target, ...]:
+    """Uma fileira na ordem em que os dedos aparecem; o primeiro é o polegar."""
+    width, step = 0.14, 0.155
+    left = 0.5 - (step * (count - 1) + width) / 2
+    row = [
+        Target(left + i * step, 0.42, left + i * step + width, 0.58, "card") for i in range(count)
+    ]
+    return tuple(row[::-1] if flip else row)

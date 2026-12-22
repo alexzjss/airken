@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from airken.config import Config
-from airken.handmodel import FIST, LOOSE, MIDDLE_PINCH, OPEN, PINCH, TWO, Pose
+from airken.handmodel import CORNER, FIST, LOOSE, MIDDLE_PINCH, OPEN, PINCH, TWO, Pose
 
 HORNS = Pose((0.0, 0.92, 0.95, 0.0), (0.0, 0.0, -0.014), 14)
 THREE = Pose((0.0, 0.0, 0.0, 0.92), (0.0, 0.0, -0.014), 18)
@@ -166,6 +166,24 @@ GESTURES = (
             "Dois punhos redimensionam a janela, duas pinças dão zoom",
             (Key(FIST, -0.02, 0, 0.4), Key(FIST, 0.04, 0, 0.8), Key(FIST, -0.02, 0, 0.8)),
             switch="big.two_hands", other=FIST),
+    Gesture("spread", "Duas mãos", "Afastar as duas palmas",
+            "Abre todas as janelas no ar; juntar as palmas guarda",
+            (Key(OPEN, -0.05, 0, 0.5), Key(OPEN, 0.05, 0, 0.5), Key(OPEN, 0.05, 0, 0.6)),
+            switch="big.two_hands", other=OPEN),
+    Gesture("frame", "Duas mãos", "Moldura com indicadores e polegares",
+            "Captura aquela parte da tela e deixa pronta para colar",
+            (Key(CORNER, 0.03, 0, 0.5), Key(CORNER, 0.0, 0, 1.2)),
+            switch="big.two_hands", other=CORNER,
+            more=(("Desfazer a pose antes de 1 s", "Cancela"),)),
+    Gesture("divide", "Duas mãos", "Com a janela no punho, fechar a outra mão",
+            "Divide a tela com a janela de trás; mover as duas muda a divisão",
+            (Key(FIST, 0.0, 0, 0.8), Key(FIST, 0.04, 0, 0.6), Key(FIST, -0.02, 0, 0.6)),
+            switch="big.two_hands", other=FIST),
+    Gesture("fingers", "Duas mãos", "Apontar para os dedos da outra palma",
+            "Mostra cinco ações do programa, uma por dedo. Pinça escolhe",
+            (Key(LOOSE, 0.05, 0, 0.4), Key(LOOSE, 0.0, 0, 0.5), Key(PINCH, 0, 0, 0.3, spark=(4, 8)),
+             Key(LOOSE, 0, 0, 0.4)),
+            switch="stage.support", other=OPEN),
     Gesture("space", "No ar", "Central, janelas no espaço e objetos 3D",
             "Anel → Ações → Objetos. Pinça pega, gira e joga",
             (Key(LOOSE, -0.03, 0, 0.4), Key(PINCH, -0.03, 0, 0.2, spark=(4, 8)),
