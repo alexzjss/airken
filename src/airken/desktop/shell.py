@@ -96,6 +96,14 @@ class System(Protocol):
 
     def set_volume(self, percent: int) -> bool: ...
 
+    def volume(self) -> float | None: ...
+
+    def brightness(self, area: Rect) -> float | None:
+        """Do monitor nesta área; ``None`` se ele não deixa ler."""
+        ...
+
+    def set_brightness(self, area: Rect, value: float) -> bool: ...
+
     def picture(self, hwnd: int, width: int) -> np.ndarray | None:
         """A janela em BGRA, reduzida. De qualquer thread."""
         ...
@@ -219,6 +227,8 @@ class DesktopShell:
         self._installed: tuple[App, ...] = ()
         self._front = ""
         self._front_box: tuple[str, tuple[float, float, float, float]] | None = None
+        self._levels: dict[str, float | None] = {}
+        self._wanted: dict[str, float] = {}  # só o último valor pedido importa
         self._system: System | None = None
         self._saved_at = 0.0
         self.on_message: Callable[[str], None] = lambda text: None
@@ -253,6 +263,39 @@ class DesktopShell:
 
     def run(self, option_id: str) -> None:
         self._jobs.put(lambda system: self._do(system, option_id))
+
+    def ask_levels(self) -> None:
+        self._jobs.put(self._read_levels)
+
+    def level(self, name: str) -> float | None:
+        return self._levels.get(name)
+
+    def set_level(self, name: str, value: float) -> None:
+        fresh = name not in self._wanted
+        self._wanted[name] = self._levels[name] = value
+        if fresh:
+            self._jobs.put(lambda system: self._set_level(system, name))
+
+    def _read_levels(self, system: System) -> None:
+        self._levels["volume"] = system.volume()
+        # O brilho de monitores externos leva até uns 100 ms para responder
+        if "brightness" not in self._wanted and (area := self._area(system)):
+            self._levels["brightness"] = system.brightness(area)
+
+    def _set_level(self, system: System, name: str) -> None:
+        value = self._wanted.pop(name)
+        if name == "volume":
+            system.set_volume(round(value * 100))
+        elif area := self._area(system):
+            system.set_brightness(area, value)
+
+    def _area(self, system: System) -> Rect | None:
+        """O monitor controlado."""
+        monitors = system.monitors()
+        index = self._config.monitor
+        if not monitors:
+            return None
+        return monitors[index if 0 <= index < len(monitors) else 0].rect
 
     def picture(self, windows: Sequence[int], done: Callable[[int, np.ndarray], None]) -> None:
         """Copia cada janela para uma miniatura. Só para mostrar: nada é guardado."""
@@ -341,11 +384,9 @@ class DesktopShell:
 
     def _locate(self, system: System, front: int):
         window = next((w for w in self._windows if w.info.hwnd == front), None)
-        monitors = system.monitors()
-        if window is None or not window.path or not monitors:
+        area = self._area(system)
+        if window is None or not window.path or area is None:
             return None
-        index = self._config.monitor
-        area = monitors[index if 0 <= index < len(monitors) else 0].rect
         frame = window.info.frame
         name = window.path.replace("/", "\\").rsplit("\\", 1)[-1].lower()
         return name, (
@@ -397,6 +438,12 @@ class DesktopShell:
                 self._apply_layout(system, value)
             case "do" if value == "save-layout":
                 self._save_layout(system)
+            case "do" if value == "last-window":
+                open_now = [w for w in system.windows() if not w.info.minimized]
+                if len(open_now) > 1:
+                    self._activate(system, open_now[1].info.hwnd)
+            case "look":
+                self._look(system, value)
             case "front":
                 self._window(system, system.foreground(), value)
             case "here":
@@ -407,6 +454,32 @@ class DesktopShell:
                 count, _, text = value.partition(":")
                 erase = [KeyEvent(KEYS["back"], down) for down in (True, False)] * int(count)
                 system.keys(erase + typed(text))
+
+    def _look(self, system: System, where: str) -> None:
+        """O rosto virou para um lado, ou para outro monitor (``screen``)."""
+        from airken.desktop.controller import _overlap
+
+        monitors, area = system.monitors(), self._area(system)
+        seen = [w.info for w in system.windows() if not w.info.minimized]
+        seen = [i for i in seen if (home := _home(i, monitors)) and home.rect == area]
+        front = next((i for i in seen if i.hwnd == system.foreground()), None)
+        if where == "screen":
+            if seen and front is None:
+                self._activate(system, seen[0].hwnd)
+            return
+        x = area.left + area.width * (0.25 if where == "left" else 0.75)
+        y = (area.top + area.bottom) / 2
+        found = next(
+            (i for i in seen if i.frame.left <= x < i.frame.right
+             and i.frame.top <= y < i.frame.bottom),
+            None,
+        )  # fmt: skip
+        if found is None or front is None or found.hwnd == front.hwnd:
+            return
+        # Só entre janelas lado a lado: trazer à frente a que está atrás taparia a que se lê
+        smaller = min(i.frame.width * i.frame.height for i in (found, front))
+        if _overlap(found.frame, front.frame) < 0.15 * smaller:
+            self._activate(system, found.hwnd)
 
     def _open_app(self, system: System, target: str) -> None:
         app = next((a for a in self._pinned if target in (a.path, a.launch)), None)
@@ -593,6 +666,13 @@ class NullShell:
         return None
 
     def picture(self, windows: Sequence[int], done: Callable) -> None: ...
+
+    def ask_levels(self) -> None: ...
+
+    def level(self, name: str) -> float | None:
+        return None
+
+    def set_level(self, name: str, value: float) -> None: ...
 
     def run(self, option_id: str) -> None:
         log.info("%s", option_id.partition(":")[0])

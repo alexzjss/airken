@@ -16,7 +16,7 @@ from dataclasses import replace
 from typing import Protocol
 
 from airken.config import StageConfig
-from airken.stage import hop, menus
+from airken.stage import dial, hop, menus
 from airken.types import (
     ButtonDown,
     ButtonUp,
@@ -82,6 +82,14 @@ class Shell(Protocol):
 
     def run(self, option_id: str) -> None: ...
 
+    def ask_levels(self) -> None:
+        """Lê volume e brilho em segundo plano; ``level`` os dá depois."""
+        ...
+
+    def level(self, name: str) -> float | None: ...
+
+    def set_level(self, name: str, value: float) -> None: ...
+
 
 class Stage:
     """``map`` recebe os comandos dos gestos e devolve os que devem chegar ao Windows."""
@@ -111,6 +119,7 @@ class Stage:
         # Cliques pedidos por escolha ou por voz: onde (None = no cursor), botão e quantos
         self._clicks: list[tuple[tuple[float, float] | None, str, int]] = []
         self._pointer = (0.5, 0.5)
+        self._dial = dial.Dial(shell.level, shell.set_level)
         self._clear()
 
     # --- para a interface e o pipeline ---
@@ -162,6 +171,8 @@ class Stage:
             if self._ask is not None:
                 if name == "pull":
                     self._answer(False)
+            elif self._view.kind == "dial":
+                return  # girar também muda o tamanho da mão na imagem
             elif self._menu and name == "pull":
                 self._cancel()
             elif self._menu and self._sticky and self._view.selected >= 0:
@@ -259,7 +270,7 @@ class Stage:
         if self._ask is not None:
             self._take_asked(command, out)
         elif self._menu and not self._sticky:
-            self._take_held(command)
+            self._take_held(command, out)
         elif self._menu:
             self._take_sticky(command, out)
         else:
@@ -382,6 +393,7 @@ class Stage:
         kind, title, selected = "ring", "", -1
         self._cursor = center
         if menu == "main":
+            self._shell.ask_levels()  # prontos caso a mão gire
             options = menus.main_menu(self._shell.apps(), self.can_listen)
         elif menu == "actions":
             options, title = menus.action_menu(self._context), "Ações"
@@ -427,13 +439,49 @@ class Stage:
 
     # segurando: a mão escolhe pela direção em que foi
 
-    def _take_held(self, command: Command) -> None:
+    def _take_held(self, command: Command, out: list[Command]) -> None:
         match command:
+            case RingMove(dx, dy, turn) if self._view.kind == "dial":
+                self._turn(dx, turn, out)
+            case RingMove(dx, dy, turn) if self._turns(dx, dy, turn):
+                self._menu = "dial"
+                self._dial.open(turn, dx)
+                self._show_dial()
+                self.on_sound("open")
+            case RingEnd() if self._view.kind == "dial":
+                self._close()
             case RingMove(dx, dy):
                 self._steer(dx, dy)
             case RingEnd(dx, dy):
                 self._steer(dx, dy)
                 self._release()
+
+    def _turns(self, dx: float, dy: float, turn: float) -> bool:
+        near = math.hypot(dx, dy) < dial.OPENS_WITHIN
+        return self.config.dial and self._menu == "main" and near and abs(turn) >= dial.OPENS
+
+    def _turn(self, x: float, angle: float, out: list[Command]) -> None:
+        if self._dial.move(x):
+            self.on_sound("tick")
+        commands, notch = self._dial.turn(angle, self._t)
+        out += commands
+        if notch:
+            self.on_sound("tick")
+        self._show_dial()
+
+    def _show_dial(self) -> None:
+        knob = self._dial
+        view = StageView(
+            "dial",
+            dial.KNOBS[knob.knob].label,
+            self._view.center,
+            dial.KNOBS,
+            knob.knob,
+            progress=round(knob.place, 3),
+            reading=knob.reading,
+        )
+        if view != self._view:
+            self._view = view
 
     def _steer(self, dx: float, dy: float) -> None:
         self._hand = (dx, dy)

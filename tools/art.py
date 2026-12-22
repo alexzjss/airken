@@ -21,7 +21,7 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter  # noqa: E40
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 import gesture_hands as sim  # noqa: E402
-from airken.stage import cards, menus  # noqa: E402
+from airken.stage import cards, dial, menus  # noqa: E402
 from airken.types import Option, StageView  # noqa: E402
 from airken.ui import holo, theme  # noqa: E402
 from airken.ui.stage import StageWindow  # noqa: E402
@@ -123,6 +123,9 @@ def screens() -> None:
     windows = tuple(Option(f"win:{i}", n, window=i + 1) for i, n in enumerate(names))
     views = {
         "anel": StageView("ring", "", (0.5, 0.5), menus.main_menu(apps, True), 1, (0.55, -0.55)),
+        "giro": StageView(
+            "dial", "Volume", (0.5, 0.45), dial.KNOBS, 0, progress=0.61, reading="61%"
+        ),
         "janelas": StageView("grid", "Janelas", (0.5, 0.5), windows, 1, boxes=cards(5)),
     }
     width, height = 1440, 810

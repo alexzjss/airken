@@ -90,6 +90,12 @@ class Shell:
     def run(self, option_id):
         self.ran.append(option_id)
 
+    def ask_levels(self): ...
+
+    def level(self, name): ...
+
+    def set_level(self, name, value): ...
+
     def open(self, name):
         return name if name in self.known else ""
 

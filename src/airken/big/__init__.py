@@ -17,7 +17,7 @@ from airken.big.head import DRAGGING, Head
 from airken.big.palm import PalmGestures
 from airken.big.two_hands import TwoHands
 from airken.config import BigConfig
-from airken.types import Action, BodyFrame, Command, HandFrame, Mode, Shortcut
+from airken.types import Action, BodyFrame, Command, Hand, HandFrame, Mode, Shortcut
 
 __all__ = ["BigGestures", "BigOutput"]
 
@@ -81,11 +81,14 @@ class BigGestures:
         body: BodyFrame | None,
         mode: Mode,
         cursor: tuple[float, float] | None = None,
+        helper: Hand | None = None,
     ) -> BigOutput:
+        """``helper``: a mão de apoio, cuja palma aberta não é um comando."""
         t = self._t = max(self._t, hands.t)
         config = self.config
         commands: list[Command] = list(self._rotated(hands.aspect))
         seen = look(hands)
+        alone = [s for s in seen if s.hand is not helper]
         # O corpo vem de outra thread: logo após girar o celular ainda chega na proporção antiga
         if body is not None and (t - body.t > STALE or not _same(body.aspect, hands.aspect)):
             body = None
@@ -95,7 +98,7 @@ class BigGestures:
         busy = self._two.active is not None or mode in DRAGGING
 
         if config.head:
-            palm = any(s.flat() and abs(s.facing) > 0.6 for s in seen)
+            palm = any(s.flat() and abs(s.facing) > 0.6 for s in alone)
             self._head.update(t, fresh, mode, busy, palm)
         else:
             self._head.reset()
@@ -125,7 +128,7 @@ class BigGestures:
 
         if config.palm:
             blocked = capture or t - self._body.arm_t < ARM_TAIL
-            action, sweeping, hint = self._palm.update(t, seen, mode, blocked)
+            action, sweeping, hint = self._palm.update(t, alone, mode, blocked)
             capture = capture or sweeping
             live = live or hint
             if action is not None:

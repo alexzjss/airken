@@ -301,8 +301,8 @@ class OutputDriver:
                 self._jump((x, y))
             case MoveTo(x, y):
                 self._move(received, now, (x, y))
-            case ButtonDown(x, y, button):
-                self._button_down(now, (x, y), button)
+            case ButtonDown(x, y, button, plain):
+                self._button_down(now, (x, y), button, plain)
             case ButtonUp(x, y, button):
                 self._button_up(now, (x, y), button)
             case ScrollStart():
@@ -489,11 +489,11 @@ class OutputDriver:
 
     # --- Botões ---
 
-    def _button_down(self, now: float, point: Point, button: str) -> None:
+    def _button_down(self, now: float, point: Point, button: str, plain: bool = False) -> None:
         self._scroll.stop()
         spot = self._place(point)
         snapped = spot
-        targets = None if self._pressed else self._targets(now)
+        targets = None if self._pressed or plain else self._targets(now)
         if targets is not None:
             self._aim.aspect = self.screen_aspect
             snapped = self._aim.snap(*spot, targets, self._config.magnet)

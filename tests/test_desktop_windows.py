@@ -579,6 +579,11 @@ def test_shell_lists_acts_on_and_types_into_real_windows(target):
         assert until(lambda: target.info().rect == place)
         system.keys([w.KeyEvent(VK_F24, True), w.KeyEvent(VK_F24, False)])
         assert isinstance(system.set_volume(50), bool)  # a máquina de testes pode não ter som
+        volume = system.volume()
+        assert volume is None or volume == pytest.approx(0.5, abs=0.02)
+        area = target.screen.rect  # sem monitor de verdade não há brilho, mas nada pode falhar
+        assert system.brightness(area) is None or 0 <= system.brightness(area) <= 1
+        assert isinstance(system.set_brightness(area, 0.5), bool)
         system.close_window(target.hwnd)
         assert until(lambda: not win.IsWindow(target.hwnd))
 

@@ -88,7 +88,7 @@ class App(QObject):
         self.config = config
         self.slot = FrameSlot()
         self.recorder = SessionRecorder()
-        self.body = BodyTracker(face=config.big.head or config.big.body, pose=config.big.body)
+        self.body = BodyTracker(face=self._needs_face(), pose=config.big.body)
         # Nesta ordem: na primeira vez os dois geram os mesmos módulos do UI Automation.
         self.targets = create_target_source(config.desktop)
         self.context = create_context_watcher()
@@ -129,6 +129,7 @@ class App(QObject):
             self._on_pose,
             self.hints,
             self.habit,
+            lambda side: self.shell.run(f"look:{side}"),
         )
         self.capture = CaptureServer(config.capture, self.slot, self.capture_status.emit)
         self.hotkey = EmergencyHotkey(self._on_hotkey)
@@ -295,8 +296,11 @@ class App(QObject):
         self.places.enabled = self.config.assist.usual
         self.overlay.show_trail = stage.trail
         big = self.config.big
-        self.body.set_enabled(big.head or big.body, big.body)
+        self.body.set_enabled(self._needs_face(), big.body)
         self._apply_screen()
+
+    def _needs_face(self) -> bool:
+        return self.config.big.head or self.config.big.body or self.config.stage.gaze
 
     def _on_voice(self) -> None:
         self.config.save()
@@ -316,11 +320,16 @@ class App(QObject):
 
     def _on_pose(self, option_id: str) -> None:
         kind, _, value = option_id.partition(":")
-        if kind == "do":
+        if not option_id:
+            return
+        self.sounds.play("choose")
+        if value == "panel":
+            self.said.emit(time.strftime("%H:%M"))
+        elif kind == "do" and value != "last-window":
             if value != "listen" or self.stage.can_listen:
                 self.stage.show(value)
             else:
-                self.said.emit("Ligue os comandos falados em Ajustes")
+                self.said.emit("Ligue os comandos falados em Recursos")
         else:
             self.shell.run(option_id)
 
@@ -367,6 +376,8 @@ class App(QObject):
         self.pipeline.relearn_head()
         self.panel.reload_config()
         self._apply_screen()
+        if self.config.stage.gaze:
+            self.shell.run("look:screen")
         self.overlay.flash("Monitor trocado")
 
     def _train(self) -> None:

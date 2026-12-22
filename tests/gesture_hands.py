@@ -104,7 +104,7 @@ class View:
     side: str = "right"
     scale: float = 1.6  # alturas de imagem por metro: ~60 cm da câmera
     roll: float = 0.0  # graus, no plano da imagem
-    pitch: float = 0.0  # dedos para a câmera (negativo) ou para longe
+    pitch: float = 0.0  # dedos para a câmera (positivo) ou para longe
     yaw: float = 0.0
     aspect: float = 16 / 9
     noise: float = 0.0  # desvio padrão em alturas de imagem; o 3D recebe o equivalente ×2

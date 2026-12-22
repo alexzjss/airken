@@ -80,8 +80,31 @@ Alguns mudam conforme o aplicativo em primeiro plano:
 | Apresentação | Peteleco de dois dedos para os lados | Troca de slide |
 | Campo de texto | Palma parada por 1 s | Ditado do Windows (precisa de microfone no PC) |
 
-Gestos de duas mãos e de corpo existem como extras, em **Ajustes**. Lá também dá para escolher o que
-fazem três poses livres: indicador e mínimo, três dedos e só o mínimo.
+### Com o corpo
+
+**Botão giratório.** Segure polegar e médio e gire a mão, como num botão de som: volume. Levar a mão
+para o lado troca para brilho, zoom ou tempo do vídeo. O brilho depende de o monitor permitir.
+
+![O mostrador do volume em 61%](docs/giro.png)
+
+**Uma mão segura, a outra age.** A mão de apoio fica parada e muda o que a outra faz:
+
+| Mão de apoio | A outra mão |
+|---|---|
+| Aberta | A pinça move a janela, de qualquer ponto dela |
+| Aberta e depois fechada | Seleciona texto, sem pinçar |
+| Dois dedos | Subir e descer dá zoom |
+
+**Junto do teclado.** Com a mão apoiada na mesa, sem erguer a palma, dois toques do polegar num dedo
+valem um atalho: indicador toca ou pausa, médio volta à janela anterior, anelar tira o som. A câmera
+precisa enxergar os dedos.
+
+**Olhar escolhe a janela.** Com duas janelas lado a lado, virar o rosto leva o teclado para a de lá.
+Vale com as mãos livres e nunca no meio da digitação. O que conta é a cabeça, não os olhos.
+
+Em **Recursos** cada um desses se liga e desliga, e dá para escolher o que fazem os quatro dedos e três
+poses livres: indicador e mínimo, três dedos e só o mínimo. Outros gestos de duas mãos e de braços
+existem ali como extras.
 
 ### Anel
 
@@ -108,7 +131,7 @@ Opcional, desligada por padrão. Usa o [Flyboard](https://github.com/alexzjss/fl
 mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 
 1. Deixe a pasta `flyboard` ao lado da pasta do airken e rode `scripts\install_windows.ps1` dentro dela.
-2. No airken, ligue **Ajustes → Voz → Comandos falados**. Não abra o app do Flyboard ao mesmo tempo.
+2. No airken, ligue **Recursos → Voz → Comandos falados**. Não abra o app do Flyboard ao mesmo tempo.
 3. Segure polegar e médio, vá para a esquerda, fale e solte.
 
 - **Janelas:** "abre o Spotify", "fecha isso", "joga essa janela pra direita", "outra tela". "Isso" é o
@@ -136,7 +159,7 @@ Nada disso sai do PC. No disco ficam só números e nomes de programas, sem tít
 - como você pinça e se o cursor passa do ponto, para ajustar o clique e a velocidade (`habit.json`);
 - quais dicas de gesto já foram aprendidas (`hints.json`).
 
-Tudo isso se desliga em **Ajustes**. Para esquecer, feche o airken e apague os arquivos em
+Tudo isso se desliga em **Recursos** e **Ajustes**. Para esquecer, feche o airken e apague os arquivos em
 `%LOCALAPPDATA%\airken`.
 
 ## Gravar uma sessão

@@ -108,6 +108,7 @@ class ButtonDown:
     x: float
     y: float
     button: Literal["left", "right"] = "left"
+    plain: bool = False  # exatamente ali, sem ímã: o começo de uma seleção de texto
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +190,7 @@ class RingMove:
 
     dx: float
     dy: float
+    turn: float = 0.0  # graus que a mão girou, + no sentido horário
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,7 +357,7 @@ class Option:
 class StageView:
     """O que a interface desenha por cima da tela. ``kind`` vazio = nada."""
 
-    kind: Literal["", "ring", "grid", "labels", "zone", "lens", "ask", "listen"] = ""
+    kind: Literal["", "ring", "grid", "labels", "zone", "lens", "ask", "listen", "dial"] = ""
     title: str = ""
     center: tuple[float, float] = (0.5, 0.5)  # tela normalizada
     options: tuple[Option, ...] = ()
@@ -364,6 +366,7 @@ class StageView:
     sticky: bool = False  # aberto sem ninguém segurar: escolhe-se clicando
     boxes: tuple[Target, ...] = ()  # cartões, etiquetas, encaixe ou recorte da lupa
     progress: float = 0.0
+    reading: str = ""  # valor do botão giratório, por extenso
 
 
 class TargetSource(Protocol):

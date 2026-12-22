@@ -15,11 +15,14 @@ from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
 from airken.big import BigGestures
+from airken.big.gaze import Gaze
 from airken.config import BigConfig, GestureConfig
 from airken.context import ContextMapper
+from airken.gestures.desk import Desk
 from airken.gestures.engine import GestureEngine
 from airken.gestures.habit import Habit
 from airken.gestures.poses import Poses
+from airken.gestures.support import Support
 from airken.gestures.training import TrainingSession, TrainingStatus
 from airken.hints import Hints
 from airken.session import SessionRecorder
@@ -55,6 +58,8 @@ BODY_MAX_AGE = 1.0  # s
 DICTATION_LABELS = {"Tocar/pausar": "Ditado", "Segure para tocar ou pausar": "Segure para ditar"}
 GLANCE = (45.0, 32.0)  # graus de rosto que cobrem a tela, na horizontal e na vertical
 GLANCE_FAR = 0.3
+TAPS = ("tap_index", "tap_middle", "tap_ring", "tap_pinky")
+LOOK_PAUSE, LOOK_WAIT = 0.35, 1.5  # s sem tecla para mudar o foco; s que o olhar espera por isso
 TYPING_PAUSE = 0.6  # s sem tecla nem mouse antes de aceitar a mão
 
 
@@ -119,6 +124,7 @@ class Pipeline:
         on_pose: Callable[[str], None] = lambda name: None,
         hints: Hints | None = None,
         habit: Habit | None = None,
+        on_look: Callable[[str], None] = lambda side: None,
     ) -> None:
         self._slot = slot
         self._make_tracker = make_tracker
@@ -139,6 +145,12 @@ class Pipeline:
         self._on_pose = on_pose
         self._hints = hints
         self._habit = habit
+        self._desk = Desk()
+        self._support = Support()
+        self._gaze = Gaze()
+        self._gaze_t = -math.inf
+        self._looked: tuple[str, float] = ("", 0.0)
+        self._on_look = on_look
         self._tune()
         self._stage_kind = ""
         self._captured = False
@@ -288,7 +300,8 @@ class Pipeline:
         started = time.perf_counter()
         if self._body is not None:
             self._body.submit(frame)
-        count = 2 if self._big_config.two_hands else 1
+        support = self._stage is not None and self._stage.config.support
+        count = 2 if self._big_config.two_hands or support else 1
         if count != self._asked_hands:  # só na mudança: cada pedido pode recriar o modelo
             self._asked_hands = count
             tracker.set_num_hands(count)
@@ -327,6 +340,9 @@ class Pipeline:
                 self._big.reset()
                 self._mapper.reset()
                 self._poses.reset()
+                self._desk.reset()
+                self._support.reset()
+                self._gaze.reset()
                 self._captured = False
                 self._desktop.release_all()
                 self._publish(**IDLE_VIEW)
@@ -337,8 +353,12 @@ class Pipeline:
                 if self._snapshot.state.mode is Mode.IDLE and (start := self._pointer()):
                     self._engine.start = start
                 if self._stage is not None:
-                    self._engine.can_flick = self._stage.can_flick
-                output = self._on_stage(self._in_context(advance()))
+                    held = self._support.pose in ("fist", "two")
+                    self._engine.can_flick = self._stage.can_flick and not held
+                output = advance()
+                if any(isinstance(c, ReleaseAll) for c in output.commands):
+                    self._support.reset()
+                output = self._on_stage(self._in_context(output))
                 for command in output.commands:
                     if not self._enabled:
                         break
@@ -408,17 +428,26 @@ class Pipeline:
     def _advance(self, hands: HandFrame) -> EngineOutput:
         """Gestos grandes têm preferência; sem eles, o quadro segue para o motor fino."""
         state = self._snapshot.state
+        body = self._body_for(hands)
+        self._look(hands.t, body, state)
         if state.mode in (Mode.IDLE, Mode.ARMING) and self._idle_seconds() < TYPING_PAUSE:
             # Mãos no teclado ou no mouse: quem está usando o PC de verdade tem a vez.
             self._engine.reset()
             self._big.update(HandFrame(hands.seq, hands.t, hands.aspect), None, Mode.IDLE, None)
+            self._desk.reset()
             return EngineOutput(EngineState())
-        body = self._body_for(hands)
+        stage = self._stage.config if self._stage is not None else None
+        if stage is not None and stage.desk and state.mode is Mode.IDLE:
+            if (finger := self._desk.update(hands)) >= 0:
+                self._on_pose(getattr(stage, TAPS[finger]))
+        support = self._support
+        support.update(hands, self._engine.hand if stage is not None and stage.support else None)
         self._hands_t, self._starved = hands.t, False
         # O cursor exibido difere do calculado depois de um clique corrigido pelo ímã.
         cursor = getattr(self._desktop, "cursor", None) or state.cursor
-        big = self._big.update(hands, body, state.mode, cursor)
-        self._publish(paused=big.paused, side=big.side, label=self._label(big.label))
+        big = self._big.update(hands, body, state.mode, cursor, support.hand)
+        label = self._label(big.label) or support.label
+        self._publish(paused=big.paused, side=big.side, label=label)
         if self._stage is not None:
             gesture = self._reach.update(hands) if self._stage.open else self._reach.forget()
             if gesture:
@@ -430,7 +459,12 @@ class Pipeline:
         if not (big.capture or big.paused or posing):
             self._captured = False
             output = self._engine.process(hands)
-            if self._habit is not None and self._habit.watch(
+            if support.busy or support.pose:
+                output = support.map(output, self._engine.travelled[1])
+                if support.back_to is not None:
+                    self._engine.jump(*support.back_to)
+                    support.back_to = None
+            elif self._habit is not None and self._habit.watch(
                 hands.t,
                 output.commands,
                 output.state,
@@ -454,6 +488,22 @@ class Pipeline:
         else:
             fine = EngineOutput(state)
         return EngineOutput(fine.state, (*fine.commands, *big.commands))
+
+    def _look(self, t: float, body: BodyFrame | None, state: EngineState) -> None:
+        """Com as mãos livres, o rosto escolhe a janela que recebe o teclado."""
+        if self._stage is None or not self._stage.config.gaze or state.mode is not Mode.IDLE:
+            self._gaze.reset()
+            self._looked = ("", 0.0)
+            return
+        if body is not None and body.t > self._gaze_t:
+            self._gaze_t = body.t
+            if side := self._gaze.update(body.t, body.face):
+                self._looked = (side, t)
+        side, since = self._looked
+        if side and self._idle_seconds() >= LOOK_PAUSE:  # nunca no meio de uma palavra
+            self._looked = ("", 0.0)
+            if t - since < LOOK_WAIT:
+                self._on_look(side)
 
     def _pose(self, hands: HandFrame, state: EngineState) -> bool:
         """Uma pose escolhida pela pessoa; vale só com o controle já ativo."""

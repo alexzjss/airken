@@ -18,6 +18,7 @@ from airken.gestures.features import HandFeatures, Latch
 from airken.gestures.pinch import PinchTracker, Press
 from airken.gestures.pointer import Motion, Pointer
 from airken.gestures.scroll import Scroller
+from airken.gestures.twist import Twist
 from airken.types import (
     ButtonDown,
     ButtonUp,
@@ -64,6 +65,7 @@ GRAB_MOVE_START = 0.006
 AFTER_CLICK, AFTER_CLICK_SECONDS = 0.008, 0.35
 # Polegar no médio: solto logo, é botão direito; segurado ou já levado para um lado, é o anel
 RING_SECONDS, RING_TRAVEL = 0.38, 0.018
+RING_TURN = 20.0  # graus; girar também abre sem esperar
 TAP_OPENS = 0.13  # palmas; num toque rápido o polegar mal se afasta do médio
 # Mira fina: o polegar encosta na lateral do indicador esticado, com a mão devagar. Nas gravações
 # reais isso acontece sozinho umas poucas vezes por minuto; devagar, custa quase nada.
@@ -238,6 +240,8 @@ class GestureEngine:
         self._hold_ref: _Vec | None = None  # mão quando o botão desceu / o punho fechou
         self._moved = self._beyond = False
         self._ring_at: _Vec | None = None  # mão quando o anel abriu
+        self._twist = Twist()
+        self._turned = 0.0  # giro da mão quando o polegar encostou no médio
         self._closest = 0.0  # menor distância polegar-médio neste toque
         self._ring_path: deque[tuple[float, _Vec]] = deque(maxlen=30)
         self._gate: tuple[_Vec, float] | None = None  # cursor preso: onde, até quando
@@ -348,6 +352,17 @@ class GestureEngine:
     def _is_fine(self, t: float) -> bool:
         return self._fine.state or t - self._fine_t < FINE_LINGER
 
+    @property
+    def hand(self) -> tuple[float, float, float] | None:
+        """Centro da mão que controla, em alturas de imagem, e quantas alturas há num metro."""
+        return (*self._last, self._scale) if self._active and self._last is not None else None
+
+    @property
+    def travelled(self) -> tuple[float, float]:
+        """Posição filtrada da mão, em metros, de uma origem qualquer."""
+        x, y = self._motion.pos
+        return float(x), float(y)
+
     def _xy(self) -> tuple[float, float]:
         x, y = self._pointer.xy
         return float(x), float(y)
@@ -425,6 +440,7 @@ class GestureEngine:
             self._last = (f.anchor[0] * self._aspect, f.anchor[1])
         # A escala oscila com a pose; suavizada, não vira velocidade falsa.
         self._scale += 0.2 * (f.scale - self._scale)
+        self._twist.update(hand, self._t)
         step = np.zeros(2) if still else np.array(self._step_of(f))
         if still:
             self._jump_t = self._t
@@ -600,6 +616,7 @@ class GestureEngine:
             self._press = Press(f.pinch_middle, self._middle.peak)
             self._press_t = t
             self._ring_at = None
+            self._turned = self._twist.angle
             self._closest = f.pinch_middle
         elif self._scrolling.update(
             t, ft.is_scroll(f, held=False), SCROLL_FAST_SECONDS if fast else None
@@ -829,15 +846,17 @@ class GestureEngine:
         self._release_t = t
         held = t - self._press_t
         self._progress = min(held / RING_SECONDS, 1.0)
+        turn = self._twist.angle - self._turned
+        far = _dist(self._motion.pos, self._hold_ref) >= RING_TRAVEL
         if opened:
-            out.append(RingMove(*self._ring_moved(t)))
-        elif held >= RING_SECONDS or _dist(self._motion.pos, self._hold_ref) >= RING_TRAVEL:
+            out.append(RingMove(*self._ring_moved(t), turn))
+        elif held >= RING_SECONDS or far or abs(turn) >= RING_TURN:
             # Quem já sabe para onde vai não espera: o percurso feito até aqui conta
             self._ring_at = self._hold_ref
             if held >= RING_SECONDS:
                 self._ring_at = self._motion.pos
             out.append(RingStart(*self._xy()))
-            out.append(RingMove(*self._ring_moved(t)))
+            out.append(RingMove(*self._ring_moved(t), turn))
 
     def _ring_moved(self, t: float) -> tuple[float, float]:
         pos = self._motion.pos

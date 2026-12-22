@@ -204,6 +204,25 @@ class WindowsSystem:
             log.warning("Volume indisponível", exc_info=True)
             return False
 
+    def volume(self) -> float | None:
+        try:
+            return float(_endpoint_volume(self._comtypes).GetMasterVolumeLevelScalar())
+        except Exception:
+            log.debug("Volume indisponível", exc_info=True)
+            return None
+
+    # --- brilho ---
+
+    def brightness(self, area: Rect) -> float | None:
+        from airken.desktop import _light
+
+        return _light.read(area)
+
+    def set_brightness(self, area: Rect, value: float) -> bool:
+        from airken.desktop import _light
+
+        return _light.write(area, value)
+
 
 def _endpoint_volume(comtypes):
     """IAudioEndpointVolume da saída padrão, sem depender de outra biblioteca."""
@@ -222,6 +241,8 @@ def _endpoint_volume(comtypes):
             COMMETHOD(
                 [], HRESULT, "SetMasterVolumeLevelScalar", (["in"], c_float), (["in"], c_void_p)
             ),
+            COMMETHOD([], HRESULT, "GetMasterVolumeLevel", (["out"], POINTER(c_float))),
+            COMMETHOD([], HRESULT, "GetMasterVolumeLevelScalar", (["out"], POINTER(c_float))),
         ]
 
     class Device(IUnknown):

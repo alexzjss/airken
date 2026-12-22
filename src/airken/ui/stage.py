@@ -108,6 +108,8 @@ class StageWindow(QWidget):
                 self._ask(painter, view)
             case "listen":
                 self._listen(painter, view)
+            case "dial":
+                self._dial(painter, view)
 
     def _at(self, x: float, y: float) -> QPointF:
         return QPointF(x * self.width(), y * self.height())
@@ -307,6 +309,26 @@ class StageWindow(QWidget):
         line = QRectF(card.left() + 72, card.top() + 13, 290, 26)
         self._text(painter, line, view.title, 18, theme.TEXT, left=True)
         self._text(painter, line.translated(0, 26), hint, 13, theme.MUTED, left=True)
+
+    def _dial(self, painter: QPainter, view: StageView) -> None:
+        center = self._at(*view.center)
+        radius = 0.115 * self.height()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.color(theme.BG, 218))
+        painter.drawEllipse(center, radius + 14, radius + 14)
+        holo.dial(painter, center, radius, view.progress, view.reading, view.title)
+        # Os outros botões, embaixo: levar a mão ao lado troca
+        gap, y = radius * 0.42, center.y() + radius + 40
+        row = QRectF(0, 0, gap * len(view.options) + 16, 40)
+        row.moveCenter(QPointF(center.x(), y))
+        holo.glass(painter, row, radius=20, alpha=236)
+        for index, option in enumerate(view.options):
+            x = center.x() + (index - (len(view.options) - 1) / 2) * gap
+            on = index == view.selected
+            if on:
+                holo.glow(painter, QPointF(x, y), 20, theme.ACCENT, 110)
+            icons.paint(painter, option.glyph, QRectF(x - 10, y - 10, 20, 20),
+                        theme.ACCENT if on else theme.MUTED)  # fmt: skip
 
     def _pill(self, painter: QPainter, text: str) -> None:
         width = QFontMetrics(theme.font(16)).horizontalAdvance(text) + 56

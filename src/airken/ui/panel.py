@@ -77,10 +77,26 @@ GUIDE = (
             ("Para cima e solte logo", "Volta para a janela anterior"),
             ("Para cima e espere", "Mostra as janelas abertas"),
             ("Para baixo", "Ações: copiar, colar, botões numerados, arranjos, volume"),
-            ("Para a esquerda", "Falar um comando, com a voz ligada em Ajustes"),
+            ("Para a esquerda", "Falar um comando, com a voz ligada em Recursos"),
             ("Solte no meio", "O anel fica aberto para escolher com calma"),
+            ("Gire a mão, como num botão", "Volume. Leve a mão ao lado: brilho, zoom, tempo"),
             ("Fechar a mão ou puxá-la para si", "Cancela"),
             ("Pinça segurada numa pergunta", "Aprova enviar, apagar ou comprar"),
+        ),
+    ),
+    (
+        "Duas mãos: uma segura, a outra age",
+        (
+            ("Apoio aberto + pinça da outra", "Move a janela, de qualquer ponto dela"),
+            ("Apoio aberto que se fecha", "A outra mão seleciona texto, sem pinçar"),
+            ("Apoio com dois dedos", "Subir e descer a outra mão dá zoom"),
+        ),
+    ),
+    (
+        "Junto do teclado",
+        (
+            ("Dois toques do polegar num dedo", "Um atalho por dedo, sem erguer a palma"),
+            ("Virar o rosto para outra janela", "O teclado passa para ela"),
         ),
     ),
     (
@@ -140,6 +156,13 @@ SHORTCUTS = (
     ("glance", "stage", "Começar onde olho", "Teste: o cursor nasce do lado do rosto"),
 )
 
+LIMBS = (
+    ("dial", "stage", "Botão giratório", "Com o anel aberto, gire a mão: volume, brilho, zoom"),
+    ("support", "stage", "Mão de apoio", "A outra mão parada muda o que esta faz"),
+    ("gaze", "stage", "Olhar escolhe a janela", "Virar o rosto leva o teclado para lá"),
+    ("desk", "stage", "Atalhos na mesa", "Dois toques do polegar, com a mão apoiada"),
+)
+
 SCREEN = (
     ("beacon", "stage", "Sinal no alto", "Um ponto: vendo a mão, pausado ou ouvindo"),
     ("trail", "stage", "Rastro", "Uma linha curta segue os movimentos rápidos"),
@@ -154,11 +177,20 @@ POSES = (
     ("three", "Três dedos, sem o mínimo"),
     ("pinky", "Só o mínimo esticado"),
 )
+# (campo de config.stage, dedo)
+TAPS = (
+    ("tap_index", "No indicador"),
+    ("tap_middle", "No médio"),
+    ("tap_ring", "No anelar"),
+    ("tap_pinky", "No mínimo"),
+)
 POSE_ACTIONS = (
     ("Nada", ""),
     ("Falar", "do:listen"),
     ("Mostrar janelas", "do:windows"),
     ("Numerar botões", "do:labels"),
+    ("Mostrar o painel rápido", "do:panel"),
+    ("Janela anterior", "do:last-window"),
     ("Tocar ou pausar", "act:play_pause"),
     ("Sem som", "key:mute"),
     ("Capturar a tela", "key:win+shift+s"),
@@ -487,6 +519,7 @@ class ControlPanel(QMainWindow):
         tabs.setFixedWidth(300)
         tabs.setAccessibleName("Guia de gestos e ajustes")
         tabs.addTab(self._scroll(self._build_guide()), "&Gestos")
+        tabs.addTab(self._scroll(self._build_features()), "&Recursos")
         tabs.addTab(self._scroll(self._build_settings()), "&Ajustes")
         self.tabs = tabs
         return tabs
@@ -525,30 +558,50 @@ class ControlPanel(QMainWindow):
         column.addStretch(1)
         return page
 
-    def _build_settings(self) -> QWidget:
+    @staticmethod
+    def _page() -> tuple[QWidget, QVBoxLayout]:
         page = QWidget()
         column = QVBoxLayout(page)
         column.setContentsMargins(14, 14, 14, 14)
         column.setSpacing(4)
+        return page, column
 
-        def combo(title: str, items) -> QComboBox:
-            box = QComboBox()
-            for text, data in items:
-                box.addItem(text, data)
-            box.setAccessibleName(title)
-            column.addWidget(_label(title))
-            column.addWidget(box)
-            column.addSpacing(10)
-            return box
-
-        self.sliders: dict[str, QSlider] = {}
-        self.slider_values: dict[str, QLabel] = {}
-        for spec in SLIDERS:
-            self._add_slider(column, spec)
-
-        header = _label("COMANDOS GRANDES", "section")
+    @staticmethod
+    def _heading(column: QVBoxLayout, text: str) -> None:
+        header = _label(text, "section")
         header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
         column.addWidget(header)
+
+    @staticmethod
+    def _combo(column: QVBoxLayout, title: str, items) -> QComboBox:
+        box = QComboBox()
+        for text, data in items:
+            box.addItem(text, data)
+        box.setAccessibleName(title)
+        column.addWidget(_label(title))
+        column.addWidget(box)
+        column.addSpacing(10)
+        return box
+
+    def _add_switches(self, column: QVBoxLayout, heading: str, group) -> None:
+        self._heading(column, heading)
+        for name, section, title, help_text in group:
+            switch = OptionSwitch(title, help_text)
+            switch.clicked.connect(
+                lambda checked, n=name, s=section: self._on_shortcut(s, n, checked)
+            )
+            column.addWidget(switch)
+            self.shortcut_switches[name] = switch
+        column.addSpacing(12)
+
+    def _build_features(self) -> QWidget:
+        """O que o airken sabe fazer, para ligar e desligar."""
+        page, column = self._page()
+        self.shortcut_switches: dict[str, OptionSwitch] = {}
+        self._add_switches(column, "ATALHOS", SHORTCUTS)
+        self._add_switches(column, "CORPO", LIMBS)
+
+        self._heading(column, "COMANDOS GRANDES")
         self.big_switches: dict[str, OptionSwitch] = {}
         for name, title, help_text in BIG:
             switch = OptionSwitch(title, help_text)
@@ -557,31 +610,16 @@ class ControlPanel(QMainWindow):
             self.big_switches[name] = switch
         column.addSpacing(12)
 
-        self.shortcut_switches: dict[str, OptionSwitch] = {}
-        for heading, group in (("ATALHOS", SHORTCUTS), ("NA TELA", SCREEN)):
-            header = _label(heading, "section")
-            header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
-            column.addWidget(header)
-            for name, section, title, help_text in group:
-                switch = OptionSwitch(title, help_text)
-                switch.clicked.connect(
-                    lambda checked, n=name, s=section: self._on_shortcut(s, n, checked)
-                )
-                column.addWidget(switch)
-                self.shortcut_switches[name] = switch
-            column.addSpacing(12)
-
-        header = _label("SEUS GESTOS", "section")
-        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
-        column.addWidget(header)
         self.pose_combos: dict[str, QComboBox] = {}
-        for name, title in POSES:
-            self.pose_combos[name] = combo(title, POSE_ACTIONS)
-        column.addSpacing(2)
+        for heading, group in (("DOIS TOQUES DO POLEGAR", TAPS), ("SUAS POSES", POSES)):
+            self._heading(column, heading)
+            for name, title in group:
+                box = self._combo(column, title, POSE_ACTIONS)
+                box.currentIndexChanged.connect(lambda _, n=name: self._on_pose(n))
+                self.pose_combos[name] = box
+            column.addSpacing(2)
 
-        header = _label("VOZ", "section")
-        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
-        column.addWidget(header)
+        self._heading(column, "VOZ")
         self.voice_switch = OptionSwitch("Comandos falados", "Usa o Flyboard e o microfone do PC")
         self.voice_switch.clicked.connect(self._on_voice)
         column.addWidget(self.voice_switch)
@@ -592,11 +630,19 @@ class ControlPanel(QMainWindow):
         self.voice_folder = QPushButton("Escolher a pasta do Flyboard")
         self.voice_folder.clicked.connect(self._choose_flyboard)
         column.addWidget(self.voice_folder)
-        column.addSpacing(12)
+        column.addStretch(1)
+        return page
 
-        header = _label("NO DIA A DIA", "section")
-        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
-        column.addWidget(header)
+    def _build_settings(self) -> QWidget:
+        page, column = self._page()
+        self.sliders: dict[str, QSlider] = {}
+        self.slider_values: dict[str, QLabel] = {}
+        for spec in SLIDERS:
+            self._add_slider(column, spec)
+
+        self._add_switches(column, "NA TELA", SCREEN)
+
+        self._heading(column, "NO DIA A DIA")
         self.daily_switches: dict[str, OptionSwitch] = {}
         for name, title, help_text in DAILY:
             switch = OptionSwitch(title, help_text)
@@ -610,17 +656,16 @@ class ControlPanel(QMainWindow):
         column.addWidget(self.forget_button)
         column.addSpacing(12)
 
-        self.hand_combo = combo(
+        self.hand_combo = self._combo(
+            column,
             "Mão de controle",
             (("Qualquer uma", "any"), ("Direita", "right"), ("Esquerda", "left")),
         )
-        self.monitor_combo = combo("Monitor controlado", self._monitors())
+        self.monitor_combo = self._combo(column, "Monitor controlado", self._monitors())
         self.defaults_button = QPushButton("Restaurar pa&drões")
         self.defaults_button.clicked.connect(self._restore_defaults)
         column.addWidget(self.defaults_button)
-        note = _label(
-            "Volta os controles e os comandos grandes. Seu treino é mantido.", "muted", wrap=True
-        )
+        note = _label("Volta os ajustes e os recursos. Seu treino é mantido.", "muted", wrap=True)
         note.setStyleSheet("font-size: 11px;")
         column.addWidget(note)
         column.addStretch(1)
@@ -628,8 +673,6 @@ class ControlPanel(QMainWindow):
         app = QGuiApplication.instance()
         app.screenAdded.connect(self._refresh_monitors)
         app.screenRemoved.connect(self._refresh_monitors)
-        for name, box in self.pose_combos.items():
-            box.currentIndexChanged.connect(lambda _, n=name: self._on_pose(n))
         self.hand_combo.currentIndexChanged.connect(self._on_hand)
         self.monitor_combo.currentIndexChanged.connect(self._on_monitor)
         return page
@@ -711,7 +754,7 @@ class ControlPanel(QMainWindow):
             self.slider_values[name].setText(text(control.value() / scale))
         for name, switch in self.big_switches.items():
             switch.setChecked(getattr(self.config.big, name))
-        for name, section, *_ in (*SHORTCUTS, *SCREEN):
+        for name, section, *_ in (*SHORTCUTS, *LIMBS, *SCREEN):
             value = getattr(getattr(self.config, section), name)
             self.shortcut_switches[name].setChecked(value)
         self.voice_switch.setChecked(self.config.voice.enabled)
@@ -780,7 +823,7 @@ class ControlPanel(QMainWindow):
         for name, _, _ in BIG:
             setattr(self.config.big, name, getattr(BigConfig(), name))
         defaults["stage"] = StageConfig()
-        for name, section, *_ in (*SHORTCUTS, *SCREEN):
+        for name, section, *_ in (*SHORTCUTS, *LIMBS, *SCREEN):
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         self.reload_config()
         self._changed()

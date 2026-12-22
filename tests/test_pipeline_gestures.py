@@ -2,18 +2,23 @@
 
 import pytest
 
-from airken.config import BigConfig, GestureConfig
+from airken.config import BigConfig, GestureConfig, StageConfig
+from airken.desktop.shell import NullShell
 from airken.pipeline import Pipeline
+from airken.stage import Stage
 from airken.types import (
     Action,
+    BodyFrame,
     ButtonDown,
+    Face,
     GrabStart,
+    HandFrame,
     MoveTo,
     ReleaseAll,
     ScrollStart,
     Shortcut,
 )
-from gesture_hands import FIST, LOOSE, OPEN, TWO, Sim
+from gesture_hands import FIST, LOOSE, LOOSE_TAP, OPEN, TWO, Sim, View, joints, render
 
 
 class Recorder:
@@ -97,3 +102,85 @@ def test_girar_apontando_nao_salta(sim):
     sim.turn(aspect=1 / sim.view.aspect)
     sim.hold(0.3)
     assert cursor(sim) == pytest.approx(before, abs=0.02)
+
+
+# --- com o palco: mão de apoio e olhar ---
+
+
+class Watched:
+    def __init__(self):
+        self.now = None
+
+    def latest(self):
+        return self.now
+
+
+def staged(**config):
+    body, looked, idle = Watched(), [], [9.0]
+    stage = Stage(NullShell(), None, StageConfig(**config))
+    pipe = Pipeline(
+        None,
+        None,
+        Recorder(),
+        GestureConfig(),
+        big=BigConfig(),
+        body=body,
+        stage=stage,
+        idle_seconds=lambda: idle[0],
+        on_look=looked.append,
+    )
+    return pipe, body, looked, idle
+
+
+def test_mao_de_apoio_aberta_move_a_janela_e_nao_pausa_a_musica():
+    pipe, *_ = staged()
+    sim, commands = Sim(), []
+
+    def run(pose, to, secs, helper):
+        frames, start, before = round(secs * 30), sim.at, sim.pose
+        for i in range(1, frames + 1):
+            u = i / frames
+            at = [a + (b - a) * u for a, b in zip(start, to, strict=True)]
+            hands = [sim.hand(before, at, pose, u)]
+            if helper:
+                view = View(side="left")
+                hands.append(render(joints(OPEN), sim.anchor((-0.25, 0)), view))
+            sim.t += 1 / 30
+            output = pipe._advance(HandFrame(0, sim.t, 16 / 9, tuple(hands)))
+            pipe._publish(state=output.state)
+            commands.extend(output.commands)
+        sim.pose, sim.at = pose, to
+
+    run(OPEN, (0.1, 0.0), 0.9, False)
+    run(LOOSE, (0.1, 0.0), 0.3, False)
+    run(LOOSE, (0.1, 0.0), 2.0, True)  # a palma de apoio parada não é "tocar ou pausar"
+    assert pipe.snapshot().label == "Mover janela"
+    run(LOOSE_TAP, (0.1, 0.0), 0.12, True)
+    run(LOOSE_TAP, (0.18, 0.0), 0.5, True)
+    names = {type(c).__name__ for c in commands}
+    assert {"GrabStart", "GrabMove"} <= names
+    assert not names & {"ButtonDown", "Shortcut"}
+
+
+def test_olhar_espera_a_pessoa_parar_de_digitar():
+    pipe, body, looked, idle = staged()
+
+    def look(yaw, start, secs):
+        for i in range(round(secs * 10)):
+            t = start + i / 10
+            body.now = BodyFrame(t, 16 / 9, Face(yaw, 0, 0, 0.5, 0.4, 0.2))
+            pipe._advance(HandFrame(0, t, 16 / 9))
+        return start + secs
+
+    idle[0] = 0.1
+    t = look(0, 10.0, 1.0)
+    t = look(15, t, 0.8)
+    assert looked == []
+    idle[0] = 0.5
+    t = look(15, t, 0.2)
+    assert looked == ["right"]
+    idle[0] = 0.1  # digitou por muito tempo depois de virar: o olhar já não vale
+    t = look(0, t, 3.0)
+    idle[0] = 9.0
+    look(0, t, 0.5)
+    assert looked == ["right"]

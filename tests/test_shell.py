@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import replace
 
@@ -35,6 +36,7 @@ class System:
         ]
         self.screens = [MAIN, LEFT]
         self.front, self.under = 10, 20
+        self.light = 0.5
         self.sent, self.launched, self.placed, self.active, self.closed = [], [], [], [], []
 
     def windows(self):
@@ -73,6 +75,17 @@ class System:
 
     def set_volume(self, percent):
         self.sent.append(percent)
+        return True
+
+    def volume(self):
+        return 0.3
+
+    def brightness(self, area):
+        assert area == MAIN.rect
+        return self.light
+
+    def set_brightness(self, area, value):
+        self.light = value
         return True
 
     def close(self):
@@ -312,3 +325,52 @@ def test_wide_source_answers_in_the_background():
     wait(lambda: len(source.latest().targets) == 3)
     source.close()
     assert reader.closed.is_set()
+
+
+def test_levels_are_read_and_only_the_last_value_is_written(rig):
+    shell, system = rig
+    assert shell.level("volume") is None
+    shell.ask_levels()
+    done(shell)
+    assert shell.level("volume") == 0.3 and shell.level("brightness") == 0.5
+    gate = threading.Event()
+    shell._jobs.put(lambda _: gate.wait(5))
+    for value in (0.4, 0.5, 0.6):
+        shell.set_level("volume", value)
+        shell.set_level("brightness", value)
+    assert shell.level("volume") == 0.6
+    gate.set()
+    done(shell)
+    assert system.sent == [60] and system.light == 0.6
+
+
+def test_looking_aside_focuses_the_window_there_only_side_by_side(rig):
+    shell, system = rig
+    system.open = [
+        AppWindow(window(10, frame=(0, 0, 960, 1040)), "Word", WORD),
+        AppWindow(window(20, frame=(960, 0, 1920, 1040)), "Zen", ZEN),
+        AppWindow(window(30, frame=(-2000, 0, -900, 900)), "Spotify", MUSIC),
+    ]
+    shell.run("look:left")
+    done(shell)
+    assert system.active == []  # já está nela
+    shell.run("look:right")
+    done(shell)
+    assert system.active == [20]
+    # A de trás ocupa a tela inteira: trazê-la taparia a que se lê
+    system.open[1] = AppWindow(maximized(hwnd=20), "Zen", ZEN)
+    shell.run("look:right")
+    done(shell)
+    assert system.active == [20]
+    system.front = 30
+    shell.run("look:screen")
+    done(shell)
+    assert system.active == [20, 10]
+
+
+def test_last_window_skips_minimized_ones(rig):
+    shell, system = rig
+    system.open.insert(1, AppWindow(window(15, minimized=True), "Nada", MUSIC))
+    shell.run("do:last-window")
+    done(shell)
+    assert system.active == [20]

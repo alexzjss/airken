@@ -9,6 +9,7 @@ from airken.gestures.poses import HOLD, POSES, Poses
 from airken.stage import Stage, cards, hop
 from airken.stage.reach import Reach
 from airken.types import (
+    Action,
     ButtonDown,
     ButtonUp,
     Context,
@@ -25,8 +26,10 @@ from airken.types import (
     RingEnd,
     RingMove,
     RingStart,
+    Shortcut,
     Target,
     TargetSet,
+    Zoom,
 )
 from airken.zones import zone_at
 from gesture_hands import OPEN, POINT, TWO, Pose, View, joints, render
@@ -51,6 +54,15 @@ class Shell:
 
     def run(self, option_id):
         self.ran.append(option_id)
+
+    def ask_levels(self):
+        self.asked = True
+
+    def level(self, name):
+        return {"volume": 0.4}.get(name)
+
+    def set_level(self, name, value):
+        self.ran.append((name, round(value, 2)))
 
 
 class Screen:
@@ -415,3 +427,48 @@ def test_what_opens_while_control_was_off_still_gets_its_time():
     answers = asked(rig)
     rig.do(after=600)
     assert answers == [] and rig.view.kind == "ask"
+
+
+def test_turning_the_hand_changes_the_volume_from_where_it_was():
+    rig = Rig()
+    rig.do(RingStart(0.5, 0.5), RingMove(0, 0, 8))
+    assert rig.view.kind == "ring"
+    rig.do(RingMove(0.004, 0, 22))
+    assert rig.view.kind == "dial" and rig.view.title == "Volume"
+    rig.do(RingMove(0.004, 0, 22))
+    assert rig.shell.ran == [] and rig.view.reading == "40%"
+    rig.do(RingMove(0.004, 0, 52))
+    assert rig.shell.ran == [("volume", 0.61)] and rig.view.reading == "61%"
+    rig.do(RingMove(0.004, 0, 200))
+    rig.do(RingMove(0.004, 0, 180))  # passou do fim: voltar responde na hora
+    assert rig.view.reading == "86%"
+    assert rig.do(RingEnd(0.004, 0)) == [] and rig.view.kind == ""
+
+
+def test_moving_aside_switches_the_knob_and_steps_reach_windows():
+    rig = Rig()
+    rig.do(RingStart(0.5, 0.5), RingMove(0, 0, -21))
+    rig.do(RingMove(0.045, 0, -21))
+    assert rig.view.title == "Brilho" and rig.view.reading == "–"
+    rig.do(RingMove(0.09, 0, -21))
+    assert rig.view.title == "Zoom"
+    assert rig.do(RingMove(0.09, 0, 8)) == [Zoom(2.0)]
+    assert rig.do(RingMove(0.09, 0, -6)) == [Zoom(-1.0)]
+    rig.do(RingMove(0.135, 0, -6))
+    assert rig.view.title == "Tempo"
+    out = rig.do(RingMove(0.135, 0, -31), after=0.2)
+    out += rig.do(RingMove(0.135, 0, -31), after=0.2)
+    assert out == [Shortcut(Action.SEEK_BACK)] * 2
+    rig.stage.gesture("pull")
+    assert rig.view.kind == "dial"
+    rig.do(ReleaseAll())
+    assert rig.view.kind == ""
+
+
+def test_a_hand_already_choosing_does_not_open_the_dial():
+    rig = Rig()
+    rig.do(RingStart(0.5, 0.5), RingMove(0.04, 0, 30))
+    assert rig.view.kind == "ring"
+    off = Rig(dial=False)
+    off.do(RingStart(0.5, 0.5), RingMove(0, 0, 40))
+    assert off.view.kind == "ring"
