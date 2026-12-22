@@ -10,7 +10,8 @@ readme = "README.md"
 requires-python = ">=3.11,<3.15"
 dependencies = [
   "mediapipe>=1.5,<2",
-  "aiortc>=1.18,<2",
+  "aiortc>=1.18,<1.19",  # capture usa a fila interna do aiortc
+  "ifaddr>=0.2",
   "aiohttp>=3.14,<4",
   "cryptography>=50",
   "numpy>=2",
@@ -30,6 +31,7 @@ packages = ["src/airken"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 markers = ["windows: exige um desktop Windows real"]
 
 [tool.ruff]

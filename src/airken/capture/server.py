@@ -1,0 +1,341 @@
+"""Servidor HTTPS da página do celular e da sinalização, numa thread própria."""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+import hmac
+import logging
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+from aiohttp import web
+
+from airken.capture import cert, net
+from airken.capture.receiver import Converter, PhoneSession
+from airken.config import CaptureConfig
+from airken.types import CaptureStatus, FrameSlot
+
+log = logging.getLogger(__name__)
+
+WEB_DIR = Path(__file__).parent / "web"
+PAGES = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/style.css": ("style.css", "text/css"),
+}
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "media-src 'self' blob: mediastream:; img-src data:; base-uri 'none'; "
+        "form-action 'none'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "Permissions-Policy": "camera=(self), microphone=()",
+}
+MAX_BODY = 64 * 1024
+PORT_ATTEMPTS = 10
+STALL_SECONDS = 2.0
+CONNECT_SECONDS = 15.0  # sem imagem por tanto tempo, a conexão é descartada
+ANSWER_SECONDS = 10.0
+
+WAITING = "Aguardando o celular. Leia o QR code."
+
+
+class CaptureServer:
+    """``on_status`` é chamado pela thread da captura; não pode bloquear."""
+
+    def __init__(
+        self,
+        config: CaptureConfig,
+        slot: FrameSlot,
+        on_status: Callable[[CaptureStatus], None],
+    ) -> None:
+        self._config = config
+        self._slot = slot
+        self._on_status = on_status
+        self._token = secrets.token_urlsafe(24)
+        self._status = CaptureStatus()
+        self._lock = threading.RLock()
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stopping: asyncio.Event | None = None
+        self._ready = threading.Event()
+        self._session: PhoneSession | None = None
+        # Criados a cada execução, já dentro do loop.
+        self._converter: Converter
+        self._offer_lock: asyncio.Lock
+
+    @property
+    def status(self) -> CaptureStatus:
+        return self._status
+
+    @property
+    def url(self) -> str:
+        return self._status.url
+
+    def start(self) -> None:
+        """Retorna quando já está escutando (ou falhou: veja ``status``)."""
+        if threading.current_thread() is self._thread:
+            return
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return
+            self._ready.clear()
+            self._thread = threading.Thread(target=self._run, name="airken-capture", daemon=True)
+            self._thread.start()
+            self._ready.wait(timeout=15)
+
+    def stop(self) -> None:
+        # Chamado de dentro do on_status: só sinaliza, para não esperar por si mesmo.
+        if threading.current_thread() is self._thread:
+            self._signal_stop()
+            return
+        with self._lock:
+            if self._thread is None:
+                return
+            self._signal_stop()
+            self._thread.join(timeout=10)
+            if self._thread.is_alive():
+                log.error("A thread de captura não encerrou a tempo")
+                return
+            self._thread = None
+            self._status = CaptureStatus()
+
+    def _signal_stop(self) -> None:
+        loop, stopping = self._loop, self._stopping
+        if loop and stopping:
+            try:
+                loop.call_soon_threadsafe(stopping.set)
+            except RuntimeError:  # o loop já fechou
+                pass
+
+    # --- thread da captura ---
+
+    def _run(self) -> None:
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(self._serve())
+        except Exception as exc:
+            log.exception("Falha no servidor de captura")
+            self._publish(CaptureStatus(phase="error", message=f"Falha na captura: {exc}"))
+        finally:
+            self._loop = self._stopping = None
+            try:
+                # O ICE pode deixar tarefas órfãs de conexões fechadas no meio do aperto de mão.
+                orphans = asyncio.all_tasks(loop)
+                for task in orphans:
+                    task.cancel()
+                if orphans:
+                    loop.run_until_complete(asyncio.wait(orphans, timeout=2))
+                loop.run_until_complete(loop.shutdown_asyncgens())
+                loop.run_until_complete(loop.shutdown_default_executor())
+            finally:
+                loop.close()
+                self._ready.set()
+
+    def _publish(self, status: CaptureStatus) -> None:
+        if status == self._status:
+            return
+        self._status = status
+        try:
+            self._on_status(status)
+        except Exception:
+            log.exception("on_status falhou")
+
+    def _update(self, **changes) -> None:
+        self._publish(replace(self._status, **changes))
+
+    async def _serve(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._stopping = asyncio.Event()
+        self._status = CaptureStatus()
+        self._publish(CaptureStatus(phase="starting", message="Iniciando a captura..."))
+
+        ips = net.lan_ips()
+        host = self._config.host or (ips[0] if ips else "")
+        if not host:
+            self._publish(
+                CaptureStatus(
+                    phase="error",
+                    message="Nenhuma rede local encontrada. Conecte o PC ao Wi-Fi ou cabo.",
+                )
+            )
+            return
+
+        context = cert.server_context([host], ips)
+        runner = web.AppRunner(self._application(), access_log=None, shutdown_timeout=1)
+        await runner.setup()
+        converter = Converter(self._slot)
+        self._converter = converter
+        self._offer_lock = asyncio.Lock()
+        monitor = None
+        try:
+            port = await self._listen(runner, context)
+            if port is None:
+                return
+            url = f"https://{host}:{port}/#{self._token}"
+            self._publish(CaptureStatus(phase="waiting", url=url, message=WAITING))
+            monitor = asyncio.ensure_future(self._monitor())
+            self._ready.set()
+            await self._stopping.wait()
+        finally:
+            if monitor:
+                monitor.cancel()
+            await self._drop_session()
+            await runner.cleanup()
+            converter.close()
+
+    async def _listen(self, runner: web.AppRunner, context) -> int | None:
+        first = self._config.port
+        ports = [0] if first == 0 else range(first, min(first + PORT_ATTEMPTS, 65536))
+        error: OSError | None = None
+        for port in ports:
+            site = web.TCPSite(runner, "0.0.0.0", port, ssl_context=context)
+            try:
+                await site.start()
+            except OSError as exc:
+                error = exc
+                await site.stop()
+                continue
+            return runner.addresses[-1][1]
+        busy = error is None or error.errno in (errno.EADDRINUSE, errno.EACCES, 10013, 10048)
+        reason = f"portas a partir de {first} ocupadas" if busy else str(error)
+        self._publish(
+            CaptureStatus(phase="error", message=f"Não foi possível abrir o servidor: {reason}.")
+        )
+        return None
+
+    async def _monitor(self) -> None:
+        mark, frames, session = time.perf_counter(), 0, None
+        while True:
+            await asyncio.sleep(0.2)
+            now = time.perf_counter()
+            current = self._session
+            if current is not session:
+                mark, frames, session = now, current.frames if current else 0, current
+            if current is None:
+                continue
+            silence = now - (current.last_frame or current.created)
+            dead = current.pc.connectionState in ("failed", "closed")
+            if dead or silence > CONNECT_SECONDS:
+                message = WAITING
+                if not current.frames:
+                    message = (
+                        "O vídeo não chegou. Confira se o celular está na mesma rede "
+                        "e se o firewall do Windows liberou o airken."
+                    )
+                async with self._offer_lock:
+                    if self._session is current:
+                        await self._drop_session()
+                        self._waiting(message)
+                continue
+            if not current.frames:
+                continue
+            if silence > STALL_SECONDS:
+                if self._status.phase == "streaming":
+                    self._waiting("Sem imagem do celular. Mantenha a página aberta.")
+                mark, frames = now, current.frames
+            elif self._status.phase != "streaming":
+                self._streaming(current, 0.0)
+                mark, frames = now, current.frames
+            elif now - mark >= 1.0:
+                self._streaming(current, round((current.frames - frames) / (now - mark), 1))
+                mark, frames = now, current.frames
+
+    def _waiting(self, message: str) -> None:
+        self._update(phase="waiting", message=message, width=0, height=0, fps=0.0)
+
+    def _streaming(self, session: PhoneSession, fps: float) -> None:
+        self._update(
+            phase="streaming",
+            message="Recebendo vídeo do celular.",
+            width=session.width,
+            height=session.height,
+            fps=fps,
+        )
+
+    async def _drop_session(self) -> None:
+        session, self._session = self._session, None
+        if session:
+            await session.close()
+
+    # --- HTTP ---
+
+    def _application(self) -> web.Application:
+        app = web.Application(client_max_size=MAX_BODY)
+
+        async def add_headers(request: web.Request, response: web.StreamResponse) -> None:
+            response.headers.update(SECURITY_HEADERS)
+            response.headers["Server"] = "airken"
+
+        app.on_response_prepare.append(add_headers)
+        for path in PAGES:
+            app.router.add_get(path, self._page)
+        app.router.add_get("/api/config", self._get_config)
+        app.router.add_get("/api/status", self._get_status)
+        app.router.add_post("/api/offer", self._post_offer)
+        return app
+
+    def _authorize(self, request: web.Request) -> None:
+        given = request.headers.get("X-Airken-Token", "")
+        if not hmac.compare_digest(given.encode("utf-8", "replace"), self._token.encode()):
+            raise web.HTTPForbidden(text="token inválido")
+
+    async def _page(self, request: web.Request) -> web.Response:
+        name, content_type = PAGES[request.path]
+        return web.Response(
+            body=(WEB_DIR / name).read_bytes(), content_type=content_type, charset="utf-8"
+        )
+
+    async def _get_config(self, request: web.Request) -> web.Response:
+        self._authorize(request)
+        config = self._config
+        return web.json_response(
+            {"width": config.width, "height": config.height, "fps": config.fps}
+        )
+
+    async def _get_status(self, request: web.Request) -> web.Response:
+        self._authorize(request)
+        return web.json_response({"session": self._session.id if self._session else None})
+
+    async def _post_offer(self, request: web.Request) -> web.Response:
+        self._authorize(request)
+        try:
+            data = await request.json()
+        except (ValueError, LookupError):
+            raise web.HTTPBadRequest(text="JSON inválido") from None
+        offer = data.get("sdp") if isinstance(data, dict) else None
+        if not isinstance(offer, str) or data.get("type") != "offer" or "m=video" not in offer:
+            raise web.HTTPBadRequest(text="oferta inválida")
+
+        async with self._offer_lock:
+            await self._drop_session()
+            session = PhoneSession(self._converter, lambda: self._first_frame(session))
+            try:
+                answer = await asyncio.wait_for(session.answer(offer), ANSWER_SECONDS)
+            except Exception:
+                log.warning("Oferta recusada", exc_info=True)
+                await session.close()
+                self._waiting(WAITING)
+                raise web.HTTPBadRequest(text="não foi possível negociar o vídeo") from None
+            session.created = time.perf_counter()
+            self._session = session
+            self._update(
+                phase="connecting",
+                message="Celular encontrado, conectando...",
+                width=0,
+                height=0,
+                fps=0.0,
+            )
+        return web.json_response({"type": "answer", "sdp": answer, "session": session.id})
+
+    def _first_frame(self, session: PhoneSession) -> None:
+        if session is self._session:
+            self._streaming(session, 0.0)

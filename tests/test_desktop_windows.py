@@ -1,0 +1,377 @@
+"""Exercita o Win32 de verdade, só sobre uma janela criada aqui, em outro processo.
+
+O processo separado é necessário: o controlador ignora as janelas do próprio airken.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+if sys.platform != "win32":
+    pytest.skip("exige Windows", allow_module_level=True)
+
+from airken.config import DesktopConfig
+from airken.desktop import EmergencyHotkey, list_monitors, set_dpi_awareness
+from airken.desktop import api as w
+from airken.desktop import win32 as win
+from airken.desktop._structs import POINT
+from airken.desktop.api import Show
+from airken.desktop.controller import DesktopController, half_of
+from airken.types import (
+    ButtonDown,
+    ButtonUp,
+    CloseGrabbed,
+    Direction,
+    GrabEnd,
+    GrabMove,
+    GrabStart,
+    MoveTo,
+)
+
+pytestmark = pytest.mark.windows
+
+GetCursorPos = win._bind(win.user32, "GetCursorPos", win.BOOL, ctypes.POINTER(POINT))
+VK_F24 = 0x87  # tecla que ninguém usa
+
+
+def run_window(style: int) -> None:
+    """Corpo do processo filho: uma janela comum, sempre no topo para nada a cobrir."""
+    set_dpi_awareness()
+    WNDPROC = ctypes.WINFUNCTYPE(
+        ctypes.c_ssize_t, win.HANDLE, win.UINT, ctypes.c_size_t, ctypes.c_ssize_t
+    )
+
+    class WNDCLASSW(ctypes.Structure):
+        _fields_ = [
+            ("style", win.UINT),
+            ("lpfnWndProc", WNDPROC),
+            ("cbClsExtra", ctypes.c_int),
+            ("cbWndExtra", ctypes.c_int),
+            ("hInstance", win.HANDLE),
+            ("hIcon", win.HANDLE),
+            ("hCursor", win.HANDLE),
+            ("hbrBackground", win.HANDLE),
+            ("lpszMenuName", ctypes.c_wchar_p),
+            ("lpszClassName", ctypes.c_wchar_p),
+        ]
+
+    default = win._bind(
+        win.user32,
+        "DefWindowProcW",
+        ctypes.c_ssize_t,
+        win.HANDLE,
+        win.UINT,
+        ctypes.c_size_t,
+        ctypes.c_ssize_t,
+    )
+    register = win._bind(win.user32, "RegisterClassW", ctypes.c_uint16, ctypes.POINTER(WNDCLASSW))
+    create = win._bind(
+        win.user32,
+        "CreateWindowExW",
+        win.HANDLE,
+        win.DWORD,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        win.DWORD,
+        *[ctypes.c_int] * 4,
+        *[win.HANDLE] * 4,
+    )
+    dispatch = win._bind(win.user32, "DispatchMessageW", ctypes.c_ssize_t, ctypes.POINTER(win.MSG))
+
+    def procedure(hwnd, message, wparam, lparam):
+        if message == 0x0010:  # WM_CLOSE
+            print("WM_CLOSE", flush=True)
+        elif message == 0x0002:  # WM_DESTROY
+            win.quit_thread(win.current_thread_id())
+        elif message in (0x020A, 0x020E):  # WM_MOUSEWHEEL, WM_MOUSEHWHEEL
+            delta = ctypes.c_int16(wparam >> 16).value
+            print("V" if message == 0x020A else "H", delta, flush=True)
+            return 0
+        return default(hwnd, message, wparam, lparam)
+
+    callback = WNDPROC(procedure)
+    window_class = WNDCLASSW(lpfnWndProc=callback, hbrBackground=6, lpszClassName="AirkenTest")
+    assert register(ctypes.byref(window_class))
+    work = win.CtypesApi().monitors()[0].work
+    visible, topmost = 0x10000000, 0x00000008
+    place = (work.left + 150, work.top + 120, 420, 320)
+    hwnd = create(topmost, "AirkenTest", "airken", style | visible, *place, None, None, None, None)
+    print(hwnd, flush=True)
+    message = win.MSG()
+    while win.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+        dispatch(ctypes.byref(message))
+
+
+if __name__ == "__main__":
+    run_window(int(sys.argv[1]))
+    sys.exit()
+
+
+OVERLAPPED = w.WS_CAPTION | w.WS_SYSMENU | w.WS_THICKFRAME | w.WS_MINIMIZEBOX | w.WS_MAXIMIZEBOX
+
+
+def until(condition, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not (value := condition()):
+        if time.monotonic() > deadline:
+            return value
+        time.sleep(0.02)
+    return value
+
+
+class Target:
+    def __init__(self, style: int = OVERLAPPED) -> None:
+        self.process = subprocess.Popen(
+            [sys.executable, __file__, str(style)], stdout=subprocess.PIPE, text=True
+        )
+        self.hwnd = int(self.process.stdout.readline())
+        self.api = win.CtypesApi()
+        self.desktop = DesktopController(self.api, DesktopConfig())
+        self.screen = self.api.monitors()[0]
+        assert until(lambda: self.info().frame.width > 0)
+        self.wait_still()
+
+    def info(self):
+        return self.api.window(self.hwnd)
+
+    def wait_still(self):
+        """Espera as animações: a posição visível demora a acompanhar a real."""
+        last = None
+        for _ in range(100):
+            current = self.info()
+            if current == last:
+                return current
+            last = current
+            time.sleep(0.1)
+        raise AssertionError("a janela não parou de mudar")
+
+    def norm(self, x, y):
+        rect = self.screen.rect
+        return (x - rect.left) / (rect.width - 1), (y - rect.top) / (rect.height - 1)
+
+    def center(self):
+        frame = self.info().frame
+        return (frame.left + frame.right) // 2, (frame.top + frame.bottom) // 2
+
+    def grab(self):
+        x, y = self.center()
+        self.desktop.execute(GrabStart(*self.norm(x, y)))
+        assert self.desktop._grab is not None
+        return x, y
+
+    def throw(self, direction):
+        x, y = self.grab()
+        self.desktop.execute(GrabMove(*self.norm(x + 40, y + 30)))
+        self.desktop.execute(GrabEnd(*self.norm(x + 40, y + 30), direction))
+
+    def readline(self):
+        watchdog = threading.Timer(5, self.process.kill)  # sem resposta, vira linha vazia
+        watchdog.start()
+        try:
+            return self.process.stdout.readline()
+        finally:
+            watchdog.cancel()
+
+    def end(self):
+        self.desktop.close()
+        self.process.kill()
+        self.process.wait()
+        self.process.stdout.close()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def dpi():
+    set_dpi_awareness()
+
+
+@pytest.fixture
+def target():
+    target = Target()
+    yield target
+    target.end()
+
+
+@pytest.fixture
+def pointer(target):
+    """Pula onde a sessão não aceita entrada simulada (bloqueada ou sem desktop)."""
+    before, after = POINT(), POINT()
+    if not GetCursorPos(ctypes.byref(before)):
+        pytest.skip("sessão sem cursor")
+    x = before.x + 50 if before.x + 50 < target.screen.rect.right else before.x - 50
+    target.desktop.execute(MoveTo(*target.norm(x, target.center()[1])))
+    time.sleep(0.1)
+    GetCursorPos(ctypes.byref(after))
+    if (before.x, before.y) == (after.x, after.y):
+        pytest.skip("a sessão não aceita SendInput")
+    return target
+
+
+def cursor():
+    point = POINT()
+    assert GetCursorPos(ctypes.byref(point))
+    return point.x, point.y
+
+
+def test_dpi_awareness_is_per_monitor_and_repeatable():
+    assert set_dpi_awareness() is True
+    assert set_dpi_awareness() is True
+
+
+def test_monitors_cover_the_virtual_screen():
+    monitors = list_monitors()
+    assert monitors[0].primary and monitors[0].rect[:2] == (0, 0)
+    assert monitors[0].name.startswith("\\\\.\\DISPLAY")
+    left, top, width, height = (win.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+    assert min(m.rect.left for m in monitors) == left
+    assert min(m.rect.top for m in monitors) == top
+    assert max(m.rect.right for m in monitors) == left + width
+    assert max(m.rect.bottom for m in monitors) == top + height
+    assert all(m.rect.covers(m.work) for m in monitors)
+
+
+def test_window_info(target):
+    info = target.info()
+    assert info.class_name == "AirkenTest"
+    assert info.style & OVERLAPPED == OVERLAPPED
+    assert info.rect.covers(info.frame)
+    assert info.normal == info.rect
+    assert info.enabled and not info.maximized and not info.minimized
+    assert not target.api.is_hung(target.hwnd)
+    assert not target.api.is_above_us(info.pid)
+    assert target.api.window(0xDEAD0) is None
+
+
+def test_hit_test_finds_borders(target):
+    info = target.info()
+    _, y = target.center()
+    assert target.api.hit_test(target.hwnd, *target.center()) == w.HTCLIENT
+    assert target.api.hit_test(target.hwnd, info.rect.right - 1, y) == 11
+    assert target.api.hit_test(target.hwnd, info.rect.right + 5, y) is None
+
+
+def test_cursor_lands_on_the_exact_pixel(pointer):
+    rect = pointer.screen.rect
+    points = [(rect.left, rect.top), (rect.right - 1, rect.bottom - 1), (333, 217), (334, 218)]
+    for x, y in points:
+        pointer.desktop.execute(MoveTo(*pointer.norm(x, y)))
+        until(lambda x=x, y=y: cursor() == (x, y), 1)
+        assert cursor() == (x, y)
+
+
+def test_magnet_resizes_natively(pointer):
+    before = pointer.info()
+    x, (_, y) = before.frame.right + 10, pointer.center()
+    pointer.desktop.execute(ButtonDown(*pointer.norm(x, y)))
+    time.sleep(0.2)
+    for step in range(10, 61, 10):
+        pointer.desktop.execute(MoveTo(*pointer.norm(x + step, y)))
+        time.sleep(0.03)
+    pointer.desktop.execute(ButtonUp(*pointer.norm(x + 60, y)))
+    until(lambda: pointer.info().rect.width >= before.rect.width + 59, 2)
+    after = pointer.info().rect
+    assert after.left == before.rect.left
+    assert after.width == pytest.approx(before.rect.width + 60, abs=1)
+
+
+def test_wheel_reaches_the_window_in_fractions(pointer):
+    pointer.desktop.execute(MoveTo(*pointer.norm(*pointer.center())))
+    time.sleep(0.1)
+    pointer.api.activate(pointer.hwnd)
+    pointer.api.send_mouse([w.MouseEvent(w.MOUSE_WHEEL, data=-30)])
+    assert pointer.readline().split() == ["V", "-30"]
+    pointer.api.send_mouse([w.MouseEvent(w.MOUSE_HWHEEL, data=45)])
+    assert pointer.readline().split() == ["H", "45"]
+
+
+def test_grab_moves_the_window(target):
+    before = target.info().rect
+    x, y = target.grab()
+    target.desktop.execute(GrabMove(*target.norm(x + 60, y + 40)))
+    assert until(lambda: target.info().rect == before.moved(60, 40))
+    target.desktop.execute(GrabEnd(*target.norm(x + 70, y + 40)))
+    assert until(lambda: target.info().rect == before.moved(70, 40))
+
+
+def test_throw_up_maximizes_and_grab_restores(target):
+    before = target.info().rect
+    target.throw(Direction.UP)
+    assert until(lambda: target.info().maximized)
+    info = target.wait_still()
+    assert info.normal == before
+
+    x, y = target.grab()
+    target.desktop.execute(GrabMove(*target.norm(x + 100, y)))
+    assert until(lambda: not target.info().maximized)
+    target.desktop.execute(GrabMove(*target.norm(x + 110, y)))
+    assert until(lambda: target.info().rect.size == before.size)
+    assert until(lambda: abs(target.center()[0] - (x + 110)) <= 12)
+
+
+def test_throw_down_minimizes_and_keeps_the_place(target):
+    before = target.info().rect
+    target.throw(Direction.DOWN)
+    assert until(lambda: target.info().minimized)
+    assert target.info().normal == before
+    target.api.set_placement(target.hwnd, Show.RESTORE, before)
+    assert until(lambda: target.info().rect == before)
+
+
+@pytest.mark.parametrize("side", [Direction.LEFT, Direction.RIGHT])
+def test_throw_sideways_fills_half_of_the_work_area(target, side):
+    before = target.info().rect
+    target.throw(side)
+    half = half_of(target.screen.work, side)
+    until(lambda: target.info().frame == half)
+    assert target.wait_still().frame == half
+    x, y = target.grab()
+    target.desktop.execute(GrabMove(*target.norm(x, y + 60)))
+    assert until(lambda: target.info().rect.size == before.size)
+
+
+def test_fixed_size_window_is_not_snapped():
+    target = Target(OVERLAPPED & ~w.WS_THICKFRAME & ~w.WS_MAXIMIZEBOX)
+    try:
+        size = target.info().rect.size
+        target.throw(Direction.LEFT)
+        target.throw(Direction.UP)
+        info = target.wait_still()
+        assert info.rect.size == size and not info.maximized
+    finally:
+        target.end()
+
+
+def test_close_asks_the_window(target):
+    target.grab()
+    target.desktop.execute(CloseGrabbed())
+    assert target.process.wait(timeout=5) == 0
+    assert target.process.stdout.readline().strip() == "WM_CLOSE"
+    target.desktop.execute(GrabMove(0.5, 0.5))
+
+
+def test_hotkey_fires_reports_conflict_and_restarts():
+    fired = threading.Event()
+    first = EmergencyHotkey(fired.set, key=VK_F24)
+    assert first.start() and first.registered
+    second = EmergencyHotkey(lambda: None, key=VK_F24)
+    assert second.start() is False
+    assert not second.registered and "em uso" in second.error
+
+    press = win._bind(
+        win.user32, "keybd_event", None, ctypes.c_uint8, ctypes.c_uint8, win.DWORD, win.c_size_t
+    )
+    press(VK_F24, 0, 0, 0)
+    press(VK_F24, 0, 2, 0)
+    received = fired.wait(3)
+
+    first.stop()
+    assert not first.registered
+    assert second.start() is True
+    second.stop()
+    if not received:
+        pytest.skip("a sessão não aceita teclado simulado")

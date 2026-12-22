@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0d10">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>airken · câmera</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <span class="brand">airken</span>
+      <div id="state" class="state idle" role="status" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span><span id="state-text">Pronto</span>
+      </div>
+    </header>
+
+    <div class="stage">
+      <video id="preview" playsinline autoplay muted></video>
+      <p id="placeholder">Apoie o celular deitado, virado para você.</p>
+      <span id="info" class="info" hidden></span>
+    </div>
+
+    <p id="message" class="message" role="alert" hidden></p>
+
+    <div class="controls">
+      <button id="toggle" class="primary" type="button">Começar</button>
+      <button id="flip" class="secondary" type="button">Câmera: frontal</button>
+      <p id="hint" class="hint">Mantenha esta página aberta e a tela ligada.</p>
+    </div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
