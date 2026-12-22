@@ -36,11 +36,13 @@ Você precisa de Windows 10 ou 11 (64 bits) e um Android ou iPhone na mesma rede
    No Chrome: *Avançado → continuar*.
 4. Toque em **Começar**, permita a câmera e apoie o celular de frente para você, em pé ou deitado,
    com a mão inteira visível.
-5. Siga o passo a passo no PC: ele confere luz e distância, aprende a sua pinça em cerca de 20 segundos e
-   ensina um gesto por vez, sem mexer em nada do Windows enquanto você pratica.
+5. Siga o passo a passo no PC. Ele pergunta o que vai levar o cursor: **olhos e braços** ou **a mão**.
+   Com os olhos, mostra onde pôr o celular, calibra em um minuto e ensina cada jeito de clicar, levar
+   janelas e rolar. Com a mão, confere luz e distância e aprende a sua pinça em cerca de 20 segundos.
+   Nada mexe no Windows enquanto você pratica.
 6. Ligue o **Controle**.
 
-O passo a passo começa perguntando como você vai usar: **Essencial**, **Sofá**, **Mesa** ou **Completo**.
+Com a mão, você também escolhe um conjunto de gestos: **Essencial**, **Sofá**, **Mesa** ou **Completo**.
 Dá para pular e refazer quando quiser, em **Ajustes**.
 
 O celular é pareado uma vez só: crie um atalho da página na tela inicial e, nas próximas vezes, basta

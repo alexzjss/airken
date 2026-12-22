@@ -48,7 +48,6 @@ from .gestures import GesturesPage
 from .learnt import LearntList
 from .live import LivePage
 from .screens import ordered_screens
-from .setup import STEPS as SETUP_STEPS
 from .setup import SetupView, Trail
 from .update import UpdateBar
 from .widgets import Emblem, OptionSwitch, QrView, Switch
@@ -894,7 +893,7 @@ class ControlPanel(QMainWindow):
         self._changed()
 
     def start_setup(self) -> None:
-        self.setup.go("profile")
+        self.setup.go("how")
 
     def _practise(self) -> None:
         if self._phase != "streaming":
@@ -920,14 +919,14 @@ class ControlPanel(QMainWindow):
         self.gestures_button.setVisible(not step)
         self.custom_button.setVisible(not step)
         if guided:
-            self.trail.set_index(SETUP_STEPS.index(step))
+            self.trail.set_step(self.setup.path, step)
         if step in ("connect", "train", ""):
             self.views.setCurrentWidget(self.body if step else self._page_shown)
         else:
             self.views.setCurrentWidget(self.setup)
         self.tabs.setVisible(step not in ("connect", "train") and not self._training)
         if step == "connect" and self._phase == "streaming":
-            self.setup.go("place")
+            self.setup.connected()
         elif step == "train":
             self._start_training("train")
 
@@ -1088,7 +1087,7 @@ class ControlPanel(QMainWindow):
         if status.phase == "streaming":
             self.stack.setCurrentWidget(self.live_page)
             if self.setup.step == "connect":
-                self.setup.go("place")
+                self.setup.connected()
         else:
             if self._training and self.training.active:
                 self._cancel_training()  # sem vídeo não há o que aprender
@@ -1097,7 +1096,7 @@ class ControlPanel(QMainWindow):
             self.stack.setCurrentWidget(self.connect_page)
             if self.setup.alone:
                 self.setup.finish()
-            elif self.setup.step in ("place", "train", "practice"):
+            elif self.setup.step in ("place", "sight", "train", "practice"):
                 self.setup.go("connect")
             if previous == "streaming":
                 self.preview.clear()

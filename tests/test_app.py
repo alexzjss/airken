@@ -513,6 +513,31 @@ def test_os_olhos_so_viram_cursor_depois_de_calibrar(app):
     assert app.panel.move_combo.currentData() == "eyes"
 
 
+def test_o_passo_a_passo_dos_olhos_calibra_e_pratica(app):
+    stream(app)
+    app.panel.start_setup()
+    app.panel.setup.way_buttons["eyes"].click()
+    pump(lambda: app.panel.setup.step == "sight")
+    app.panel.setup.sight_button.click()
+    assert app._sighting is not None
+    rows = [np.eye(10)[i % 10] * i for i in range(12)]
+    app.sight.fit(rows, [(i / 12, i % 3 / 3) for i in range(12)], 16 / 9)
+    app._sighting.closed.emit(True)
+    assert app.config.gestures.move == "eyes" and app.panel.setup.step == "practice"
+    pump(lambda: app.pipeline.snapshot().practice)
+    assert app._lessons is not None and not app.pipeline.snapshot().enabled
+    for _ in app._tutorial.lessons:
+        app._tutorial.skip()
+    pump(lambda: app.panel.setup.step == "done")
+    assert app._lessons is None and app._tutorial is None
+    app.panel.start_setup()
+    app.panel.setup.go("practice")
+    pump(lambda: app.pipeline.snapshot().practice)
+    app._on_hotkey()  # o F8 fecha a tela cheia
+    pump(lambda: app.panel.setup.step == "")
+    assert app._lessons is None
+
+
 def test_ligar_com_os_olhos_ajusta_em_tres_pontos(app):
     rows = [np.eye(10)[i % 10] * i for i in range(12)]
     app.sight.fit(rows, [(i / 12, i % 3 / 3) for i in range(12)], 16 / 9)

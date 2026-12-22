@@ -2,6 +2,14 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.15.1
+
+**O passo a passo aprendeu a usar os olhos.** Para ver, abra **Ajustes → Refazer o passo a passo**.
+
+- A primeira pergunta agora é o que leva o cursor: olhos e braços, ou a mão.
+- Com os olhos: lugar do celular, calibração de um minuto e uma prática em tela cheia.
+- A prática ensina, uma por vez, a mirar, clicar com os dedos, com o olhar e piscando, acertar botões juntos, levar uma janela, rolar e usar os braços. Nada chega ao Windows, e o que você desligou não aparece.
+
 ## 0.15.0
 
 **Só com os olhos.** A mão deixou de ser mouse neste modo e nem precisa ficar erguida. Calibre de novo em **Ajustes → Calibrar o olhar**.

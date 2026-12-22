@@ -68,6 +68,7 @@ from airken.reminders import Reminders  # noqa: E402
 from airken.remote import create_remote  # noqa: E402
 from airken.routines import Routines  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
+from airken.sighted import SightTutorial  # noqa: E402
 from airken.stage import Stage  # noqa: E402
 from airken.stage.menus import option_of  # noqa: E402
 from airken.stage.viewer import Model  # noqa: E402
@@ -92,6 +93,7 @@ from airken.ui.eyes import EyesWindow  # noqa: E402
 from airken.ui.flash import FlashWindow  # noqa: E402
 from airken.ui.game import GameWindow  # noqa: E402
 from airken.ui.gestures import as_card  # noqa: E402
+from airken.ui.lessons import SightLessons  # noqa: E402
 from airken.ui.objects import ScanWindow, TrayWindow  # noqa: E402
 from airken.ui.overlay import Overlay  # noqa: E402
 from airken.ui.panel import ControlPanel  # noqa: E402
@@ -336,6 +338,7 @@ class App(QObject):
         self.tray = Tray(self.panel)
         self._tutorial: Tutorial | None = None
         self._game: GameWindow | None = None
+        self._lessons: SightLessons | None = None
         self.panel.eyes_requested.connect(self._calibrate)
         self.panel.custom_page.progress.usage = self.usage
         self.pipeline.sight = self.sight
@@ -367,6 +370,7 @@ class App(QObject):
         self.panel.comfort_requested.connect(lambda: self._train(comfort=True))
         self.panel.training_cancelled.connect(self.pipeline.cancel_training)
         self.panel.setup.practice_requested.connect(self._practise)
+        self.panel.setup.sight_requested.connect(self._calibrate)
         self.panel.setup.skip_requested.connect(lambda: self._tutorial and self._tutorial.skip())
         self.panel.setup.back_requested.connect(lambda: self._tutorial and self._tutorial.back())
         self.panel.record_toggled.connect(self._set_recording)
@@ -1097,13 +1101,19 @@ class App(QObject):
         self._show_control(False)
 
     def _practise(self, on: bool) -> None:
+        self._close_lessons()
         if not on:
             self._tutorial, self._practising = None, False
             self.pipeline.set_practice(None)
             return
         size = controlled_screen(self.config.desktop.monitor).geometry()
-        self._tutorial = Tutorial(self.config, size.width() / max(size.height(), 1))
+        aspect = size.width() / max(size.height(), 1)
         self._practising = False
+        if self.config.gestures.move == "eyes" and self.sight.ready:
+            self._tutorial = SightTutorial(self.config, aspect)
+            self._open_lessons(controlled_screen(self.config.desktop.monitor))
+        else:
+            self._tutorial = Tutorial(self.config, aspect)
         self._show_control(False)
 
     def _poll_practice(self, snap: Snapshot) -> None:
@@ -1116,7 +1126,25 @@ class App(QObject):
         elif not snap.practice:
             self.panel.setup.finish()  # F8 ou a pessoa ligou o controle
             return
-        self.panel.setup.set_lesson(self._tutorial.view)
+        if self._lessons is None:
+            self.panel.setup.set_lesson(self._tutorial.view)
+        elif self._tutorial.view.finished:
+            self.panel.setup.leave_practice()
+
+    def _open_lessons(self, screen) -> None:
+        """A prática do olhar usa a tela inteira: é nela que a calibração vale."""
+        window = self._lessons = SightLessons(self._tutorial)
+        window.left.connect(self.panel.setup.leave_practice)
+        window.setScreen(screen)
+        window.setGeometry(screen.geometry())
+        window.showFullScreen()
+        window.activateWindow()
+
+    def _close_lessons(self) -> None:
+        window, self._lessons = self._lessons, None
+        if window is not None:
+            window.close()
+            window.deleteLater()
 
     # --- cola e jogos ---
 
@@ -1228,7 +1256,9 @@ class App(QObject):
                 self.config.gestures.move = "hand"
         self.panel.reload_config()
         self._on_config()
-        if self._was_on:
+        if self.panel.setup.step:
+            self.panel.setup.sighted(accepted)
+        elif self._was_on:
             self._choose_control(True)
 
     def _end_game(self) -> None:

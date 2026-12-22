@@ -30,8 +30,42 @@ from .gestures import ProfileButton, label
 from .hands import HandClip
 from .widgets import PreviewView
 
-STEPS = ("profile", "connect", "place", "train", "practice", "done")
-NAMES = ("Uso", "Celular", "Posição", "Treino", "Prática", "Pronto")
+BY_HAND = {
+    "how": "Jeito", "profile": "Uso", "connect": "Celular", "place": "Posição",
+    "train": "Treino", "practice": "Prática", "done": "Pronto",
+}  # fmt: skip
+BY_EYES = {
+    "how": "Jeito", "connect": "Celular", "sight": "Olhar", "practice": "Prática", "done": "Pronto",
+}  # fmt: skip
+WAYS = (
+    profiles.Profile(
+        "eyes", "Olhos e braços", "Olhe para mirar. As mãos ficam livres",
+        ("Calibração de um minuto", "Clique com os dedos, o olhar ou uma piscada",
+         "Braços trocam e movem janelas"),
+        "zoom", {},
+    ),
+    profiles.Profile(
+        "hand", "Mão como cursor", "A mão erguida leva o cursor",
+        ("Mira mais fina, mas cansa mais", "Pinça para clicar, dois dedos para rolar",
+         "Anel de programas e ações"),
+        "cursor", {},
+    ),
+)  # fmt: skip
+DONE = {
+    True: (
+        "Ligue o Controle no alto da janela e olhe para a tela.",
+        ("close", "F8 para tudo na hora. Cruzar os braços pausa e retoma."),
+        ("zoom", "Ao ligar, três pontos em cinco segundos ajustam o olhar ao lugar do dia."),
+        ("mic", "Com os comandos falados ligados, dizer “clica” ou o número também vale."),
+        ("sliders", "Em Ajustes → Olhar você liga e desliga cada jeito de clicar."),
+    ),
+    False: (
+        "Ligue o Controle no alto da janela e mostre a palma aberta.",
+        ("close", "F8 para tudo na hora, mesmo com outra janela na frente."),
+        ("actions", "Segure polegar e médio para abrir o anel: quase tudo está ali."),
+        ("sliders", "Em Meus gestos você liga, desliga e troca o que cada gesto faz."),
+    ),
+}
 SETTLED = 1.2  # s com tudo certo antes de dizer que pode seguir
 
 
@@ -40,21 +74,22 @@ class Trail(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.index = 0
+        self.index, self.names = 0, tuple(BY_HAND.values())
         self.setFixedHeight(40)
         self.setMinimumWidth(420)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def set_index(self, index: int) -> None:
-        self.index = index
-        self.setAccessibleName(f"Passo {index + 1} de {len(NAMES)}: {NAMES[index]}")
+    def set_step(self, path: dict[str, str], step: str) -> None:
+        self.names, self.index = tuple(path.values()), list(path).index(step)
+        name = f"Passo {self.index + 1} de {len(path)}: {path[step]}"
+        self.setAccessibleName(name)
         self.update()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        step = self.width() / len(NAMES)
-        for index, name in enumerate(NAMES):
+        step = self.width() / len(self.names)
+        for index, name in enumerate(self.names):
             x = step * (index + 0.5)
             done, now = index < self.index, index == self.index
             if index:
@@ -162,6 +197,7 @@ class SetupView(QWidget):
     practice_requested = Signal(bool)
     skip_requested = Signal()
     back_requested = Signal()
+    sight_requested = Signal()  # calibrar o olhar
     finished = Signal()
 
     def __init__(self, config: Config) -> None:
@@ -169,17 +205,23 @@ class SetupView(QWidget):
         self.config = config
         self.step = ""
         self.alone = False  # só a prática, fora do passo a passo
+        self.eyes = False  # o caminho escolhido
         self.fit = Fit()
         self._good_since: float | None = None
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(12)
         self.pages = QStackedWidget()
+        self.how_page = self._build_how()
+        self.sight_page = self._build_sight()
         self.profile_page = self._build_profile()
         self.place_page = self._build_place()
         self.practice_page = self._build_practice()
         self.done_page = self._build_done()
-        for page in (self.profile_page, self.place_page, self.practice_page, self.done_page):
+        for page in (
+            self.how_page, self.profile_page, self.place_page, self.sight_page,
+            self.practice_page, self.done_page,
+        ):  # fmt: skip
             self.pages.addWidget(page)
         column.addWidget(self.pages, 1)
 
@@ -206,6 +248,48 @@ class SetupView(QWidget):
             button.setProperty("tone", "primary")
         button.clicked.connect(call)
         return button
+
+    def _build_how(self) -> QWidget:
+        page, column = self._page(
+            "O que vai levar o cursor?", "Dá para trocar depois, em Ajustes → Mover-se pela tela."
+        )
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.way_buttons = {way.id: ProfileButton(way, large=True) for way in WAYS}
+        for name, button in self.way_buttons.items():
+            button.clicked.connect(lambda _, n=name: self._choose_way(n == "eyes"))
+            row.addWidget(button)
+        column.addStretch(1)
+        column.addLayout(row, 4)
+        column.addStretch(1)
+        return page
+
+    def _build_sight(self) -> QWidget:
+        page, column = self._page(
+            "Ensine seu olhar",
+            "Uma tela cheia mostra se o celular está no lugar. Depois é só seguir um ponto por "
+            "um minuto.",
+        )
+        column.addStretch(1)
+        for glyph, text in (
+            ("phone", "Celular logo abaixo do meio da tela, em pé e reto para o seu rosto."),
+            ("expand", "A 40 a 60 cm de você: mais perto, mais preciso."),
+            ("sun", "Luz de frente no rosto. Sem uma janela clara atrás de você."),
+        ):
+            column.addLayout(_line(glyph, text))
+            column.addSpacing(8)
+        self.sight_note = label("", "hint", wrap=True)
+        self.sight_note.setStyleSheet("font-size: 16px;")
+        column.addWidget(self.sight_note)
+        column.addStretch(2)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.hand_button = self._button("Usar a mão", lambda: self._choose_way(False))
+        self.sight_button = self._button("Começar", self.sight_requested, True)
+        buttons.addWidget(self.hand_button)
+        buttons.addWidget(self.sight_button)
+        column.addLayout(buttons)
+        return page
 
     def _build_profile(self) -> QWidget:
         page, column = self._page(
@@ -286,22 +370,20 @@ class SetupView(QWidget):
         return page
 
     def _build_done(self) -> QWidget:
-        page, column = self._page(
-            "Tudo pronto", "Ligue o Controle no alto da janela e mostre a palma aberta."
-        )
-        column.addStretch(1)
-        for glyph, text in (
-            ("close", "F8 para tudo na hora, mesmo com outra janela na frente."),
-            ("actions", "Segure polegar e médio para abrir o anel: quase tudo está ali."),
-            ("sliders", "Em Meus gestos você liga, desliga e troca o que cada gesto faz."),
-        ):
-            line = QHBoxLayout()
-            line.setSpacing(14)
-            line.addWidget(_Glyph(glyph))
-            line.addWidget(label(text, wrap=True, size=16), 1)
-            column.addLayout(line)
-            column.addSpacing(8)
-        column.addStretch(2)
+        page, column = self._page("Tudo pronto", "")
+        self.done_parts = {}
+        for eyes, (first, *lines) in DONE.items():
+            part = QWidget()
+            inside = QVBoxLayout(part)
+            inside.setContentsMargins(0, 0, 0, 0)
+            inside.addWidget(label(first, "muted", wrap=True, size=15))
+            inside.addStretch(1)
+            for glyph, text in lines:
+                inside.addLayout(_line(glyph, text))
+                inside.addSpacing(8)
+            inside.addStretch(2)
+            column.addWidget(part, 1)
+            self.done_parts[eyes] = part
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         buttons.addWidget(self._button("Começar a usar", self.finish, True))
@@ -314,7 +396,18 @@ class SetupView(QWidget):
         before, self.step = self.step, step
         if before == "practice" and step != "practice":
             self.practice_requested.emit(False)
-        if step == "profile":
+        if step == "how":
+            self.eyes = self.config.gestures.move == "eyes"
+            for name, button in self.way_buttons.items():
+                button.setChecked(self.config.setup.done and name == self.config.gestures.move)
+            self.pages.setCurrentWidget(self.how_page)
+            self.way_buttons["eyes"].setFocus()
+        elif step == "sight":
+            self.sight_note.setText("")
+            self.sight_button.setText("Começar")
+            self.pages.setCurrentWidget(self.sight_page)
+            self.sight_button.setFocus()
+        elif step == "profile":
             current = profiles.match(self.config)
             for name, button in self.profile_buttons.items():
                 button.setChecked(name == current)
@@ -328,8 +421,37 @@ class SetupView(QWidget):
             self.pages.setCurrentWidget(self.practice_page)
             self.practice_requested.emit(True)
         elif step == "done":
+            for eyes, part in self.done_parts.items():
+                part.setVisible(eyes == self.eyes)
             self.pages.setCurrentWidget(self.done_page)
         self.step_changed.emit(step)
+
+    @property
+    def path(self) -> dict[str, str]:
+        return BY_EYES if self.eyes else BY_HAND
+
+    def _choose_way(self, eyes: bool) -> None:
+        self.eyes = eyes
+        self.config.setup.eyes = True  # já escolheu: não oferecer o olhar de novo ao ligar
+        if eyes:
+            self.config.big.arms = True  # os braços fazem parte deste jeito
+        else:
+            self.config.gestures.move = "hand"
+        self.profile_changed.emit()
+        self.go("connect" if eyes else "profile")
+
+    def connected(self) -> None:
+        self.go("sight" if self.eyes else "place")
+
+    def sighted(self, accepted: bool) -> None:
+        """A calibração fechou."""
+        if self.step != "sight":
+            return
+        if accepted:
+            self.go("practice")
+            return
+        self.sight_note.setText("O olhar não foi calibrado. Repita quando quiser, ou use a mão.")
+        self.sight_button.setText("Tentar de novo")
 
     def _choose(self, name: str) -> None:
         profiles.apply(self.config, name)
@@ -392,6 +514,14 @@ class SetupView(QWidget):
         self.counter.setText(f"Gesto {view.index + 1} de {view.total}")
         self.previous_button.setEnabled(view.index > 0)
         self.canvas.set_view(view)
+
+
+def _line(glyph: str, text: str) -> QHBoxLayout:
+    line = QHBoxLayout()
+    line.setSpacing(14)
+    line.addWidget(_Glyph(glyph))
+    line.addWidget(label(text, wrap=True, size=16), 1)
+    return line
 
 
 class _Glyph(QWidget):

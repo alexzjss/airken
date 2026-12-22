@@ -188,6 +188,20 @@ class Practice(Protocol):
     def pose(self, name: str) -> None: ...
 
 
+class SightPractice(Practice, Protocol):
+    """Prática do olhar: diz o que há na tela dela e acompanha a mira."""
+
+    sight: bool
+    seeing: EyesConfig
+
+    @property
+    def items(self) -> Sequence[Target]: ...
+
+    def see(self, aim: Aim, t: float) -> None: ...
+
+    def hit(self, place: tuple[float, float]) -> bool: ...
+
+
 class Pipeline:
     def __init__(
         self,
@@ -907,7 +921,13 @@ class Pipeline:
     def _eyes_on(self) -> bool:
         if self._config.move != "eyes" or self.sight is None or not self.sight.ready:
             return False
-        return self._stage is not None and self._practice is None and not self._head_on
+        plain = self._practice is None or self._lesson is not None
+        return self._stage is not None and plain and not self._head_on
+
+    @property
+    def _lesson(self) -> SightPractice | None:
+        """A prática em curso, se for a do olhar."""
+        return self._practice if getattr(self._practice, "sight", False) else None
 
     def _read_eyes(self, body: BodyFrame | None) -> None:
         if not self._eyes_on:
@@ -956,7 +976,8 @@ class Pipeline:
         sweep.reset()
         self._big.say(t, label)
         # Com o controle ativo o cursor está onde se olha; sem ele, só a janela em uso é certa
-        self._on_pose(f"{'here' if engaged else 'front'}:{what}")
+        act = self._on_pose if self._practice is None else self._practice.pose
+        act(f"{'here' if engaged else 'front'}:{what}")
         return replace(big, capture=True)
 
     # --- só o olhar ---
@@ -996,8 +1017,9 @@ class Pipeline:
 
     def _by_sight(self, hands: HandFrame) -> EngineOutput:
         """O olhar leva e escolhe; a mão, sem mover nada, confirma, pega e rola."""
-        t, stage = hands.t, self._stage
+        t, stage, lesson = hands.t, self._stage, self._lesson
         self._hands_t, self._starved, self._captured = t, False, False
+        self._aim.config = lesson.seeing if lesson else self._seeing
         body = self._body_for(hands)
         if self._people.passed or self._people.passing > 0.25:
             return self._hand_over(hands)
@@ -1024,7 +1046,7 @@ class Pipeline:
             self._grip.void()
             self._from = None
         ask = self._grip.update(t, seen)
-        items, menu = stage.known
+        items, menu = (lesson.items, False) if lesson else stage.known
         place = self._watching(t)
         head = (body.face.yaw, body.face.pitch) if body is not None and body.face else None
         fresh = place is not None and t - self._fixed.t < eyes.STALE
@@ -1042,7 +1064,7 @@ class Pipeline:
         cursor = self._aim.cursor
         if click is not None:
             learnt = self._first_look if self._first_look is not None else row
-            if learnt is not None and not menu:
+            if learnt is not None and not menu and (lesson is None or lesson.hit(click.place)):
                 spot = np.array(click.place) * (self._engine.screen_aspect, 1.0)
                 self.sight.learn(learnt, spot)
             out.append(MoveTo(*click.place, exact=True))
@@ -1052,7 +1074,10 @@ class Pipeline:
             out.append(MoveTo(*cursor, exact=True))
         if self._aim.view is None:
             self._first_look = None
-        stage.closer = self._aim.view and replace(self._aim.view, progress=self._aim.dwell)
+        if lesson is not None:
+            lesson.see(self._aim, t)
+        else:
+            stage.closer = self._aim.view and replace(self._aim.view, progress=self._aim.dwell)
         mode = Mode.IDLE
         if cursor is not None and (place is not None or self._from is not None):
             mode = Mode.GRABBING if self._from is not None else Mode.POINTING
@@ -1085,7 +1110,7 @@ class Pipeline:
                 stage.answer(False)
                 self._grip.void()
             return None
-        if self._seeing.blink and body is not None and body.t > self._blink_t:
+        if aim.config.blink and body is not None and body.t > self._blink_t:
             self._blink_t = body.t
             shut = self._wink.update(body.t, body.face.blink if body.face else None)
             if shut:
@@ -1096,7 +1121,7 @@ class Pipeline:
             return aim.confirm(t, ask.back, "right" if ask.kind == "right" else "left", menu=menu)
         if ask.kind == "drop" and ask.still and self._from is not None and not self._went():
             return aim.confirm(t, ask.back, menu=menu)
-        if aim.view is not None and self._seeing.numbers and (n := self._grip.count(t, seen)):
+        if aim.view is not None and aim.config.numbers and (n := self._grip.count(t, seen)):
             return aim.number(t, n)
         return None
 
@@ -1122,7 +1147,7 @@ class Pipeline:
             self._acted = t
             self._big.say(t, ZONE_LABELS[zone])
             return (MoveTo(*source, exact=True), GrabStart(*source), GrabEnd(*source, zone=zone))
-        if going and t - since > SHOWN_AFTER:
+        if going and t - since > SHOWN_AFTER and self._practice is None:
             box = Target(*ZONES[zone], kind=zone)
             stage.lend(StageView("zone", ZONE_LABELS[zone], boxes=(box,)))
         return ()
@@ -1160,7 +1185,7 @@ class Pipeline:
     def _replied(self, big: BigOutput, hands: HandFrame) -> BigOutput:
         """O polegar responde ao que houver para responder; varrer dispensa uma sugestão."""
         stage = self._stage
-        if stage is None or not stage.config.answers:
+        if stage is None or not stage.config.answers or self._practice is not None:
             return big
         offer = self.offers.current()[0] if self.offers is not None else None
         dialog = self._scene().dialog
@@ -1258,7 +1283,8 @@ class Pipeline:
     def _both(self, big: BigOutput, hands: HandFrame, state: EngineState) -> BigOutput:
         """Gestos em que as duas mãos dizem uma coisa só."""
         stage, config = self._stage, self._big.config
-        if stage is None or big.capture or big.paused or not config.two_hands:
+        off = stage is None or not config.two_hands or self._practice is not None
+        if off or big.capture or big.paused:
             self._pair.reset()
             if stage is not None:
                 stage.lend(None)
@@ -1351,10 +1377,13 @@ class Pipeline:
     def _steered(self, big: BigOutput, hands: HandFrame, state: EngineState) -> BigOutput:
         """A palma parada vira botão de volume ao girar e alavanca de rolagem ao inclinar."""
         scene, now = self._scene().scene, Steering()
+        if self._practice is not None:
+            scene = Scene.GENERAL
         config = self._big.config
         free = state.mode is Mode.POINTING and not (big.paused or big.commands or big.capture)
         if free and config.palm and config.context and not self._stage_kind:
-            media = scene is Scene.VIDEO or (self._steer.settling and self.playing())
+            playing = self._practice is None and self._steer.settling and self.playing()
+            media = scene is Scene.VIDEO or playing
             now = self._steer.update(
                 hands.t, look(hands), media, scene in (Scene.BROWSER, Scene.GENERAL)
             )
