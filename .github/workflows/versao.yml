@@ -52,8 +52,14 @@ jobs:
           iscc /Q /DVersion=${{ steps.versao.outputs.version }} tools\windows\airken.iss
           if ($LASTEXITCODE) { exit 1 }
       - name: Instala e abre
+        timeout-minutes: 8
         run: |
-          Start-Process -Wait dist\airken-instalador.exe "/VERYSILENT /SUPPRESSMSGBOXES /NOICONS"
+          # Sem -Wait: ele esperaria também o airken, que o instalador abre no fim
+          $setup = Start-Process -PassThru dist\airken-instalador.exe "/VERYSILENT /SUPPRESSMSGBOXES /NOICONS"
+          $null = $setup.Handle
+          $setup.WaitForExit()
+          if ($setup.ExitCode) { exit 1 }
+          Start-Sleep 3
           Get-Process airken -ErrorAction SilentlyContinue | Stop-Process -Force
           $exe = "$env:LOCALAPPDATA\Programs\airken\airken.exe"
           $run = Start-Process -Wait -PassThru $exe "--check `"$PWD\check.json`""
