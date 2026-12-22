@@ -28,6 +28,11 @@ TITLES = {
 HERE = {
     Scene.VIDEO: (
         ("scroll", "Para cima e para baixo: volume. Para os lados: tempo"),
+        (
+            "palm",
+            "Para os lados: avança ou volta, tanto quanto a mão andar",
+            "Palma aberta varrendo",
+        ),
         ("arm", "Toca ou pausa", STILL),
         ("dial", "Gire: volume ou tempo do vídeo"),
         ("ring", "Para baixo: tela cheia e sair"),

@@ -145,7 +145,7 @@ def test_video_directions(way, action):
 
 
 @pytest.mark.parametrize("fps", [24, 30, 60])
-@pytest.mark.parametrize("seconds", [0.2, 0.5, 1.2])
+@pytest.mark.parametrize("seconds", [0.4, 0.7, 1.2])
 def test_video_steps_depend_on_distance_not_speed(seconds, fps):
     volume = actions(play(ContextMapper(), stroke(UP, 0.08, seconds, fps), VIDEO))
     seek = actions(play(ContextMapper(), stroke(RIGHT, 0.08, seconds, fps), VIDEO))
@@ -167,7 +167,7 @@ def test_video_ignores_tremor():
 
 
 def test_video_rate_is_limited():
-    out = play(ContextMapper(), stroke(RIGHT, 0.12, 0.2, 60), VIDEO)
+    out = play(ContextMapper(), stroke(RIGHT, 0.12, 0.6, 60), VIDEO)
     times = [t for t, c in out if c and isinstance(c[-1], Shortcut)]
     assert len(times) == 5
     assert np.diff(times).min() >= 0.17
@@ -182,8 +182,8 @@ def test_video_can_change_axis_after_a_pause():
 
 def test_steps_never_reach_another_app():
     mapper = ContextMapper()
-    first = mapper.map((ScrollStart(), Scroll(-9, 0)), VIDEO, 0.0)
-    assert first == (ScrollStart(), Shortcut(Action.SEEK_FORWARD))
+    mapper.map((ScrollStart(), Scroll(-9, 0)), VIDEO, 0.0)
+    assert mapper.map((), VIDEO, 0.5) == (Shortcut(Action.SEEK_FORWARD),)
     assert mapper.map((), GENERAL, 1.0) == ()
     assert mapper.map((), VIDEO, 2.0) == ()
 

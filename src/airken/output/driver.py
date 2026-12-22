@@ -317,11 +317,11 @@ class OutputDriver:
                 self._scroll.stop()  # com Ctrl apertado, o embalo viraria zoom
                 self._zoom.feed(now, amount)
                 self._content_changed(now)
-            case GrabStart(x, y):
+            case GrabStart(x, y, front):
                 self._halt()
                 self._holding = GrabMove
                 self._sent = None
-                self._send(GrabStart(*self._place((x, y))))
+                self._send(GrabStart(*self._place((x, y)), front))
             case GrabMove(x, y):
                 self._feed(received, (x, y))
             case GrabEnd(x, y, throw, zone):

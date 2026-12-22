@@ -18,6 +18,7 @@ from airken.big import BigGestures, BigOutput, HeadPointer, People
 from airken.big.gaze import Gaze
 from airken.big.hands import look, raised
 from airken.big.pair import Pair, PairOutput
+from airken.big.steer import Steer, Steering
 from airken.config import BigConfig, ComfortConfig, GestureConfig
 from airken.context import ContextMapper
 from airken.gestures.answer import Nod, Thumb
@@ -48,6 +49,7 @@ from airken.types import (
     Flick,
     Frame,
     FrameSlot,
+    GrabStart,
     Hand,
     HandFrame,
     Mode,
@@ -56,6 +58,9 @@ from airken.types import (
     PipelineStats,
     ReleaseAll,
     Scene,
+    Scroll,
+    ScrollEnd,
+    ScrollStart,
     Shortcut,
     StageView,
 )
@@ -76,10 +81,14 @@ GLANCE_FAR = 0.3
 SWEEP_LABELS = {
     (Scene.BROWSER, "Próxima janela"): "Próxima aba",
     (Scene.BROWSER, "Janela anterior"): "Aba anterior",
+    (Scene.VIDEO, "Próxima janela"): "Avançar",
+    (Scene.VIDEO, "Janela anterior"): "Voltar",
     (Scene.PHOTOS, "Próxima janela"): "Próxima foto",
     (Scene.PHOTOS, "Janela anterior"): "Foto anterior",
 }
 ASIDE = (Action.NEXT_WINDOW, Action.PREV_WINDOW)
+UNAIMED, NEAR = 2.0, 0.05  # s e telas entre erguer a mão e fechá-la
+SEEK_TRAVEL = 0.05  # m de varredura por passo num vídeo
 GOING_BACK = 2.5  # s em que o movimento contrário é só a mão voltando
 OPEN_SECONDS = 0.6  # de palma aberta antes de empurrar ou puxar; nas gravações, puxar nunca enganou
 FACE_TURN, FACE_STILL, FACE_SECONDS = 9.0, 4.0, 0.30  # graus desde a última vez; graus; s parado
@@ -199,6 +208,11 @@ class Pipeline:
         self._thumb, self._nod, self._talk = Thumb(), Nod(), Talk()
         self.offers: Offers | None = None
         self._pushes = Reach()
+        self._steer = Steer()
+        self._steering = ""
+        # Há mídia tocando, mesmo com o player atrás de tudo
+        self.playing: Callable[[], bool] = lambda: False
+        self._came: tuple[float, tuple[float, float]] | None = None  # quando e onde a mão chegou
         self._open_t = math.inf  # desde quando a palma está aberta
         self._pushed = ("", -math.inf)  # o último empurrão ou puxão aceito
         # Rosto na última vez em que levou o foco, o de agora e desde quando está assim
@@ -456,6 +470,8 @@ class Pipeline:
                 self._desk.reset()
                 self._support.reset()
                 self._pair.reset()
+                self._steer.reset()
+                self._steering, self._came = "", None
                 self._thumb.reset()
                 self._nod.reset()
                 self._talk.reset()
@@ -535,6 +551,7 @@ class Pipeline:
         if stage is None:
             return output
         self._suggest()
+        self._arrived(output.state)
         commands = tuple(self._shown(c) for c in output.commands)
         mapped = stage.map(commands, output.state, time.perf_counter(), self._scene())
         kind = stage.view.kind
@@ -557,10 +574,25 @@ class Pipeline:
 
     def _shown(self, command: Command) -> Command:
         """O peteleco parte do cursor que se vê, que difere do calculado após uma correção."""
+        if isinstance(command, GrabStart):
+            return replace(command, front=self._unaimed(command))
         if not isinstance(command, Flick) or not (seen := getattr(self._desktop, "cursor", None)):
             return command
         dx, dy = seen[0] - command.end_x, seen[1] - command.end_y
         return replace(command, x=command.x + dx, y=command.y + dy, end_x=seen[0], end_y=seen[1])
+
+    def _unaimed(self, grab: GrabStart) -> bool:
+        """A mão subiu e fechou sem ir a lugar nenhum: é a janela ativa que ela quer."""
+        if self._came is None:
+            return False
+        since, place = self._came
+        return self._hands_t - since < UNAIMED and math.dist(place, (grab.x, grab.y)) < NEAR
+
+    def _arrived(self, state: EngineState) -> None:
+        if state.mode in (Mode.IDLE, Mode.ARMING):
+            self._came = None
+        elif self._came is None and state.cursor is not None:
+            self._came = self._hands_t, state.cursor
 
     def _scene(self) -> Context:
         if self._context is None or not self._big_config.context:
@@ -633,6 +665,7 @@ class Pipeline:
                 self._stage.gesture(gesture)
         big = self._replied(big, hands)
         big = self._depth(self._both(big, hands, state), hands, state)
+        big = self._steered(self._measured(big), hands, state)
         since, posing = self._big.since, False
         if not (big.capture or big.paused):
             posing = self._pose(hands, state)
@@ -939,6 +972,52 @@ class Pipeline:
         action = Action.NEXT_SLIDE if way == "push" else Action.CLOSE_TAB  # Page Down
         self._big.say(hands.t, "Avançou uma tela" if way == "push" else "Aba fechada")
         return replace(big, commands=(Shortcut(action),))
+
+    def _measured(self, big: BigOutput) -> BigOutput:
+        """Num vídeo, a varredura avança tanto quanto a mão andou."""
+        if self._scene().scene is not Scene.VIDEO:
+            return big
+        times = max(round(self._big.travel / SEEK_TRAVEL), 1)
+        return replace(
+            big,
+            commands=tuple(
+                Shortcut(c.action, times) if isinstance(c, Shortcut) and c.action in ASIDE else c
+                for c in big.commands
+            ),
+        )
+
+    def _steered(self, big: BigOutput, hands: HandFrame, state: EngineState) -> BigOutput:
+        """A palma parada vira botão de volume ao girar e alavanca de rolagem ao inclinar."""
+        scene, now = self._scene().scene, Steering()
+        config = self._big.config
+        free = state.mode is Mode.POINTING and not (big.paused or big.commands or big.capture)
+        if free and config.palm and config.context and not self._stage_kind:
+            media = scene is Scene.VIDEO or (self._steer.settling and self.playing())
+            now = self._steer.update(
+                hands.t, look(hands), media, scene in (Scene.BROWSER, Scene.GENERAL)
+            )
+        else:
+            self._steer.reset()
+        before, self._steering = self._steering, now.kind
+        out: list[Command] = []
+        if before == "tilt" and now.kind != "tilt":
+            out.append(ScrollEnd(0.0, 0.0))
+        if now.kind:
+            self._big.busy()
+        if now.kind == "tilt":
+            if before != "tilt":
+                out.append(ScrollStart())
+            if now.scroll:
+                out.append(Scroll(0.0, -now.scroll * self._config.scroll_speed))
+            self._publish(label="Rolando: volte a mão para parar")
+        elif now.kind == "turn":
+            step = Action.VOLUME_UP if now.steps > 0 else Action.VOLUME_DOWN
+            out += [Shortcut(step)] * abs(now.steps)
+            self._mapper.music(time.perf_counter())
+            self._publish(label="Volume · dois dedos para o lado trocam a faixa")
+        if not (out or now.kind):
+            return big
+        return replace(big, commands=(*big.commands, *out), capture=bool(now.kind))
 
     def _faces(self, turn: tuple[float, float]) -> bool:
         """O rosto virou de vez, parou, e a mão não está levando o foco a outro lugar."""

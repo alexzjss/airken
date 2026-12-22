@@ -197,6 +197,8 @@ EXTENDED_KEYS = frozenset(
         w.VK_VOLUME_DOWN,
         w.VK_VOLUME_UP,
         w.VK_MEDIA_PLAY_PAUSE,
+        w.VK_MEDIA_NEXT,
+        w.VK_MEDIA_PREV,
     }
 )
 

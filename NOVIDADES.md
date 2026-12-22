@@ -2,6 +2,16 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.11.0
+
+- **Volume com a palma.** Pare a palma aberta e gire: muda o volume do que estiver tocando, mesmo com o player atrás de outro programa. Voltar a mão não desfaz; girar de novo continua.
+- **Faixas com dois dedos.** Um impulso curto para o lado, soltando no fim, troca de faixa no vídeo em tela cheia ou logo depois de mexer no volume.
+- **Vídeo pela distância.** Varrer a palma avança ou volta tanto quanto a mão andou.
+- **Rolar inclinando.** Palma parada, incline para a frente ou para trás e a página rola até a mão voltar.
+- **Janela sem mirar.** Erga a mão e feche: ela pega a janela ativa, onde quer que esteja.
+- **Dois punhos.** Bem afastados, tela cheia; juntos, minimiza. A tela avisa antes de soltar, e balançar a mão desfaz.
+- **Fotos.** Duas pinças girando viram a foto.
+
 ## 0.10.0
 
 - **Polegar para cima ou para baixo** responde sim ou não: às perguntas do airken, às caixas OK/Cancelar do Windows e às sugestões. Acenar com a cabeça também responde às perguntas do airken.

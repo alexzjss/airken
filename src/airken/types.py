@@ -146,6 +146,7 @@ class ScrollEnd:
 class GrabStart:
     x: float
     y: float
+    front: bool = False  # sem mirar: a janela ativa, onde quer que ela esteja
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +226,9 @@ class Action(Enum):
     PREV_TAB = "prev_tab"
     CLOSE_TAB = "close_tab"  # Ctrl + W
     REOPEN_TAB = "reopen_tab"  # Ctrl + Shift + T
+    NEXT_TRACK = "next_track"  # teclas de mídia: valem com o player em qualquer lugar
+    PREV_TRACK = "prev_track"
+    ROTATE = "rotate"  # Ctrl + R, um quarto de volta
     CONFIRM = "confirm"  # Enter
     CANCEL = "cancel"  # Esc
     UNDO_WINDOW = "undo_window"  # a janela volta para onde estava antes de ser agarrada
@@ -235,6 +239,7 @@ class Shortcut:
     """Ação única do sistema, disparada por um gesto grande."""
 
     action: Action
+    times: int = 1  # num vídeo, quantos passos a varredura vale
 
 
 @dataclass(frozen=True, slots=True)

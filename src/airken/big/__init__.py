@@ -69,6 +69,13 @@ class BigGestures:
         return self._palm.since
 
     @property
+    def travel(self) -> float:
+        return self._palm.travel
+
+    def busy(self) -> None:
+        self._palm.busy()
+
+    @property
     def turn(self) -> tuple[float, float] | None:
         """Graus que o rosto está virado para a direita e para cima, se já se sabe o centro."""
         return self._head.turn

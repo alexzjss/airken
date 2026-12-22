@@ -45,6 +45,7 @@ class PalmGestures:
 
     def reset(self) -> None:
         self._free_at = -math.inf
+        self.travel = 0.0  # m da última varredura
         self._pointing: float | None = None
         self._return: tuple[float, float, float, float, float] | None = None
         self._drop()
@@ -102,6 +103,10 @@ class PalmGestures:
             action, label = self._press(t, hand, strict, aligned, mode)
         busy = self._stroke is not None or self._pending is not None
         return action, busy or self._coming_back(t, hand), label
+
+    def busy(self) -> None:
+        """A palma está servindo a outra coisa: ficar parada não é pedido de tocar."""
+        self._hold = False
 
     @property
     def since(self) -> float | None:
@@ -238,7 +243,7 @@ class PalmGestures:
         _, x0, y0 = self._home
         _, x1, y1 = self._trail[-1]
         dx, dy = (x1 - x0) / self._scale, (y1 - y0) / self._scale
-        distance = math.hypot(dx, dy)
+        self.travel = distance = math.hypot(dx, dy)
         if self._return is not None:
             since, ax, ay, bx, by = self._return
             self._return = None

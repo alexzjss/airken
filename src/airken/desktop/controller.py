@@ -33,7 +33,7 @@ from airken.types import (
     Split,
     Zoom,
 )
-from airken.zones import SCREENS, ZONES
+from airken.zones import SCREENS, ZONES, stretched
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +82,9 @@ _KEYS = {
     Action.PREV_SLIDE: (w.VK_PRIOR,),
     Action.NEXT_SLIDE: (w.VK_NEXT,),
     Action.DICTATE: (w.VK_LWIN, w.VK_H),
+    Action.NEXT_TRACK: (w.VK_MEDIA_NEXT,),
+    Action.PREV_TRACK: (w.VK_MEDIA_PREV,),
+    Action.ROTATE: (w.VK_CONTROL, w.VK_R),
     Action.CONFIRM: (w.VK_RETURN,),
     Action.CANCEL: (w.VK_ESCAPE,),
     Action.NEXT_TAB: (w.VK_CONTROL, w.VK_TAB),
@@ -209,6 +212,8 @@ class _Resize:
     maximized: bool
     borders: Rect  # quanto a janela passa da parte visível, em cada lado
     minimum: tuple[int, int]  # da parte visível
+    before: _Grab | None = None  # para desfazer
+    scale: tuple[float, float] = (1.0, 1.0)  # o último pedido
     changed: bool = False
     asked: Rect | None = None
     asked_at: float = 0.0
@@ -328,8 +333,8 @@ class DesktopController:
                 self._resize_end()
             case Split(share, left, done):
                 self._divide(share, left, done)
-            case GrabStart(x, y):
-                self._grab_start(x, y)
+            case GrabStart(x, y, front):
+                self._grab_start(x, y, front)
             case GrabMove(x, y):
                 self._grab_move(*self._pixel(x, y))
             case GrabEnd(x, y, throw, zone):
@@ -676,11 +681,13 @@ class DesktopController:
 
     # --- Agarrar ---
 
-    def _grab_start(self, x: float, y: float) -> None:
+    def _grab_start(self, x: float, y: float, front: bool = False) -> None:
         self.release_all()
         self._refresh_monitors()
         px, py = self._pixel(x, y)
-        info = self._topmost(self._api.windows_near(px, py, 0), px, py)
+        info = self._api.window(self._api.foreground()) if front else None
+        if info is None or info.minimized or not self._is_grabbable(info):
+            info = self._topmost(self._api.windows_near(px, py, 0), px, py)
         if info is None or not self._is_grabbable(info):
             return
         # Uma janela travada poderia prender esta thread, e com ela o botão de emergência
@@ -871,6 +878,7 @@ class DesktopController:
             scalable=bool(info.style & w.WS_THICKFRAME),
             maximized=info.maximized,
             borders=borders,
+            before=self._lift(info, frame.left, frame.top),
             minimum=(
                 max(least[0] - borders.right + borders.left, MIN_WINDOW_PX[0] * info.dpi // 96),
                 max(least[1] - borders.bottom + borders.top, MIN_WINDOW_PX[1] * info.dpi // 96),
@@ -890,6 +898,7 @@ class DesktopController:
         grown = max(abs(command.scale_x - 1), abs(command.scale_y - 1))
         if not hold.changed and max(moved, grown) < RESIZE_DEADZONE:
             return  # fechar os punhos não pode tirar a janela do lugar nem desmaximizá-la
+        hold.scale = command.scale_x, command.scale_y
         frame = hold.frame_for(command, self._monitor().rect)
         if not hold.changed and hold.maximized and frame.covers(hold.work):
             return
@@ -914,8 +923,18 @@ class DesktopController:
 
     def _resize_end(self) -> None:
         hold, self._resize = self._resize, None
-        if hold is None or hold.waiting is None:
+        if hold is None or not hold.changed:
             return
+        self._dropped = (hold.before,) if hold.before else ()
         info = self._api.window(hold.hwnd)
+        fate = stretched(*hold.scale)
+        if fate and info is not None and info.pid == hold.pid and not info.minimized:
+            # O tamanho de antes fica guardado: é com ele que a janela volta
+            self._snaps.pop(hold.hwnd, None)
+            show = Show.MINIMIZE if fate == "minimize" else Show.MAXIMIZE
+            self._api.set_placement(hold.hwnd, show, hold.before.normal)
+            return
+        if hold.waiting is None:
+            return
         if info is not None and info.pid == hold.pid and not info.minimized:
             self._apply_size(hold, hold.waiting, info.maximized)

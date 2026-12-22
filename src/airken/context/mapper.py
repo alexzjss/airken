@@ -23,6 +23,7 @@ from airken.types import (
     ScrollEnd,
     ScrollStart,
     Shortcut,
+    Zoom,
 )
 
 # --- Vídeo ---
@@ -31,6 +32,12 @@ UNLOCK = 0.35  # s com os dedos parados até poder trocar de eixo
 VOLUME_STEP, SEEK_STEP = 1.3, 2.6  # 1 cm e 2 cm de mão por passo
 VOLUME_EVERY, SEEK_EVERY = 0.03, 0.18  # s entre passos; os players perdem setas mais rápidas
 VOLUME_QUEUE, SEEK_QUEUE = 12, 4  # passos que ainda saem depois do movimento
+
+# --- Trocar de faixa e girar fotos ---
+SKIP_TRAVEL, SKIP_WITHIN = 5.0, 0.3  # cliques (5 cm) e s
+MUSIC = 3.0  # s
+QUARTER, TURN_LOST = 55.0, 0.6  # graus para um quarto de volta; s
+ASIDE = (Action.NEXT_WINDOW, Action.PREV_WINDOW)
 
 # --- Voltar e avançar ---
 FLICK_TRAVEL, FLICK_SPEED = 5.0, 45.0  # cliques (4 cm) e cliques/s (0,35 m/s)
@@ -72,6 +79,8 @@ class ContextMapper:
 
     def reset(self) -> None:
         self._t = -math.inf  # chamada anterior
+        self._music = -math.inf
+        self._turned = (0.0, -math.inf)  # graus que as duas mãos giraram a foto, e quando
         self._flicked = (0, -math.inf)  # sentido e fim do último impulso aceito
         self._clear()
 
@@ -79,6 +88,7 @@ class ContextMapper:
         """Nenhum gesto em curso e nada por sair."""
         self._scene: Scene | None = None  # cena do ScrollStart; vale até o fim do gesto
         self._x = self._y = 0.0  # percurso da mão: + direita, + para cima
+        self._background = False  # a música toca atrás de outro programa
         self._axis = ""  # vídeo: "", "x" ou "y"
         self._level = 0  # passos já contados neste eixo
         self._moved_t = -math.inf
@@ -94,6 +104,13 @@ class ContextMapper:
         palm = "dita texto" if self._dictates(context) else "toca ou pausa"
         return f"{HINTS[context.scene]} · Palma parada {palm}"
 
+    def music(self, t: float) -> None:
+        """A palma acabou de mexer na música: por um tempo, dois dedos também são dela."""
+        self._music = t + MUSIC
+
+    def _is_music(self, context: Context, t: float) -> bool:
+        return context.scene is not Scene.VIDEO and t < self._music
+
     def map(self, commands: tuple[Command, ...], context: Context, t: float) -> tuple[Command, ...]:
         out: list[Command] = []
         for command in commands:
@@ -101,6 +118,8 @@ class ContextMapper:
                 case ScrollStart():
                     self._clear()
                     self._scene = context.scene
+                    if self._is_music(context, t):
+                        self._scene, self._background = Scene.VIDEO, True
                     out.append(command)
                 case Scroll(dx, dy) if self._scene is Scene.VIDEO:
                     self._video(-dx, -dy, t)
@@ -110,6 +129,13 @@ class ContextMapper:
                     out += self._end(command, context, t)
                 case Shortcut(Action.PLAY_PAUSE) if self._dictates(context):
                     out.append(Shortcut(Action.DICTATE))
+                case Shortcut(action, times) if context.scene is Scene.VIDEO and action in ASIDE:
+                    self._clear()
+                    self._queue_axis = "x"
+                    self._queue = times if action is Action.NEXT_WINDOW else -times
+                case Zoom(turn=turn) if context.scene is Scene.PHOTOS:
+                    out.append(command)
+                    self._rotate(turn, t, out)
                 case Shortcut(action) if (context.scene, action) in SWEEPS:
                     out.append(Shortcut(SWEEPS[context.scene, action]))
                 case ReleaseAll():
@@ -134,6 +160,7 @@ class ContextMapper:
             self._axis, self._level = "", 0
             self._x = self._y = 0.0
         self._moved_t = t
+        self._since = self._since if self._since is not None else max(self._t, t - FRAME)
         self._x += right
         self._y += up
         if not self._axis:
@@ -150,13 +177,33 @@ class ContextMapper:
         limit = SEEK_QUEUE if horizontal else VOLUME_QUEUE
         self._queue = max(-limit, min(limit, self._queue + steps))
 
+    def _skip(self, way: int, t: float, out: list[Command]) -> None:
+        """Impulso curto e solto: troca de faixa em vez de avançar o tempo."""
+        self._queue = 0
+        last, ended = self._flicked
+        if t - ended >= (SAME_AGAIN if way == last else RETURN):
+            self._flicked = (way, t)
+            # Como num carrossel: levar para a esquerda traz a próxima
+            out.append(Shortcut(Action.PREV_TRACK if way > 0 else Action.NEXT_TRACK))
+
+    def _rotate(self, turn: float, t: float, out: list[Command]) -> None:
+        angle, last = self._turned
+        angle = turn + (angle if t - last < TURN_LOST else 0.0)
+        if abs(angle) >= QUARTER:
+            # Só há atalho para um lado: três quartos dão a volta pelo outro
+            out += [Shortcut(Action.ROTATE)] * (1 if angle > 0 else 3)
+            angle -= math.copysign(90.0, angle)
+        self._turned = (angle, t)
+
     def _drain(self, context: Context, t: float, out: list[Command]) -> None:
         if not self._queue:
             return
-        if context.scene is not Scene.VIDEO:
+        horizontal = self._queue_axis == "x"
+        if context.scene is not Scene.VIDEO and (horizontal or not self._background):
             self._queue = 0  # as setas cairiam em outro programa
             return
-        horizontal = self._queue_axis == "x"
+        if horizontal and self._since is not None and t - self._since <= SKIP_WITHIN:
+            return  # ainda pode ser o impulso que troca de faixa
         if t - self._step_t < (SEEK_EVERY if horizontal else VOLUME_EVERY) - 1e-6:
             return
         more = self._queue > 0
@@ -216,6 +263,9 @@ class ContextMapper:
 
     def _end(self, end: ScrollEnd, context: Context, t: float) -> list[Command]:
         scene, out = self._scene, []
+        if scene is Scene.VIDEO and self._since is not None and t - self._since <= SKIP_WITHIN:
+            if abs(self._x) >= max(SKIP_TRAVEL, STRAIGHT * abs(self._y)):
+                self._skip(1 if self._x > 0 else -1, t, out)
         if scene in FLICKS and self._phase == "undecided" and self._since is not None:
             speed = SLIDE_SPEED if scene is Scene.SLIDES else FLICK_SPEED
             fast = abs(end.vx) >= max(speed, STRAIGHT * abs(end.vy)) and end.vx * self._x < 0

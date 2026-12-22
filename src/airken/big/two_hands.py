@@ -12,6 +12,7 @@ from typing import Literal
 
 from airken.big.hands import Seen, gap
 from airken.types import Command, Mode, ReleaseAll, Resize, ResizeEnd, ResizeStart, Zoom
+from airken.zones import stretched
 
 Kind = Literal["fist", "pinch"]
 
@@ -25,6 +26,9 @@ TAU = 0.07
 DEAD = 0.025  # m
 SIZE_REACH = 0.35  # m de separação a mais = +100% do tamanho
 MOVE_REACH = (0.45, 0.30)  # m para atravessar a tela
+FATES = {
+    "": "Redimensionando", "full": "Solte: tela cheia", "minimize": "Solte: minimizar"
+}  # fmt: skip
 SCALE_LIMITS = (0.25, 4.0)
 ZOOM_CLICKS = 5.0  # cliques ao dobrar a distância
 ZOOM_DEAD = 0.06  # em log2
@@ -104,7 +108,9 @@ class TwoHands:
                 self._tail = t
                 return self.stop(), True, ""
             commands: tuple[Command, ...] = ()
-            label = "Redimensionando" if self.active == "fist" else "Zoom"
+            label = "Zoom"
+            if self.active == "fist":
+                label = FATES[stretched(*self._sent[:2])]
             # Abrir a mão desloca os pontos: congela até saber se abriu mesmo
             if a.t == b.t == t and not (a.opening or b.opening):
                 commands = self._move(t, a.seen, b.seen)

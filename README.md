@@ -99,7 +99,9 @@ Com as duas mãos (com o celular deitado há mais espaço para elas):
 | Moldura com indicadores e polegares, parada | Captura aquela parte da tela, pronta para colar |
 | Janela no punho e a outra mão se fecha | Divide a tela com a janela de trás; mover as mãos muda a divisão |
 | Apontar para os dedos da outra palma aberta | Cinco ações do programa, uma por dedo; a pinça escolhe |
-| Dois punhos / duas pinças juntos, afastando | Redimensiona a janela / dá zoom |
+| Dois punhos / duas pinças juntos, afastando | Redimensiona a janela (bem longe, tela cheia; juntos, minimiza) / dá zoom |
+| Palma aberta parada, girando | Volume do que estiver tocando |
+| Palma aberta parada, inclinando | Rola a página |
 
 Onde o programa não informa botões, como num vídeo, o cursor aparece sozinho. Em **Ajustes → Mover-se
 pela tela** dá para ficar só com o cursor ou voltar a empurrá-lo como num touchpad. Ligando **Rosto leva o

@@ -191,6 +191,7 @@ class FakeApi:
                     frame=frame,
                     normal=normal,
                     maximized=False,
+                    minimized=False,
                     arranged=False,
                 )
             else:
@@ -1041,3 +1042,23 @@ def test_split_needs_two_windows_that_can_change_size():
     desktop.execute(Split(0.5))
     desktop.execute(Split(0.5, done=True))
     assert fake.placements == []
+
+
+def test_a_closed_hand_can_take_the_active_window_from_anywhere():
+    fake, desktop = make(window(hwnd=10), window(hwnd=11, frame=(900, 100, 1500, 700)))
+    fake.front = 11
+    desktop.execute(GrabStart(*norm(450, 300), front=True))
+    desktop.execute(GrabMove(*norm(550, 340)))
+    assert next(w for w in fake.windows if w.hwnd == 11).frame[:2] == (1000, 140)
+
+
+@pytest.mark.parametrize(("scale", "state"), [(2.0, "maximized"), (0.3, "minimized")])
+def test_two_fists_far_apart_or_together_and_back(scale, state):
+    fake, desktop = make(window())
+    before = fake.windows[0].frame
+    desktop.execute(ResizeStart(*norm(800, 500)))
+    desktop.execute(Resize(scale, 1.0))
+    desktop.execute(ResizeEnd())
+    assert getattr(fake.windows[0], state)
+    desktop.execute(Shortcut(Action.UNDO_WINDOW))
+    assert not getattr(fake.windows[0], state) and fake.windows[0].frame == before

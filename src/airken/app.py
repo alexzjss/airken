@@ -319,6 +319,7 @@ class App(QObject):
         self._tutorial: Tutorial | None = None
         self._game: GameWindow | None = None
         self.panel.custom_page.progress.usage = self.usage
+        self.pipeline.playing = lambda: (track := self.room.track) is not None and track.playing
         self.panel.custom_page.progress.play_requested.connect(self._play)
         self.panel.custom_page.progress.fix_requested.connect(self._fix_slip)
         self.stage_window.gesture = self._gesture

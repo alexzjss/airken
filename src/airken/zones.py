@@ -40,3 +40,11 @@ def zone_at(x: float, y: float) -> str:
             return f"top-{side}"
         return f"bottom-{side}" if y > 1 - QUARTER else side
     return "full" if y < TOP else ""
+
+
+def stretched(scale_x: float, scale_y: float) -> str:
+    """O que os dois punhos pedem ao soltar: ``full``, ``minimize`` ou só o novo tamanho."""
+    small, large = sorted((scale_x, scale_y))
+    if large >= 1.8 and small > 0.8:
+        return "full"
+    return "minimize" if small <= 0.4 and large < 1.2 else ""
