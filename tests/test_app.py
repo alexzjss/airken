@@ -383,7 +383,7 @@ def test_conforto_liga_e_o_f8_solta_o_celular(app, monkeypatch):
     page.owner.click()
     page.head.setCurrentIndex(1)
     page.head.activated.emit(1)
-    pump(lambda: app.remote.enabled and read[-1:] == [(True, 3)])
+    pump(lambda: app.remote.enabled and read[-1:] == [(True, 3, False)])
     assert app._needs_face() and app._needs_pose()
     app._on_hotkey()
     assert dropped
@@ -493,3 +493,20 @@ def test_a_side_keeps_what_is_in_the_hand(app):
     assert app.carrier.held is None and app.around.get("up").item == item.id
     app._on_place("up", "pull")
     assert app.bin.items[0].text == "um recado"
+
+
+def test_os_olhos_so_viram_cursor_depois_de_calibrar(app):
+    app.config.gestures.move = "hand"
+    app.panel.reload_config()
+    app.panel.move_combo.setCurrentIndex(app.panel.move_combo.findData("eyes"))
+    window = app._sighting
+    assert window is not None and app.pipeline.calibrating and app.body.sharp
+    window.close()  # desistiu
+    assert app._sighting is None and not app.pipeline.calibrating
+    assert app.config.gestures.move == "hand" and app.panel.move_combo.currentData() == "hand"
+    app._calibrate()
+    rows = [np.eye(10)[i % 10] * i for i in range(12)]
+    app.sight.fit(rows, [(i / 12, i % 3 / 3) for i in range(12)], 16 / 9)
+    app._sighting.closed.emit(True)
+    assert app.config.gestures.move == "eyes" and app.body.sharp
+    assert app.panel.move_combo.currentData() == "eyes"

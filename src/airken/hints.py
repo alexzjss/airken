@@ -36,7 +36,7 @@ SETTLED = 4.0  # s apontando antes de sugerir algo
 HINTS: dict[str, str] = {
     "scroll": "Dois dedos juntos rolam a página",
     "ring": "Segure polegar e médio: apps, janelas e ações",
-    "flick": "Mova a mão um pouco para um lado: o foco pula de botão em botão",
+    "flick": "Um peteleco curto para um lado pula para o próximo botão",
     "right": "Toque o polegar no médio para o botão direito",
     "fine": "Polegar na lateral do indicador chama o cursor, para mirar",
     "zone": "Leve a janela até uma borda para encaixar",
@@ -45,7 +45,7 @@ HINTS: dict[str, str] = {
 # Com tudo aprendido, quem hesita com a mão erguida vê um movimento que talvez não conheça
 IDEAS = {
     "shake": "Balance a mão três vezes: desfaz a última troca ou janela movida",
-    "spread": "Afaste as duas palmas: todas as janelas no ar",
+    "spread": "Junte as mãos fechadas e abra os braços: todas as janelas no ar",
     "frame": "Moldura com as duas mãos: captura um pedaço da tela",
     "fingers": "Aponte para os dedos da outra palma: ações do programa",
     "palm": "Palma aberta varrendo para os lados: troca de janela ou de aba",

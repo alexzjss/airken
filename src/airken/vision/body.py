@@ -27,6 +27,7 @@ from airken.vision import model
 log = logging.getLogger(__name__)
 
 _MAX_SIDE = 480  # lado maior da imagem entregue aos modelos
+_SHARP_SIDE = 1024  # para ler os olhos, cada pixel da íris conta
 _MAX_FAILURES = 3  # inferências seguidas com erro antes de desistir do modelo
 _HEAD_MAX_AGE_S = 1.0  # por quanto tempo a cabeça vista pelo corpo ainda orienta o recorte
 _DARK = 12  # brilho médio (0 a 255) de uma câmera tapada ou sem luz
@@ -63,6 +64,31 @@ def expression(shapes) -> tuple[float, float]:
     return float(blink), float(found.get("jawOpen", 0.0))
 
 
+# Canto de fora e de dentro na ordem em que aparecem na imagem, pálpebras e íris
+_EYES = ((33, 133, 159, 145, 468), (362, 263, 386, 374, 473))
+
+
+def eye_shape(points: np.ndarray) -> tuple[float, ...]:
+    """Medidas de ``Face.eyes``; ``points`` em pixels da imagem sem espelhar."""
+    if len(points) < 478:
+        return ()
+    found: list[float] = []
+    for first, last, upper, lower, iris in _EYES:
+        across = points[last] - points[first]
+        wide = float(np.linalg.norm(across))
+        if wide < 1.0:
+            return ()
+        across = across / wide
+        down = np.array([-across[1], across[0]])
+        off = points[iris] - (points[first] + points[last]) / 2
+        found += (
+            -float(off @ across) / wide,  # sem espelhar, a direita da pessoa é a esquerda
+            float(off @ down) / wide,
+            float((points[lower] - points[upper]) @ down) / wide,
+        )
+    return tuple(found)
+
+
 def to_face(landmarks, matrix, box: Box, width: int, height: int) -> Face:
     """Converte o resultado obtido num recorte para o quadro inteiro, já espelhado."""
     points = np.array([(p.x, p.y) for p in landmarks], dtype=np.float64)
@@ -77,6 +103,7 @@ def to_face(landmarks, matrix, box: Box, width: int, height: int) -> Face:
         x=float(1.0 - (x0 + center[0] * w) / width),
         y=float((y0 + center[1] * h) / height),
         size=float((high[1] - low[1]) * h / height),
+        eyes=eye_shape(points * (w, h)),
     )
 
 
@@ -124,9 +151,32 @@ def face_box(head: tuple[float, float, float] | None, current: Box, width: int, 
     return (left, top, side, side)
 
 
-def _downscale(image: np.ndarray) -> np.ndarray:
+def eyes_box(head: tuple[float, float, float], current: Box) -> Box:
+    """Recorte justo e sempre centrado no rosto, mesmo que saia da imagem.
+
+    A leitura da íris muda com o lugar e o tamanho do rosto no recorte; para comparar um quadro
+    com outro, os dois ficam presos.
+    """
+    x, y, size = head
+    side = current[2] if current[2] == current[3] else 0
+    if not 0.40 * side < size < 0.50 * side:
+        side = max(int(size / 0.45), 96)
+    return (int(x - side / 2), int(y - side / 2), side, side)
+
+
+def cut(image: np.ndarray, box: Box) -> np.ndarray:
+    """O recorte; o que passa da borda repete o último pixel."""
     height, width = image.shape[:2]
-    scale = _MAX_SIDE / max(height, width)
+    x0, y0, w, h = box
+    x1, y1 = x0 + w, y0 + h
+    inside = image[max(y0, 0) : max(y1, 0), max(x0, 0) : max(x1, 0)]
+    over = (max(-y0, 0), max(y1 - height, 0), max(-x0, 0), max(x1 - width, 0))
+    return cv2.copyMakeBorder(inside, *over, cv2.BORDER_REPLICATE) if any(over) else inside
+
+
+def _downscale(image: np.ndarray, most: int = _MAX_SIDE) -> np.ndarray:
+    height, width = image.shape[:2]
+    scale = most / max(height, width)
     if scale >= 1:
         return np.ascontiguousarray(image)
     size = (round(width * scale), round(height * scale))
@@ -168,7 +218,8 @@ class BodyTracker:
         self.person: tuple[float, bool] | None = None  # quando se olhou e se havia alguém
         self._face_t = self._looked_t = 0.0
         self.people = 1  # corpos procurados; muda com ``set_reading``
-        self.expressions = False  # lê olhos e boca
+        self.expressions = False  # lê piscadas e boca
+        self.sharp = False  # o olhar move o cursor: o rosto vai ao modelo sem encolher
         self.owner: tuple[float, float] | None = None  # cabeça de quem manda, espelhada
         self._rate = rate_hz
         self._made: dict[str, object] = {}  # com que opção cada modelo foi criado
@@ -213,11 +264,12 @@ class BodyTracker:
             self._latest = self.person = None
             self._condition.notify()
 
-    def set_reading(self, head: bool, people: int) -> None:
-        """``head``: a cabeça move o cursor, então o rosto é lido no ritmo da câmera."""
+    def set_reading(self, head: bool, people: int, eyes: bool = False) -> None:
+        """``head`` e ``eyes``: movem o cursor, então o rosto é lido no ritmo da câmera."""
         with self._condition:
-            self.expressions, self.people = head, max(people, 1)
-            self._period = 1.0 / max(HEAD_RATE if head else self._rate, 0.1)
+            fast = head or eyes
+            self.expressions, self.people, self.sharp = fast, max(people, 1), eyes
+            self._period = 1.0 / max(HEAD_RATE if fast else self._rate, 0.1)
             self._condition.notify()
 
     def close(self) -> None:
@@ -386,7 +438,7 @@ class BodyTracker:
     def _detect(self, name: str, image: np.ndarray, t: float):
         # O modo VIDEO exige carimbos estritamente crescentes.
         self._last_ms = max(int(t * 1000), self._last_ms + 1)
-        data = _downscale(image)
+        data = _downscale(image, _SHARP_SIDE if name == "face" and self.sharp else _MAX_SIDE)
         return self._landmarkers[name].detect_for_video(
             mp.Image(image_format=mp.ImageFormat.SRGB, data=data), self._last_ms
         )
@@ -410,15 +462,15 @@ class BodyTracker:
             if head is None or math.hypot(head[0] - x, head[1] - y) > 1.2 * head[2]:
                 head = (x, y, self._pose_head[1][2])
         if head is not None:
-            box = face_box(head, current, width, height)
+            sharp = self.sharp and self._face_head is not None
+            box = eyes_box(head, current) if sharp else face_box(head, current, width, height)
         elif self._misses % 4 >= 2:  # sem pista: tenta também o miolo da imagem
             side = int(0.6 * min(width, height))
             box = ((width - side) // 2, (height - side) // 2, side, side)
         else:
             box = (0, 0, width, height)
         self._box = box
-        x0, y0, w, h = box
-        result = self._detect("face", frame.image[y0 : y0 + h, x0 : x0 + w], frame.t_recv)
+        result = self._detect("face", cut(frame.image, box), frame.t_recv)
         if not result.face_landmarks or not result.facial_transformation_matrixes:
             self._misses += 1
             # Um erro só costuma ser o rastreio se reajustando ao recorte novo.

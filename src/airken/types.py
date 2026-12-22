@@ -53,6 +53,9 @@ class Face:
     # 0..1, só lidos quando a cabeça move o cursor
     blink: float = 0.0  # os dois olhos fechados
     mouth: float = 0.0  # boca aberta
+    # Olho direito e olho esquerdo: íris para a direita da pessoa, para baixo e abertura da
+    # pálpebra, em larguras do olho
+    eyes: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, eq=False)

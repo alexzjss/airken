@@ -46,3 +46,15 @@ def test_two_hands_turn_on_once_for_those_who_had_the_old_default(tmp_path):
     config.big.two_hands = False  # desligado depois, de propósito
     config.save(path)
     assert not Config.load(path).big.two_hands
+
+
+def test_o_foco_que_salta_sai_uma_vez_e_pode_voltar(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"setup": {"pair": true}, "gestures": {"move": "focus"}}')
+    config = Config.load(path)
+    assert config.gestures.move == "hand"
+    config.gestures.move = "focus"
+    config.save(path)
+    assert Config.load(path).gestures.move == "focus"
+    path.write_text('{"gestures": {"move": "push"}}')
+    assert Config.load(path).gestures.move == "push"

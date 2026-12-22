@@ -344,6 +344,14 @@ def test_zone_shows_where_the_window_will_land():
     assert rig.view.kind == ""
 
 
+def test_a_window_taken_at_the_top_is_not_maximized_until_it_leaves():
+    rig = Rig()
+    rig.do(GrabStart(0.5, 0.05), GrabMove(0.6, 0.0))
+    assert rig.do(GrabEnd(0.6, 0.0))[0].zone == ""
+    rig.do(GrabStart(0.5, 0.05), GrabMove(0.5, 0.4), GrabMove(0.5, 0.0))
+    assert rig.do(GrabEnd(0.5, 0.0))[0].zone == "full"
+
+
 def test_waiting_at_the_edge_offers_the_other_screen_only_if_there_is_one():
     for sides, zone in ((frozenset(), "left"), (frozenset({"left"}), "screen-left")):
         rig = Rig()

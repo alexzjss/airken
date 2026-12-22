@@ -14,6 +14,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
+import numpy as np
+
+from airken import eyes
 from airken.around import NAMES, Around, Glance
 from airken.big import BigGestures, BigOutput, HeadPointer, People
 from airken.big.gaze import Gaze
@@ -42,6 +45,7 @@ from airken.stage.reach import Reach
 from airken.types import (
     Action,
     BodyFrame,
+    ButtonDown,
     Command,
     Context,
     Desktop,
@@ -99,6 +103,10 @@ THUMB_LABELS = {
     ("button", "yes"): "Segure: apertar o botão",
     ("button", "no"): "Segure: campo anterior",
 }
+# Onde o olhar leva o cursor. No teclado e no desenho a mão precisa ser exata
+EYES_IN = ("", "grid", "labels", "space", "hub", "album", "offer", "place")
+REACH = (0.05, 0.16)  # alturas de tela: folga dada ao erro medido na calibração
+OUTSIDE = 0.2
 SIDE_SECONDS, SIDE_AGAIN = 0.25, 1.2  # s de rosto virado com a palma; s depois de agir
 GOING_BACK = 2.5  # s em que o movimento contrário é só a mão voltando
 OPEN_SECONDS = 0.6  # de palma aberta antes de empurrar ou puxar; nas gravações, puxar nunca enganou
@@ -203,6 +211,10 @@ class Pipeline:
         self._reach = Reach()
         self._comfort = comfort or ComfortConfig()
         self._head = HeadPointer()
+        self.sight: eyes.Sight | None = None
+        self.calibrating = False  # os olhos estão sendo medidos: nenhuma imagem é pulada
+        self._fixed, self._lead = eyes.Watch(), eyes.Lead()
+        self._eyes_lead = False
         self._people = People()
         self._own_body: BodyFrame | None = None  # só o de quem manda, se há mais gente
         self._hand_state = EngineState()  # o do motor fino, sem a cabeça por cima
@@ -463,7 +475,7 @@ class Pipeline:
         recording = self._recorder is not None and self._recorder.active
         teaching = self._training is not None or self._practice is not None
         head = self._head_on and self._enabled
-        if busy or recording or teaching or head or not self._economy():
+        if busy or recording or teaching or head or self.calibrating or not self._economy():
             self._seen_t = t
         self._rest(t - self._seen_t > REST_AFTER)
         if self._resting and t - self._looked_at < REST_PERIOD:
@@ -498,6 +510,9 @@ class Pipeline:
                 self._talk.reset()
                 self._undo.forget()
                 self._gaze.reset()
+                self._fixed.reset()
+                self._lead.reset()
+                self._eyes_lead = False
                 self._head.reset()
                 self._head.asleep = False
                 self._people.reset()
@@ -518,7 +533,7 @@ class Pipeline:
                     self._engine.start = start
                 if self._stage is not None:
                     held = self._support.pose in ("fist", "two")
-                    self._engine.can_flick = self._stage.can_flick and not held
+                    self._engine.can_flick = self._stage.can_flick and not (held or self._eyes_on)
                     self._engine.can_step = self._stage.can_step and not held
                 output = advance()
                 if any(isinstance(c, ReleaseAll) for c in output.commands):
@@ -654,6 +669,7 @@ class Pipeline:
         if self._people.passed or self._people.passing > 0.25:
             return self._hand_over(hands)
         self._nodded(body)
+        self._read_eyes(body)
         idle = state.mode in (Mode.IDLE, Mode.ARMING)
         # Para o Windows, o cursor que a cabeça move também é alguém usando o mouse
         if idle and not self._head_on and self._idle_seconds() < TYPING_PAUSE:
@@ -715,6 +731,7 @@ class Pipeline:
                 self._engine.screen_aspect,
             ):
                 self._tune()
+            output = self._by_eyes(output)
             glance = self._glance(state, output.state)
             commands = (*release, *big.commands, *output.commands, *glance)
             return EngineOutput(output.state, commands)
@@ -740,7 +757,7 @@ class Pipeline:
     def _with_head(self, output: EngineOutput, hands: HandFrame | None) -> EngineOutput:
         """A cabeça leva o cursor; a mão, se estiver ativa, só clica, rola e escolhe."""
         self._hand_state = output.state
-        self._engine.anchored = self._head_on
+        self._engine.anchored = self._head_on or self._eyes_lead
         if not self._head_on:
             return output
         head, mode = self._head, output.state.mode
@@ -850,9 +867,60 @@ class Pipeline:
             self._usage.count(name)
         return mine
 
+    @property
+    def _eyes_on(self) -> bool:
+        if self._config.move != "eyes" or self.sight is None or not self.sight.ready:
+            return False
+        return self._stage is not None and self._practice is None and not self._head_on
+
+    def _read_eyes(self, body: BodyFrame | None) -> None:
+        if not self._eyes_on:
+            self._fixed.reset()
+        elif body is not None and body.t > self._fixed.t:
+            row = eyes.measure(body.face, body.aspect)
+            if row is not None:
+                self._fixed.update(body.t, self.sight.see(row), row, self.sight.error)
+
+    def _by_eyes(self, output: EngineOutput) -> EngineOutput:
+        """O olhar leva o cursor até perto; a mão corrige, e o clique ensina o olhar."""
+        lead, watch, mode = self._lead, self._fixed, output.state.mode
+        self._eyes_lead = False
+        if not self._eyes_on or output.state.cursor is None:
+            lead.reset()
+            return output
+        aspect = self._engine.screen_aspect
+        cursor = np.array(output.state.cursor) * (aspect, 1.0)
+        if any(isinstance(c, ButtonDown) and c.button == "left" for c in output.commands):
+            if watch.row is not None and self._hands_t - watch.t < eyes.STALE:
+                self.sight.learn(watch.row, cursor)
+        if mode is not Mode.POINTING:
+            lead.rest()
+            return output
+        if self._stage_kind not in EYES_IN:
+            return output
+        fresh = self._hands_t - watch.t < eyes.STALE
+        reach = min(max(self.sight.error, REACH[0]), REACH[1])
+        gaze = lead.update(
+            self._hands_t, watch.place if fresh else None, cursor, *self._engine.reading, reach
+        )
+        self._eyes_lead = lead.by_eyes
+        if not lead.by_eyes:
+            return output
+        place = None
+        if gaze is not None and -OUTSIDE < gaze[0] < aspect + OUTSIDE and abs(gaze[1] - 0.5) < 0.7:
+            x, y = min(max(gaze[0] / aspect, 0.0), 1.0), min(max(gaze[1], 0.0), 1.0)
+            place = self._stage.held((x, y), output.state.cursor, reach)
+        if place is None:
+            return output
+        self._engine.jump(*place)
+        kept = tuple(c for c in output.commands if not isinstance(c, MoveTo))
+        state = replace(output.state, cursor=place)
+        return EngineOutput(state, (*kept, MoveTo(*place, exact=True)))
+
     def _glance(self, before: EngineState, after: EngineState) -> tuple[Command, ...]:
         """O rosto leva o foco à parte da tela para onde aponta; a mão só ajusta."""
-        if self._stage is None or not self._stage.config.glance or after.mode is not Mode.POINTING:
+        off = self._stage is None or not self._stage.config.glance or self._eyes_on
+        if off or after.mode is not Mode.POINTING:
             self._faced = None
             return ()
         turn = self._big.turn
@@ -1004,6 +1072,9 @@ class Pipeline:
         if pair.event in ("spread", "gather"):
             if (pair.event == "spread") != space:
                 stage.show("space")  # de novo, fecha
+            elif pair.event == "gather" and pair.thrown:
+                big = replace(big, commands=(*big.commands, Shortcut(Action.SHOW_DESKTOP)))
+                self._big.say(hands.t, "Área de trabalho")
         elif pair.event == "shot" and pair.frame is not None:
             box = pair.frame
             stage.on_object(f"shot:{box.x0:.4f},{box.y0:.4f},{box.x1:.4f},{box.y1:.4f}")

@@ -2,6 +2,13 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.13.0
+
+- **Olhos como cursor.** O olhar leva o cursor até perto, o botão mais próximo o segura, a mão corrige 1 ou 2 cm e a pinça clica. Calibre em meio minuto em **Ajustes → Calibrar o olhar**; a tela mostra o erro medido.
+- **O foco não salta mais de botão em botão.** Ele ficava preso nas abas e barras. Agora a mão vale a tela inteira, também para quem já usava o airken. O modo antigo continua em **Ajustes → Mover-se pela tela**.
+- **Abrir e recolher.** Mãos fechadas juntas que abrem os braços mostram todas as janelas; recolher para baixo, fechando, guarda. Recolher de novo mostra a área de trabalho.
+- **Menos disparos sozinhos.** Uma janela agarrada no alto da tela não vai mais para tela cheia sem sair dali, e o menu dos dedos só abre com o indicador apontando.
+
 ## 0.12.0
 
 - **Folhear uma pasta.** Os arquivos da pasta aberta no Explorador, um por vez: varra para passar, puxe para abrir, jogue para uma pasta de cada lado ou para a Lixeira. Nada muda de lugar até você sair, e balançar a mão desfaz.

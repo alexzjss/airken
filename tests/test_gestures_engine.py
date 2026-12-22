@@ -899,7 +899,7 @@ def test_one_calm_sweep_crosses_the_screen_and_small_moves_stay_small(fps):
 
 
 def walker(**config):
-    s = Sim(config=GestureConfig(**config)).arm((0.0, 0.0))
+    s = Sim(config=GestureConfig(**{"move": "focus", **config})).arm((0.0, 0.0))
     s.go(LOOSE, secs=0.2)
     s.engine.can_flick = s.engine.can_step = True
     s.hold(0.3)

@@ -50,6 +50,7 @@ from airken.catalog import BY_ID, Gesture  # noqa: E402
 from airken.context.watcher import create_context_watcher  # noqa: E402
 from airken.desktop.hotkey import EmergencyHotkey  # noqa: E402
 from airken.desktop.keys import KeyWatcher  # noqa: E402
+from airken.eyes import Sight  # noqa: E402
 from airken.games import GAMES  # noqa: E402
 from airken.gestures.habit import Habit  # noqa: E402
 from airken.gestures.training import TrainingStatus  # noqa: E402
@@ -87,6 +88,7 @@ from airken.ui import theme  # noqa: E402
 from airken.ui.actions import name_of  # noqa: E402
 from airken.ui.card import CardWindow  # noqa: E402
 from airken.ui.carrier import Carrier  # noqa: E402
+from airken.ui.eyes import EyesWindow  # noqa: E402
 from airken.ui.flash import FlashWindow  # noqa: E402
 from airken.ui.game import GameWindow  # noqa: E402
 from airken.ui.gestures import as_card  # noqa: E402
@@ -162,6 +164,11 @@ class App(QObject):
         theme.apply(config.look)
         self.slot = FrameSlot()
         self.recorder = SessionRecorder()
+        self._sighting: EyesWindow | None = None
+        self._was_on = False  # o controle, antes de medir o olhar
+        self.sight = Sight(data_dir() / "eyes.json")
+        if config.gestures.move == "eyes" and not self.sight.ready:
+            config.gestures.move = "hand"
         self.body = BodyTracker(face=self._needs_face(), pose=self._needs_pose())
         self._set_reading()
         # Nesta ordem: na primeira vez os dois geram os mesmos módulos do UI Automation.
@@ -325,7 +332,9 @@ class App(QObject):
         self.tray = Tray(self.panel)
         self._tutorial: Tutorial | None = None
         self._game: GameWindow | None = None
+        self.panel.eyes_requested.connect(self._calibrate)
         self.panel.custom_page.progress.usage = self.usage
+        self.pipeline.sight = self.sight
         self.pipeline.around, self.pipeline.on_place = self.around, self.place_asked.emit
         self.said.connect(self.overlay.flash, Qt.ConnectionType.QueuedConnection)
         self.pipeline.playing = lambda: (track := self.room.track) is not None and track.playing
@@ -444,6 +453,7 @@ class App(QObject):
         self.usage.save()
         self.habit.save()
         self.places.save()
+        self.sight.save()
         self.config.save()
 
     def _make_tracker(self, busy) -> HandTracker:
@@ -535,14 +545,17 @@ class App(QObject):
     def _needs_face(self) -> bool:
         big = self.config.big
         head = self.config.comfort.head != "off"
-        return big.head or big.body or head or self.config.stage.gaze or self._watches()
+        eyes = self.config.gestures.move == "eyes" or self._sighting is not None
+        return big.head or big.body or head or eyes or self.config.stage.gaze or self._watches()
 
     def _needs_pose(self) -> bool:
         return self.config.big.body or self.config.comfort.owner
 
     def _set_reading(self) -> None:
         comfort = self.config.comfort
-        self.body.set_reading(comfort.head != "off", MOST_PEOPLE if comfort.owner else 1)
+        eyes = self.config.gestures.move == "eyes" or self._sighting is not None
+        people = MOST_PEOPLE if comfort.owner else 1
+        self.body.set_reading(comfort.head != "off", people, eyes)
 
     def _allow_pad(self) -> None:
         allowed = self.config.comfort.phone
@@ -1149,6 +1162,43 @@ class App(QObject):
         self.panel.custom_page.progress.set_tuned(before, why)
         self._on_config()
 
+    def _calibrate(self) -> None:
+        """Mede o olhar na tela controlada. Só vale no fim, se a pessoa aceitar."""
+        if self._sighting is not None:
+            return
+        self._was_on = self.pipeline.snapshot().enabled
+        self._show_control(False)
+        self.pipeline.set_enabled(False)
+        screen = controlled_screen(self.config.desktop.monitor)
+        window = self._sighting = EyesWindow(self.sight, self.body.latest)
+        window.closed.connect(self._end_calibration)
+        self.pipeline.calibrating = True
+        self.body.set_enabled(self._needs_face(), self._needs_pose())
+        self._set_reading()
+        window.setScreen(screen)
+        window.setGeometry(screen.geometry())
+        window.showFullScreen()
+        window.activateWindow()
+
+    def _end_calibration(self, accepted: bool) -> None:
+        window, self._sighting = self._sighting, None
+        if window is None:
+            return
+        self.pipeline.calibrating = False
+        window.close()
+        window.deleteLater()
+        if accepted:
+            self.sight.save()
+            self.config.gestures.move = "eyes"
+        else:
+            self.sight.restore()
+            if self.config.gestures.move == "eyes" and not self.sight.ready:
+                self.config.gestures.move = "hand"
+        self.panel.reload_config()
+        self._on_config()
+        if self._was_on:
+            self._choose_control(True)
+
     def _end_game(self) -> None:
         window, self._game = self._game, None
         if window is None:
@@ -1173,6 +1223,7 @@ class App(QObject):
                 "camera": [status.width, status.height, round(status.fps, 1)],
                 "delegate": self.pipeline.snapshot().stats.delegate,
                 "learnt": asdict(self.habit.learnt),
+                "eyes": self.sight.export(),
             }
             try:
                 self.recorder.start(self.config, meta)

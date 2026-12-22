@@ -133,3 +133,30 @@ def test_moving_away_closes_the_menu():
     assert touch(two, LOOSE, 2, 0.4)[-1].finger == 2
     out = two.go((OPEN, LOOSE), 0.8, None, (0.25, 0.1))
     assert out[-1].finger < 0 and events(two.out) == []
+
+
+def test_open_hands_close_together_do_not_ask_for_the_menu():
+    two = Two()
+    touch(two, OPEN, 2, 0.4)
+    assert all(o.finger < 0 for o in touch(two, OPEN, 2, 0.8))
+
+
+@pytest.mark.parametrize("aspect", [16 / 9, 9 / 16])
+def test_closed_hands_thrown_open_and_pulled_back(aspect):
+    two = Two(aspect, scale=1.0)
+    two.go((FIST, FIST), 0.3, (-0.08, 0.1), (0.08, 0.1))
+    two.t += 0.2  # no meio do gesto as mãos borram e somem
+    two.at = (np.array((-0.15, -0.05)), np.array((0.15, -0.05)))
+    (out,) = [o for o in two.go((OPEN, OPEN), 0.5) if o.event]
+    assert out.event == "spread" and out.thrown
+    two.t += 0.2
+    two.at = (np.array((-0.08, 0.1)), np.array((0.08, 0.1)))
+    (out,) = [o for o in two.go((FIST, FIST), 0.3) if o.event]
+    assert out.event == "gather" and out.thrown
+
+
+def test_a_window_in_the_fist_is_not_a_burst():
+    two = Two(scale=1.0)
+    two.go((FIST, FIST), 0.3, (-0.08, 0.1), (0.08, 0.1), Mode.GRABBING)
+    two.at = (np.array((-0.15, -0.05)), np.array((0.15, -0.05)))
+    assert events(two.go((OPEN, OPEN), 0.5, mode=Mode.GRABBING)) == []

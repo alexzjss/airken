@@ -69,9 +69,9 @@ ação à sua escolha. Se dois fizerem o mesmo ou usarem poses iguais, o cartão
 | Gesto | Ação |
 |---|---|
 | Palma aberta por 0,5 s | Ativa o cursor |
-| Mover a mão uns 2 cm para um lado | O foco, um contorno de luz, salta para o próximo botão; ficar lá segue andando |
-| Movimento longo | O foco vai direto aonde ele aponta |
-| Polegar na lateral do indicador | Chama o cursor, com lupa: 20 cm de mão são a tela inteira. Soltar volta ao foco |
+| Mover a mão | Leva o cursor: 20 cm de mão são a tela inteira, e os botões o atraem |
+| Peteleco curto | Pula para o próximo botão daquele lado |
+| Polegar na lateral do indicador | Cursor fino, com lupa |
 | Pinça polegar + indicador | Clica e arrasta; na borda de uma janela, redimensiona |
 | Toque de polegar no médio, com os dedos esticados | Botão direito |
 | **Segurar polegar e médio** | Abre o [anel](#anel) em volta do cursor |
@@ -95,7 +95,8 @@ Com as duas mãos (com o celular deitado há mais espaço para elas):
 
 | Gesto | Ação |
 |---|---|
-| Afastar / juntar as palmas abertas | Abre todas as janelas no ar / guarda |
+| Mãos fechadas juntas, abrindo os braços para cima | Abre todas as janelas no ar |
+| Mãos abertas, recolhendo para baixo e fechando | Guarda as janelas; sem elas no ar, mostra a área de trabalho |
 | Moldura com indicadores e polegares, parada | Captura aquela parte da tela, pronta para colar |
 | Janela no punho e a outra mão se fecha | Divide a tela com a janela de trás; mover as mãos muda a divisão |
 | Apontar para os dedos da outra palma aberta | Cinco ações do programa, uma por dedo; a pinça escolhe |
@@ -103,9 +104,21 @@ Com as duas mãos (com o celular deitado há mais espaço para elas):
 | Palma aberta parada, girando | Volume do que estiver tocando |
 | Palma aberta parada, inclinando | Rola a página |
 
-Onde o programa não informa botões, como num vídeo, o cursor aparece sozinho. Em **Ajustes → Mover-se
-pela tela** dá para ficar só com o cursor ou voltar a empurrá-lo como num touchpad. Ligando **Rosto leva o
-foco**, virar o rosto para um lado da tela leva o foco para lá.
+### Olhos como cursor
+
+Em **Ajustes → Calibrar o olhar**, olhe para treze pontos durante meio minuto. Depois:
+
+1. Olhe para onde quer ir. O cursor vai até lá e gruda no botão mais próximo.
+2. Se ele parar no vizinho, mova a mão 1 ou 2 cm para corrigir.
+3. Junte polegar e indicador para clicar. Cada clique também corrige o olhar.
+
+Uma câmera comum lê o olhar com erro de alguns centímetros, então a mão continua sendo o ajuste fino.
+Ajuda muito deixar o celular logo abaixo da tela, perto do rosto, com luz na frente. A calibração mostra o
+erro medido e só oferece ligar se ele servir. Mudou o celular de lugar? Calibre de novo.
+
+Em **Ajustes → Mover-se pela tela** também dá para usar um foco que salta de botão em botão ou empurrar o
+cursor como num touchpad. Ligando **Rosto leva o foco**, virar o rosto para um lado da tela leva o cursor
+para lá.
 
 Alguns mudam conforme o aplicativo em primeiro plano:
 
@@ -343,6 +356,8 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - Os nomes dos arquivos e as imagens da pasta que você manda folhear, só enquanto ela está na tela.
 - O título da música que toca, só para o painel rápido.
 - Os lembretes que você cria ficam em `reminders.json`, no PC, e são apagados quando tocam.
+- Com os olhos como cursor, `eyes.json` guarda no PC as medidas da calibração: posição da íris, abertura dos
+  olhos e ângulo da cabeça, em números. Nenhuma imagem. Uma sessão gravada também leva essas medidas.
 - Se há alguém diante da câmera, sem guardar imagem nem saber quem é.
 - A imagem das janelas abertas, só enquanto a troca de janelas, a central ou o espaço estão na tela.
 - Quanto do processador, da memória e do disco está em uso, só com a central aberta.

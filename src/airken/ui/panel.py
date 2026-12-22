@@ -219,6 +219,7 @@ def _frame(role: str) -> QFrame:
 class ControlPanel(QMainWindow):
     control_toggled = Signal(bool)
     training_requested = Signal()
+    eyes_requested = Signal()  # medir o olhar
     comfort_requested = Signal()  # o teste rápido, na mesma tela do treino
     training_cancelled = Signal()
     record_toggled = Signal(bool)
@@ -638,11 +639,17 @@ class ControlPanel(QMainWindow):
             column,
             "Mover-se pela tela",
             (
-                ("O foco salta de botão em botão", "focus"),
                 ("A mão vale a tela inteira", "hand"),
+                ("Os olhos levam, a mão ajusta", "eyes"),
+                ("O foco salta de botão em botão", "focus"),
                 ("Empurrar o cursor", "push"),
             ),
         )
+        self.eyes_button = QPushButton("Calibrar o olhar")
+        self.eyes_button.setToolTip("Meio minuto olhando para pontos na tela")
+        self.eyes_button.clicked.connect(self.eyes_requested)
+        column.addWidget(self.eyes_button)
+        column.addSpacing(12)
         self.hand_combo = self._combo(
             column,
             "Mão de controle",
@@ -766,6 +773,9 @@ class ControlPanel(QMainWindow):
         self._debounce.start()
 
     def _on_move(self) -> None:
+        if self.move_combo.currentData() == "eyes":
+            self.eyes_requested.emit()  # quem liga é o fim da calibração
+            return
         self.config.gestures.move = self.move_combo.currentData()
         self._changed()
 

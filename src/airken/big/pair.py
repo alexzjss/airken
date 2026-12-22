@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from airken.big.burst import Burst
 from airken.big.hands import Seen, gap, raised
 from airken.types import Command, Hand, Mode, Split, Target
 
@@ -24,6 +25,7 @@ SAME_PERSON = 1.8
 NEAR, FAR, WITHIN = 0.24, 0.15, 1.0
 JOINED = 0.24
 PALMS_AGAIN = 1.5
+AGAIN = 0.45  # fechar e abrir de novo já é outro pedido
 
 # Moldura
 FRAMED = 0.25  # s de pose até a prévia aparecer
@@ -40,7 +42,8 @@ SPLIT_LIMITS, SPLIT_STEP = (0.25, 0.75), 0.01
 
 # Menu nos dedos
 TOUCH_IN, TOUCH_OUT = 0.055, 0.085  # m da ponta do indicador à ponta mais próxima
-TOUCH_AFTER, TOUCH_LEAVE = 0.18, 0.35  # s
+TOUCH_AFTER, TOUCH_LEAVE = 0.30, 0.35  # s
+POINTS, CURLED = 0.80, 0.60  # indicador esticado e os outros três recolhidos
 SWITCH = 0.006  # m a menos para trocar de dedo
 TAP_ON, TAP_OFF = 0.36, 0.55  # palmas entre polegar e indicador
 TIPS = (4, 8, 12, 16, 20)
@@ -51,6 +54,7 @@ class PairOutput:
     commands: tuple[Command, ...] = ()
     capture: bool = False
     event: str = ""  # spread, gather, shot ou tap
+    thrown: bool = False  # de mãos fechadas para abertas, ou o contrário
     frame: Target | None = None  # a moldura, em telas
     progress: float = 0.0
     finger: int = -1  # dedo da palma sob o indicador; -1 = sem menu
@@ -62,6 +66,7 @@ class Pair:
         self.reset()
 
     def reset(self) -> None:
+        self._burst = Burst()
         self._palms: deque[tuple[float, float]] = deque()
         self._quiet = -math.inf
         self._framed: float | None = None
@@ -90,6 +95,12 @@ class Pair:
         """``aspect`` da imagem e ``screen`` da tela; ``helper`` é a mão de apoio."""
         self._grabbing = (self._grabbing or t) if mode is Mode.GRABBING else None
         two = seen if len(seen) == 2 and _together(*seen) else None
+        # Com uma janela no punho, fechar e abrir as mãos é outra conversa
+        event = self._burst.update(t, seen) if mode is not Mode.GRABBING else ""
+        if event and t >= self._quiet:
+            self._palms.clear()
+            self._quiet = t + AGAIN
+            return PairOutput(capture=True, event=event, thrown=True)
         return (
             self._dividing(t, two, helper)
             or self._framing(t, two, aspect, screen)
@@ -203,6 +214,8 @@ class Pair:
             return self._leave(t)
         hand = two[0] if two[1] is palm else two[1]
         scale = math.sqrt(hand.f.scale * palm.f.scale)
+        if not shown and not _points(hand):
+            return self._leave(t)  # duas mãos abertas perto uma da outra não pedem menu
         ratio = hand.x / max(hand.f.anchor[0], 1e-6)  # a proporção da imagem
         tips = np.asarray(palm.hand.points, float)[list(TIPS), :2] * (ratio, 1.0)
         tip = np.asarray(hand.hand.points, float)[8, :2] * (ratio, 1.0)
@@ -246,3 +259,8 @@ def _corner(s: Seen) -> bool:
     """Um L: indicador esticado, polegar longe dele e os outros três dobrados."""
     index, *others = s.f.fingers
     return index > 0.70 and max(others) < 0.45 and s.f.pinch_index > 0.70
+
+
+def _points(hand: Seen) -> bool:
+    index, *others = hand.f.fingers
+    return index > POINTS and sum(others) / len(others) < CURLED

@@ -406,7 +406,7 @@ def _decode_body(data: list) -> BodyFrame:
     return BodyFrame(
         t,
         aspect,
-        None if face is None else Face(**face),
+        None if face is None else Face(**{**face, "eyes": tuple(face.get("eyes", ()))}),
         None if pose is None else np.array(pose, dtype=np.float32).reshape(33, 3),
     )
 

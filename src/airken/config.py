@@ -41,10 +41,10 @@ class VisionConfig:
 
 @dataclass(slots=True)
 class GestureConfig:
-    # Como se anda pela tela. focus: o foco salta de elemento em elemento e o cursor só aparece
-    # com o polegar na lateral do indicador ou onde não há elementos conhecidos; hand: um
-    # quadro de 20 cm no ar vale a tela; push: empurra o cursor, como num touchpad.
-    move: str = "focus"
+    # Como se anda pela tela. hand: um quadro de 20 cm no ar vale a tela; eyes: o olhar leva e a
+    # mão corrige, depois de calibrar; focus: o foco salta de elemento em elemento e o cursor só
+    # aparece com o polegar na lateral do indicador; push: empurra o cursor, como num touchpad.
+    move: str = "hand"
     # 1.0 = velocidade padrão
     pointer_speed: float = 1.0
     control_side: str = "any"  # any | left | right
@@ -183,6 +183,7 @@ class StartupConfig:
 class SetupConfig:
     done: bool = False  # o passo a passo inicial já foi visto ou pulado
     pair: bool = True  # quem salvou antes disto tinha as duas mãos desligadas de fábrica
+    move: bool = True  # quem salvou antes disto tinha o foco que salta de fábrica
 
 
 @dataclass(slots=True)
@@ -217,6 +218,7 @@ class Config:
                 if stage.get(pose) == "":
                     del stage[pose]
         _pair_on(raw)
+        _move_by_hand(raw)
         for section in fields(config):
             values = raw.get(section.name)
             if not isinstance(values, dict):
@@ -236,6 +238,15 @@ class Config:
         temp = path.with_suffix(".tmp")
         temp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
         temp.replace(path)
+
+
+def _move_by_hand(raw: dict) -> None:
+    """O foco que salta deixou de ser o padrão: numa fileira de abas ele não saía de lá."""
+    setup, gestures = raw.get("setup"), raw.get("gestures")
+    if isinstance(setup, dict) and "move" in setup:
+        return
+    if isinstance(gestures, dict) and gestures.get("move") == "focus":
+        del gestures["move"]
 
 
 def _pair_on(raw: dict) -> None:

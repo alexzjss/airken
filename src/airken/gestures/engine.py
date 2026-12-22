@@ -352,6 +352,11 @@ class GestureEngine:
         out.append(MoveTo(*self._xy()))
         return True
 
+    @property
+    def reading(self) -> tuple[np.ndarray, float, float]:
+        """Caminho da mão em metros, velocidade em m/s e quanto uma pinça já se fecha (0..1)."""
+        return self._motion.pos, self._motion.speed, self._index.score
+
     def jump(self, x: float, y: float) -> None:
         """Quem integra levou o cursor a outro ponto; o movimento segue de lá."""
         self.start = (x, y)
@@ -790,7 +795,7 @@ class GestureEngine:
         if self.anchored:
             speed = 0.0
         aspect = max(self.screen_aspect, 0.1)
-        direct = self.config.move != "push"
+        direct = self.config.move in ("hand", "focus")
         self._pointer.follow(self._motion, t, speed, aspect, self._smoothing, self._steady, direct)
 
     @property

@@ -74,6 +74,7 @@ TAP_SIZE = 0.012  # alturas de tela; uma pinça que andou menos que isto é um t
 ASK_SECONDS, ASK_HOLD = 15.0, 0.5
 PAUSE = 1.0  # s sem passos
 SHORT_FLICK = 0.045  # m; até aqui é "o próximo", além é "lá longe"
+CARRIED = 0.12  # alturas de tela até uma janela agarrada poder encaixar
 THROW = 0.035  # m; com algo na mão, menos que isto ainda é só mirar
 MANY, BAR = 5, 0.955  # para andar só saltando; a barra de tarefas não conta como conteúdo
 REMEMBER = 1.5  # s; depois de um clique a tela é lida de novo e o foco não pode sumir
@@ -223,6 +224,13 @@ class Stage:
         if sum(item.y1 < BAR for item in items) >= MANY:
             self._steps = items, self._t
         return self._t - self._steps[1] < REMEMBER
+
+    def held(
+        self, gaze: tuple[float, float], cursor: tuple[float, float], reach: float
+    ) -> tuple[float, float] | None:
+        """O que o olhar quer dizer na tela de agora; ``None`` = deixar o cursor onde está."""
+        items = self._view.boxes or self._everywhere() or self._steps[0]
+        return hop.held(items, gaze, cursor, self.aspect, reach)
 
     def near(self, place: tuple[float, float]) -> tuple[float, float]:
         """O elemento mais perto do ponto, se o foco anda saltando; senão, o próprio ponto."""
@@ -429,6 +437,7 @@ class Stage:
                 self._jump(command, out)
             case GrabStart(x, y):
                 self._zone, self._zone_t = "", self._t
+                self._taken = x, y
                 out.append(command)
             case GrabMove(x, y):
                 self._aim_zone(x, y)
@@ -696,6 +705,12 @@ class Stage:
         if not self.config.zones:
             return
         zone = zone_at(x, y)
+        if self._taken is not None:
+            # Quem pega a janela já no alto da tela não está pedindo tela cheia
+            far = math.hypot((x - self._taken[0]) * self.aspect, y - self._taken[1])
+            if far < CARRIED or zone == zone_at(*self._taken):
+                return
+            self._taken = None
         side = f"screen-{zone}"
         if zone and zone == self._zone_base:
             if zone in self.neighbours and self._t - self._zone_t >= NEXT_SCREEN:
@@ -724,6 +739,7 @@ class Stage:
         self._repeated = False
         self._zone = self._zone_base = ""
         self._zone_t = 0.0
+        self._taken: tuple[float, float] | None = None  # onde pegou, até a janela sair dali
         self._muted: type[Command] | None = None
         self._cursor: tuple[float, float] = self._view.center
         self.keyboard = self._scene = self._fist = None
