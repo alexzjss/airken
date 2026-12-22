@@ -45,6 +45,7 @@ def app(tmp_path, monkeypatch):
     QApplication.instance() or QApplication([])
     config = Config()
     config.capture.port = 0
+    config.setup.done = True
     config.capture.host = "127.0.0.1"
     app = module.App(config)
     app.start()
@@ -210,3 +211,27 @@ def test_f8_larga_o_que_estava_na_mao_e_para_a_camera(app):
     app._on_hotkey()
     pump(lambda: app._scan is None and app._stood_down)
     assert app.carrier.held is None and not app.stage.carrying
+
+
+def test_a_pratica_nao_controla_e_o_f8_a_encerra(app):
+    stream(app)
+    app.panel.start_setup()
+    app.panel.setup._choose("full")
+    pump(lambda: app.panel.setup.step == "place")
+    app.config.gestures.trained = True
+    app.panel.setup.place_button.click()
+    pump(lambda: app.pipeline.snapshot().practice and app.panel.setup.lesson_text.text())
+    assert not app.pipeline.snapshot().enabled and not app.panel.switch.isChecked()
+    app._on_hotkey()
+    pump(lambda: app.panel.setup.step == "")
+    assert app._tutorial is None and not app.pipeline.snapshot().practice
+    assert app.config.setup.done
+
+
+def test_ligar_o_controle_sai_da_pratica(app):
+    stream(app)
+    app.panel._practise()
+    pump(lambda: app.pipeline.snapshot().practice)
+    app._choose_control(True)
+    pump(lambda: app.panel.setup.step == "")
+    assert app.pipeline.snapshot().enabled is False or app.panel.switch.isChecked()

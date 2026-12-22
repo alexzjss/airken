@@ -46,6 +46,7 @@ from airken.reminders import Reminders  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
 from airken.stage import Stage  # noqa: E402
 from airken.startup import set_start_with_windows  # noqa: E402
+from airken.tutorial import Tutorial  # noqa: E402
 from airken.types import (  # noqa: E402
     CaptureStatus,
     EngineState,
@@ -222,6 +223,8 @@ class App(QObject):
         self._lens_spot = (0.0, 0.0)
         self._lens_since = self._lens_at = 0.0
         self.tray = Tray(self.panel)
+        self._tutorial: Tutorial | None = None
+        self._practising = False
         self._record_at = 0.0
         self._overlay_state = EngineState()
         self._overlay_target: Target | None = None
@@ -240,6 +243,9 @@ class App(QObject):
         self.marked.connect(self._on_mark, Qt.ConnectionType.QueuedConnection)
         self.panel.training_requested.connect(self._train)
         self.panel.training_cancelled.connect(self.pipeline.cancel_training)
+        self.panel.setup.practice_requested.connect(self._practise)
+        self.panel.setup.skip_requested.connect(lambda: self._tutorial and self._tutorial.skip())
+        self.panel.setup.back_requested.connect(lambda: self._tutorial and self._tutorial.back())
         self.panel.record_toggled.connect(self._set_recording)
         self.panel.mark_requested.connect(self._on_mark)
         self.panel.open_recordings_requested.connect(self._open_recordings)
@@ -272,6 +278,8 @@ class App(QObject):
         self.panel.set_emergency_available(self.hotkey.registered, "F8")
         if not hidden:
             self.panel.show()
+            if not self.config.setup.done:
+                self.panel.start_setup()
         self.overlay.show()
         self.tray.show()
         self.body.start()
@@ -610,6 +618,28 @@ class App(QObject):
         self.pipeline.start_training()
         self._show_control(False)
 
+    def _practise(self, on: bool) -> None:
+        if not on:
+            self._tutorial, self._practising = None, False
+            self.pipeline.set_practice(None)
+            return
+        size = controlled_screen(self.config.desktop.monitor).geometry()
+        self._tutorial = Tutorial(self.config, size.width() / max(size.height(), 1))
+        self._practising = False
+        self._show_control(False)
+
+    def _poll_practice(self, snap: Snapshot) -> None:
+        if self._tutorial is None:
+            return
+        if not self._practising:
+            if snap.ready:  # o modelo pode ainda estar baixando
+                self.pipeline.set_practice(self._tutorial)
+                self._practising = self.pipeline.snapshot().practice
+        elif not snap.practice:
+            self.panel.setup.finish()  # F8 ou a pessoa ligou o controle
+            return
+        self.panel.setup.set_lesson(self._tutorial.view)
+
     # --- gravação ---
 
     def _set_recording(self, active: bool) -> None:
@@ -675,6 +705,7 @@ class App(QObject):
         if now - self._presence_at >= PRESENCE_SECONDS:
             self._presence_at = now
             self._poll_presence(now)
+        self._poll_practice(self.pipeline.snapshot())
         snap, last = self.pipeline.snapshot(), self._last
         if self._autostart and snap.ready:
             self._autostart = False
@@ -700,7 +731,10 @@ class App(QObject):
             self._on_training(snap.training)
         if snap.frame is not last.frame and now - self._preview_at >= PREVIEW_SECONDS:
             self._preview_at = now
-            self.panel.set_preview(snap.frame.image, snap.hands)
+            if self.panel.setup.wants_frames:
+                self.panel.setup.set_frame(snap.frame, snap.hands, snap.stats.fps)
+            else:
+                self.panel.set_preview(snap.frame.image, snap.hands)
         if now - self._stats_at >= STATS_SECONDS:
             self._stats_at = now
             self.panel.set_stats(snap.stats)
@@ -708,7 +742,8 @@ class App(QObject):
 
     def _poll_overlay(self) -> None:
         """O cursor exibido vem da saída a 120 Hz, não do quadro da câmera."""
-        state = self.pipeline.snapshot().state
+        snap = self.pipeline.snapshot()
+        state = EngineState() if snap.practice else snap.state
         if state.mode not in (Mode.IDLE, Mode.ARMING) and (cursor := self.desktop.cursor):
             state = replace(state, cursor=cursor)
         if state != self._overlay_state:
@@ -718,7 +753,6 @@ class App(QObject):
         if target != self._overlay_target:
             self._overlay_target = target
             self.overlay.update_target(target)
-        snap = self.pipeline.snapshot()
         self.stage_window.set_view(snap.stage)
         self._ask_thumbs(snap.stage)
         self.overlay.set_beacon(self._beacon(snap))

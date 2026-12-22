@@ -105,6 +105,13 @@ class Snapshot:
     hint: str = ""  # dica de gesto que cabe agora
     seen: bool = False  # há mão na imagem
     scene: Scene = Scene.GENERAL
+    practice: bool = False  # os gestos vão para o tutorial, não para o Windows
+
+
+class Practice(Protocol):
+    def feed(self, commands: tuple[Command, ...], state: EngineState, t: float) -> None: ...
+
+    def pose(self, name: str) -> None: ...
 
 
 class Pipeline:
@@ -158,6 +165,7 @@ class Pipeline:
         self._hands_t = 0.0
         self._asked_hands = 0
         self._training: TrainingSession | None = None
+        self._practice: Practice | None = None
         self._frame_tap: Callable[[Frame], None] | None = None
         self._snapshot = Snapshot()
         # Cobre "ainda habilitado?" + execução: depois que disable() retorna, nenhum
@@ -198,15 +206,26 @@ class Pipeline:
         with self._control:
             # No treino e no teste de latência a mão pinça sem querer controlar nada.
             busy = self._training is not None or self._frame_tap is not None
+            self._practice = None
             self._enabled = enabled and self.snapshot().ready and not busy
             self._needs_reset = True
             if self._enabled:
-                self._publish(enabled=True)
+                self._publish(enabled=True, practice=False)
             else:
                 self._desktop.release_all()
                 if self._stage is not None:
                     self._stage.reset()
-                self._publish(enabled=False, stage=StageView(), **IDLE_VIEW)
+                self._publish(enabled=False, practice=False, stage=StageView(), **IDLE_VIEW)
+
+    def set_practice(self, practice: Practice | None) -> None:
+        """Gestos de verdade, sem efeito no Windows. Ligar o controle ou o F8 encerram."""
+        self.set_enabled(False)
+        with self._control:
+            busy = self._training is not None or self._frame_tap is not None
+            if practice is None or busy or not self.snapshot().ready:
+                return
+            self._practice, self._enabled, self._needs_reset = practice, True, True
+            self._publish(practice=True)
 
     def set_screen_aspect(self, aspect: float) -> None:
         with self._control:
@@ -348,6 +367,10 @@ class Pipeline:
                 self._publish(**IDLE_VIEW)
             if not self._enabled:
                 output = EngineOutput(EngineState())
+            elif self._practice is not None:
+                self._engine.can_flick = True
+                output = advance()
+                self._practice.feed(output.commands, output.state, time.perf_counter())
             else:
                 # O mouse físico pode ter andado: o cursor continua de onde ele está.
                 if self._snapshot.state.mode is Mode.IDLE and (start := self._pointer()):
@@ -429,7 +452,8 @@ class Pipeline:
         """Gestos grandes têm preferência; sem eles, o quadro segue para o motor fino."""
         state = self._snapshot.state
         body = self._body_for(hands)
-        self._look(hands.t, body, state)
+        if self._practice is None:
+            self._look(hands.t, body, state)
         if state.mode in (Mode.IDLE, Mode.ARMING) and self._idle_seconds() < TYPING_PAUSE:
             # Mãos no teclado ou no mouse: quem está usando o PC de verdade tem a vez.
             self._engine.reset()
@@ -437,6 +461,8 @@ class Pipeline:
             self._desk.reset()
             return EngineOutput(EngineState())
         stage = self._stage.config if self._stage is not None else None
+        if self._practice is not None:
+            return self._practise(hands, state)
         if stage is not None and stage.desk and state.mode is Mode.IDLE:
             if (finger := self._desk.update(hands)) >= 0:
                 self._on_pose(getattr(stage, TAPS[finger]))
@@ -489,6 +515,17 @@ class Pipeline:
             fine = EngineOutput(state)
         return EngineOutput(fine.state, (*fine.commands, *big.commands))
 
+    def _practise(self, hands: HandFrame, state: EngineState) -> EngineOutput:
+        """Só o motor fino e as poses: varrer a palma ou olhar para fora confundiria a lição."""
+        self._hands_t, self._starved = hands.t, False
+        if self._pose(hands, state):
+            first, self._captured = not self._captured, True
+            if first:
+                return self._engine.suspend(hands.t, self._poses.since)
+            return self._engine.hold(hands.t)
+        self._captured = False
+        return self._engine.process(hands)
+
     def _look(self, t: float, body: BodyFrame | None, state: EngineState) -> None:
         """Com as mãos livres, o rosto escolhe a janela que recebe o teclado."""
         if self._stage is None or not self._stage.config.gaze or state.mode is not Mode.IDLE:
@@ -514,7 +551,9 @@ class Pipeline:
             return False
         wanted = frozenset(n for n in ("horns", "three", "pinky") if getattr(config, n))
         name, mine = self._poses.update(hands, wanted)
-        if name:
+        if name and self._practice is not None:
+            self._practice.pose(name)
+        elif name:
             self._on_pose(getattr(config, name))
         return mine
 

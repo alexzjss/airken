@@ -221,7 +221,7 @@ def test_settings_edit_config_debounced(panel):
     panel.sliders["scroll_inertia"].setValue(200)
     panel.sliders["scroll_speed"].setValue(300)
     panel.hand_combo.setCurrentIndex(panel.hand_combo.findData("left"))
-    panel.big_switches["body"].click()
+    panel.gestures_page.cards["body"].switch.click()
     assert changes == []
     wait(450)
     assert len(changes) == 1
@@ -579,9 +579,10 @@ def test_lens_stays_on_screen_and_off_what_it_shows(app, cursor):
 
 def test_shortcut_pose_and_voice_settings(panel):
     changed, voice = record(panel.config_changed), record(panel.voice_changed)
-    assert panel.shortcut_switches["ring"].isChecked()
-    panel.shortcut_switches["ring"].click()
-    combo = panel.pose_combos["horns"]
+    cards = panel.gestures_page.cards
+    assert cards["ring"].switch.isChecked()
+    cards["ring"].switch.click()
+    combo = cards["horns"].combos["horns"]
     combo.setCurrentIndex(combo.findData("key:mute"))
     panel.voice_switch.click()
     wait(400)

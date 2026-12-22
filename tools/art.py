@@ -22,13 +22,16 @@ from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 import gesture_hands as sim  # noqa: E402
 from airken.companion import Card, Notice, Row  # noqa: E402
+from airken.config import Config  # noqa: E402
 from airken.objects.scan import png  # noqa: E402
 from airken.objects.tray import Tray, files_item, image_item, text_item  # noqa: E402
 from airken.stage import cards, dial, menus  # noqa: E402
 from airken.types import Option, StageView  # noqa: E402
 from airken.ui import holo, theme  # noqa: E402
 from airken.ui.card import CardWindow  # noqa: E402
+from airken.ui.gestures import GesturesPage  # noqa: E402
 from airken.ui.objects import TrayWindow  # noqa: E402
+from airken.ui.panel import POSE_ACTIONS  # noqa: E402
 from airken.ui.stage import StageWindow  # noqa: E402
 from airken.ui.tray import tile  # noqa: E402
 from airken.ui.widgets import CONNECTIONS  # noqa: E402
@@ -173,6 +176,17 @@ def panel() -> None:
     window.close()
 
 
+def cards_page() -> None:
+    page = GesturesPage(Config(), POSE_ACTIONS)
+    page.setStyleSheet(theme.STYLE)
+    page.resize(1090, 640)
+    image, painter = canvas(1130, 680)
+    back(painter, 1130, 680)
+    page.render(painter, QPoint(20, 20), page.rect(), QWidget.RenderFlag.DrawChildren)
+    painter.end()
+    image.save(str(DOCS / "meus-gestos.png"))
+
+
 def objects() -> None:
     page = np.full((400, 300, 3), 246, np.uint8)
     for line in range(8):
@@ -219,6 +233,7 @@ def main() -> None:
     screens()
     panel()
     objects()
+    cards_page()
     del app
 
 

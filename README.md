@@ -34,9 +34,12 @@ Android ou iPhone na mesma rede Wi-Fi.
    No Chrome: *Avançado → continuar*.
 4. Toque em **Começar**, permita a câmera e apoie o celular de frente para você, em pé ou deitado,
    com a mão inteira visível.
-5. No PC, clique em **Treinar meus gestos**. Leva cerca de 20 segundos e deixa o clique bem mais
-   fácil.
+5. Siga o passo a passo no PC: ele confere luz e distância, aprende a sua pinça em cerca de 20 segundos e
+   ensina um gesto por vez, sem mexer em nada do Windows enquanto você pratica.
 6. Ligue o **Controle**.
+
+O passo a passo começa perguntando como você vai usar: **Essencial**, **Sofá**, **Mesa** ou **Completo**.
+Dá para pular e refazer quando quiser, em **Ajustes**.
 
 O celular é pareado uma vez só: crie um atalho da página na tela inicial e, nas próximas vezes, basta
 tocar nele. O QR code só volta a ser preciso se o endereço do PC na rede mudar (reservar o IP no
@@ -49,6 +52,11 @@ ligar o controle quando o celular conectar.
 e se desliga se o celular cair. Para atualizar, rode `atualizar.bat`.
 
 ## Gestos
+
+Em **Meus gestos** cada um tem um cartão com a mão animada, a chave para desligar e, nas poses livres, a
+ação à sua escolha. Se dois fizerem o mesmo ou usarem poses iguais, o cartão avisa.
+
+![A tela de gestos, com um cartão animado para cada um](docs/meus-gestos.png)
 
 | Gesto | Ação |
 |---|---|
@@ -102,9 +110,8 @@ precisa enxergar os dedos.
 **Olhar escolhe a janela.** Com duas janelas lado a lado, virar o rosto leva o teclado para a de lá.
 Vale com as mãos livres e nunca no meio da digitação. O que conta é a cabeça, não os olhos.
 
-Em **Recursos** cada um desses se liga e desliga, e dá para escolher o que fazem os quatro dedos e as
-três poses: três dedos (pegar), indicador e mínimo (desenhar) e só o mínimo (painel rápido). Outros gestos de duas mãos e de braços
-existem ali como extras.
+As três poses livres vêm assim: três dedos (pegar), indicador e mínimo (desenhar) e só o mínimo (painel rápido). Outros gestos de duas mãos e de braços
+vêm desligados.
 
 ### Anel
 

@@ -137,6 +137,11 @@ class StartupConfig:
 
 
 @dataclass(slots=True)
+class SetupConfig:
+    done: bool = False  # o passo a passo inicial já foi visto ou pulado
+
+
+@dataclass(slots=True)
 class Config:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
@@ -148,6 +153,7 @@ class Config:
     presence: PresenceConfig = field(default_factory=PresenceConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
     startup: StartupConfig = field(default_factory=StartupConfig)
+    setup: SetupConfig = field(default_factory=SetupConfig)
 
     @classmethod
     def load(cls, path: Path | None = None) -> Config:

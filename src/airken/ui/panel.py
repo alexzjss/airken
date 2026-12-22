@@ -27,9 +27,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from airken import profiles
+from airken.catalog import GESTURES
 from airken.config import (
     AssistConfig,
-    BigConfig,
     Config,
     GestureConfig,
     PresenceConfig,
@@ -39,8 +40,11 @@ from airken.config import (
 from airken.types import CaptureStatus, EngineState, HandFrame, Mode, PipelineStats
 
 from . import theme
+from .gestures import GesturesPage
 from .live import LivePage
 from .screens import ordered_screens
+from .setup import STEPS as SETUP_STEPS
+from .setup import SetupView, Trail
 from .widgets import Emblem, OptionSwitch, QrView, Switch
 
 MODE_NAMES = {
@@ -54,142 +58,11 @@ MODE_NAMES = {
     Mode.CHOOSING: "Escolhendo",
 }
 
-TIP = (
-    "Apoie o cotovelo na mesa ou na cadeira e deixe a mão baixa: cansa bem menos. "
-    "O cursor é relativo, como num touchpad, então a mão vale em qualquer lugar."
-)
-
-GUIDE = (
-    (
-        "Cursor",
-        (
-            ("Palma aberta por 0,5 s", "Ativa o controle"),
-            ("Mão relaxada em movimento", "Empurra o cursor, como o dedo num touchpad"),
-            (
-                "Pinça polegar + indicador",
-                "Clica, arrasta e redimensiona pela borda. Após o treino, não precisa ser perfeita",
-            ),
-            ("Polegar na lateral do indicador", "Mira fina: cursor lento, com lupa"),
-            ("Movimento rápido e curto", "Pula para o botão seguinte daquele lado"),
-            ("Toque de polegar no médio, dedos esticados", "Botão direito"),
-            (
-                "Dois dedos juntos",
-                "Rola com embalo, como no celular. Separe os dedos para voltar a apontar",
-            ),
-            ("Baixar a mão para fora da imagem", "Desativa; o cursor fica onde estava"),
-        ),
-    ),
-    (
-        "Anel: segure polegar e médio",
-        (
-            ("Vá na direção e solte", "Abre o app ou faz a ação daquele lado"),
-            ("Para cima e solte logo", "Volta para a janela anterior"),
-            ("Para cima e espere", "Mostra as janelas abertas"),
-            ("Para baixo", "Ações: copiar, colar, botões numerados, arranjos, volume"),
-            ("Para a esquerda", "Falar um comando, com a voz ligada em Recursos"),
-            ("Solte no meio", "O anel fica aberto para escolher com calma"),
-            ("Gire a mão, como num botão", "Volume. Leve a mão ao lado: brilho, zoom, tempo"),
-            ("Fechar a mão ou puxá-la para si", "Cancela"),
-            ("Pinça segurada numa pergunta", "Aprova enviar, apagar ou comprar"),
-        ),
-    ),
-    (
-        "Duas mãos: uma segura, a outra age",
-        (
-            ("Apoio aberto + pinça da outra", "Move a janela, de qualquer ponto dela"),
-            ("Apoio aberto que se fecha", "A outra mão seleciona texto, sem pinçar"),
-            ("Apoio com dois dedos", "Subir e descer a outra mão dá zoom"),
-        ),
-    ),
-    (
-        "Junto do teclado",
-        (
-            ("Dois toques do polegar num dedo", "Um atalho por dedo, sem erguer a palma"),
-            ("Virar o rosto para outra janela", "O teclado passa para ela"),
-        ),
-    ),
-    (
-        "Assistente",
-        (
-            ("Só o mínimo esticado", "Painel rápido: hora, música, bateria e timers"),
-            ("“Timer de dez minutos”", "Conta o tempo e avisa"),
-            ("“Me lembra às 15h30 de ligar para a Ana”", "Guarda um lembrete"),
-            ("“Ensina a rotina estudo”… “pronto”", "Guarda programas, janelas e som de agora"),
-            ("“Modo estudo”", "Deixa tudo como naquela hora"),
-        ),
-    ),
-    (
-        "Objetos",
-        (
-            ("Três dedos, sem o mínimo", "Pega o que está selecionado; de novo, solta ali"),
-            ("Com algo na mão: peteleco para o lado", "Joga na janela ou no monitor de lá"),
-            ("Com algo na mão: peteleco para cima", "Manda para o celular; para baixo, guarda"),
-            ("Indicador e mínimo", "Desenha na tela: a pinça risca, a mão fechada apaga"),
-            ("Anel: Ações, depois Objetos", "Bandeja, mostrar um papel à câmera, celular"),
-        ),
-    ),
-    (
-        "Conforme o app",
-        (
-            ("Vídeo em tela cheia: dois dedos para cima / baixo", "Volume"),
-            ("Vídeo em tela cheia: dois dedos para os lados", "Avança ou volta"),
-            ("Navegador: peteleco de dois dedos para os lados", "Página anterior ou seguinte"),
-            ("Apresentação: peteleco de dois dedos para os lados", "Troca de slide"),
-            ("Campo de texto: palma parada por 1 s", "Ditado por voz do Windows"),
-        ),
-    ),
-    (
-        "Janelas",
-        (
-            ("Fechar a mão de uma vez", "Agarra a janela"),
-            ("Levar até a borda ou o canto e soltar", "Encaixa onde a prévia mostra"),
-            ("Lançar para cima / baixo", "Maximiza / minimiza"),
-            ("Lançar para os lados", "Encaixa à esquerda ou direita"),
-            ("Segurar no canto superior direito", "Fecha a janela (cerca de 1 s)"),
-        ),
-    ),
-    (
-        "Comandos grandes",
-        (
-            ("Palma aberta varrendo para os lados", "Troca de janela"),
-            ("Palma aberta varrendo para cima", "Mostra todas as janelas"),
-            ("Palma aberta varrendo para baixo", "Vai para a área de trabalho"),
-            ("Palma parada por 1 s", "Toca ou pausa a mídia"),
-            ("Olhar para fora da tela", "Pausa o controle"),
-            ("Extra: dois punhos afastando / aproximando", "Redimensiona a janela"),
-            ("Extra: duas pinças afastando / aproximando", "Zoom"),
-            ("Extra: braços cruzados", "Pausa ou retoma"),
-            ("Extra: braço erguido", "Mostra todas as janelas"),
-            ("Extra: inclinar-se para a frente ou para trás", "Zoom"),
-        ),
-    ),
-)
-
-# (campo de config.big, título, explicação)
-BIG = (
-    ("context", "Gestos conforme o app", "No vídeo, dois dedos mudam volume e tempo"),
-    ("palm", "Mão inteira", "Varrer ou segurar a palma aberta"),
-    ("head", "Cabeça", "Olhar para fora da tela pausa o controle"),
-    ("two_hands", "Duas mãos", "Redimensionar e dar zoom"),
-    ("body", "Braços e corpo", "Braços cruzados, braço erguido, inclinar-se"),
-)
-
-# (campo, seção, título, explicação)
-SHORTCUTS = (
-    ("ring", "stage", "Anel de atalhos", "Segurar polegar e médio abre apps e ações"),
-    ("flick", "gestures", "Petelecos", "Um movimento rápido pula de botão em botão"),
-    ("fine", "gestures", "Mira fina", "Polegar na lateral do indicador deixa o cursor lento"),
+# (campo, seção, título, explicação). Os gestos ficam em ``airken.catalog``.
+LEARNING = (
     ("learn", "gestures", "Aprender com o uso", "Ajusta pinça e velocidade aos seus acertos"),
     ("usual", "assist", "Lugares de costume", "Prefere onde você já clica em cada programa"),
-    ("zones", "stage", "Encaixes", "Mostra onde a janela vai ficar ao arrastá-la"),
     ("glance", "stage", "Começar onde olho", "Teste: o cursor nasce do lado do rosto"),
-)
-
-LIMBS = (
-    ("dial", "stage", "Botão giratório", "Com o anel aberto, gire a mão: volume, brilho, zoom"),
-    ("support", "stage", "Mão de apoio", "A outra mão parada muda o que esta faz"),
-    ("gaze", "stage", "Olhar escolhe a janela", "Virar o rosto leva o teclado para lá"),
-    ("desk", "stage", "Atalhos na mesa", "Dois toques do polegar, com a mão apoiada"),
 )
 
 ASSISTANT = (
@@ -209,19 +82,7 @@ SCREEN = (
     ("sounds", "stage", "Sons", "Um toque curto ao escolher ou cancelar"),
 )
 
-# (campo de config.stage, pose)
-POSES = (
-    ("horns", "Indicador e mínimo esticados"),
-    ("three", "Três dedos, sem o mínimo"),
-    ("pinky", "Só o mínimo esticado"),
-)
-# (campo de config.stage, dedo)
-TAPS = (
-    ("tap_index", "No indicador"),
-    ("tap_middle", "No médio"),
-    ("tap_ring", "No anelar"),
-    ("tap_pinky", "No mínimo"),
-)
+CHOSEN = tuple(name for gesture in GESTURES for name, _ in gesture.actions)
 POSE_ACTIONS = (
     ("Nada", ""),
     ("Falar", "do:listen"),
@@ -403,10 +264,25 @@ class ControlPanel(QMainWindow):
         layout.setContentsMargins(16, 12, 16, 16)
         layout.setSpacing(12)
         layout.addLayout(self._build_header())
-        body = QHBoxLayout()
+        self.setup_bar = self._build_setup_bar()
+        layout.addWidget(self.setup_bar)
+        self.body = QWidget()
+        body = QHBoxLayout(self.body)
+        body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(12)
         body.addLayout(self._build_main(), 1)
         body.addWidget(self._build_sidebar())
+        self.gestures_page = GesturesPage(self.config, POSE_ACTIONS)
+        self.gestures_page.changed.connect(self._changed)
+        self.gestures_page.closed.connect(lambda: self.show_gestures(False))
+        self.gestures_page.practice_requested.connect(self._practise)
+        self.setup = SetupView(self.config)
+        self.setup.step_changed.connect(self._on_setup_step)
+        self.setup.profile_changed.connect(self._on_profile)
+        self.setup.finished.connect(self._on_setup_finished)
+        self.views = QStackedWidget()
+        for view in (self.body, self.gestures_page, self.setup):
+            self.views.addWidget(view)
         self.train_button.clicked.connect(self.training_requested)
         self.latency_button.clicked.connect(self.latency_test_requested)
         record = self.dock.record
@@ -416,7 +292,7 @@ class ControlPanel(QMainWindow):
         self.training.cancel_requested.connect(self._cancel_training)
         self.training.retry_requested.connect(self.training_requested)
         self.training.closed.connect(self._close_training)
-        layout.addLayout(body, 1)
+        layout.addWidget(self.views, 1)
         self.setCentralWidget(root)
 
         escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
@@ -435,6 +311,10 @@ class ControlPanel(QMainWindow):
         self.status_chip.setAccessibleName("Estado da conexão")
         header.addWidget(self.status_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addStretch(1)
+        self.gestures_button = QPushButton("&Meus gestos")
+        self.gestures_button.setCheckable(True)
+        self.gestures_button.clicked.connect(self.show_gestures)
+        header.addWidget(self.gestures_button)
 
         self.emergency_box = QWidget()
         box = QHBoxLayout(self.emergency_box)
@@ -451,6 +331,18 @@ class ControlPanel(QMainWindow):
         self.switch.clicked.connect(self._on_switch)
         header.addWidget(self.switch)
         return header
+
+    def _build_setup_bar(self) -> QWidget:
+        bar = QWidget()
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.trail = Trail()
+        row.addWidget(self.trail, 1)
+        self.setup_skip = QPushButton("Pular tudo")
+        self.setup_skip.clicked.connect(lambda: self.setup.finish())
+        row.addWidget(self.setup_skip)
+        bar.hide()
+        return bar
 
     def _build_main(self) -> QVBoxLayout:
         column = QVBoxLayout()
@@ -561,8 +453,7 @@ class ControlPanel(QMainWindow):
     def _build_sidebar(self) -> QTabWidget:
         tabs = QTabWidget()
         tabs.setFixedWidth(300)
-        tabs.setAccessibleName("Guia de gestos e ajustes")
-        tabs.addTab(self._scroll(self._build_guide()), "&Gestos")
+        tabs.setAccessibleName("Recursos e ajustes")
         tabs.addTab(self._scroll(self._build_features()), "&Recursos")
         tabs.addTab(self._scroll(self._build_settings()), "&Ajustes")
         self.tabs = tabs
@@ -575,32 +466,6 @@ class ControlPanel(QMainWindow):
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         area.setWidget(content)
         return area
-
-    def _build_guide(self) -> QWidget:
-        page = QWidget()
-        column = QVBoxLayout(page)
-        column.setContentsMargins(14, 12, 14, 12)
-        column.setSpacing(0)
-        tip = _frame("tip")
-        box = QVBoxLayout(tip)
-        box.setContentsMargins(10, 8, 10, 8)
-        text = _label(TIP, wrap=True)
-        text.setStyleSheet("font-size: 12px;")
-        box.addWidget(text)
-        column.addWidget(tip)
-        for title, gestures in GUIDE:
-            header = _label(title.upper(), "section")
-            header.setStyleSheet(f"color: {theme.ACCENT}; padding: 14px 0 6px 0;")
-            column.addWidget(header)
-            for gesture, action in gestures:
-                name = _label(gesture, wrap=True)
-                name.setStyleSheet("font-weight: 600;")
-                effect = _label(action, "muted", wrap=True)
-                effect.setStyleSheet("font-size: 12px; padding-bottom: 8px;")
-                column.addWidget(name)
-                column.addWidget(effect)
-        column.addStretch(1)
-        return page
 
     @staticmethod
     def _page() -> tuple[QWidget, QVBoxLayout]:
@@ -642,31 +507,10 @@ class ControlPanel(QMainWindow):
         """O que o airken sabe fazer, para ligar e desligar."""
         page, column = self._page()
         self.shortcut_switches: dict[str, OptionSwitch] = {}
-        self._add_switches(column, "ATALHOS", SHORTCUTS)
-        self._add_switches(column, "CORPO", LIMBS)
-
         self._add_switches(column, "ASSISTENTE", ASSISTANT)
         self.lock_combo = self._combo(column, "Bloquear depois de", LOCK_AFTER)
         self.lock_combo.currentIndexChanged.connect(self._on_lock_after)
         self._build_routines(column)
-
-        self._heading(column, "COMANDOS GRANDES")
-        self.big_switches: dict[str, OptionSwitch] = {}
-        for name, title, help_text in BIG:
-            switch = OptionSwitch(title, help_text)
-            switch.clicked.connect(lambda checked, n=name: self._on_big(n, checked))
-            column.addWidget(switch)
-            self.big_switches[name] = switch
-        column.addSpacing(12)
-
-        self.pose_combos: dict[str, QComboBox] = {}
-        for heading, group in (("DOIS TOQUES DO POLEGAR", TAPS), ("SUAS POSES", POSES)):
-            self._heading(column, heading)
-            for name, title in group:
-                box = self._combo(column, title, POSE_ACTIONS)
-                box.currentIndexChanged.connect(lambda _, n=name: self._on_pose(n))
-                self.pose_combos[name] = box
-            column.addSpacing(2)
 
         self._heading(column, "VOZ")
         self.voice_switch = OptionSwitch("Comandos falados", "Usa o Flyboard e o microfone do PC")
@@ -743,6 +587,7 @@ class ControlPanel(QMainWindow):
         for spec in SLIDERS:
             self._add_slider(column, spec)
 
+        self._add_switches(column, "PRECISÃO", LEARNING)
         self._add_switches(column, "NA TELA", SCREEN)
 
         self._heading(column, "NO DIA A DIA")
@@ -752,6 +597,9 @@ class ControlPanel(QMainWindow):
             switch.clicked.connect(lambda checked, n=name: self._on_daily(n, checked))
             column.addWidget(switch)
             self.daily_switches[name] = switch
+        self.setup_button = QPushButton("Refazer o passo a passo")
+        self.setup_button.clicked.connect(self.start_setup)
+        column.addWidget(self.setup_button)
         self.forget_button = QPushButton("Esquecer celulares")
         self.forget_button.setToolTip("Será preciso ler o QR code de novo")
         self.forget_button.setEnabled(False)
@@ -841,10 +689,6 @@ class ControlPanel(QMainWindow):
             (self.hand_combo, max(self.hand_combo.findData(gestures.control_side), 0)),
             (self.lock_combo, self._lock_index()),
             (self.monitor_combo, max(self.monitor_combo.findData(self.config.desktop.monitor), 0)),
-            *(
-                (box, max(box.findData(getattr(self.config.stage, name)), 0))
-                for name, box in self.pose_combos.items()
-            ),
         )
         for box, index in values:
             box.blockSignals(True)
@@ -856,9 +700,8 @@ class ControlPanel(QMainWindow):
             control.setValue(round(getattr(getattr(self.config, section), name) * scale))
             control.blockSignals(False)
             self.slider_values[name].setText(text(control.value() / scale))
-        for name, switch in self.big_switches.items():
-            switch.setChecked(getattr(self.config.big, name))
-        for name, section, *_ in (*SHORTCUTS, *LIMBS, *ASSISTANT, *SCREEN):
+        self.gestures_page.reload()
+        for name, section, *_ in (*LEARNING, *ASSISTANT, *SCREEN):
             value = getattr(getattr(self.config, section), name)
             self.shortcut_switches[name].setChecked(value)
         self.voice_switch.setChecked(self.config.voice.enabled)
@@ -893,16 +736,8 @@ class ControlPanel(QMainWindow):
         self.slider_values[name].setText(text(value))
         self._changed()
 
-    def _on_big(self, name: str, checked: bool) -> None:
-        setattr(self.config.big, name, checked)
-        self._changed()
-
     def _on_shortcut(self, section: str, name: str, checked: bool) -> None:
         setattr(getattr(self.config, section), name, checked)
-        self._changed()
-
-    def _on_pose(self, name: str) -> None:
-        setattr(self.config.stage, name, self.pose_combos[name].currentData())
         self._changed()
 
     def _on_voice(self, checked: bool) -> None:
@@ -929,13 +764,60 @@ class ControlPanel(QMainWindow):
         defaults = {"gestures": GestureConfig(), "assist": AssistConfig()}
         for name, section, *_ in SLIDERS:
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
-        for name, _, _ in BIG:
-            setattr(self.config.big, name, getattr(BigConfig(), name))
+        # As ações que a pessoa escolheu para as poses ficam: são dela, não um ajuste
+        chosen = {name: getattr(self.config.stage, name) for name in CHOSEN}
+        profiles.apply(self.config, "full")
+        for name, action in chosen.items():
+            setattr(self.config.stage, name, action)
         defaults |= {"stage": StageConfig(), "presence": PresenceConfig(), "voice": VoiceConfig()}
         self.config.presence.lock_minutes = defaults["presence"].lock_minutes
-        for name, section, *_ in (*SHORTCUTS, *LIMBS, *ASSISTANT, *SCREEN):
+        for name, section, *_ in (*LEARNING, *ASSISTANT, *SCREEN):
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         self.reload_config()
+        self._changed()
+
+    # --- meus gestos e passo a passo ---
+
+    def show_gestures(self, shown: bool = True) -> None:
+        self.gestures_button.setChecked(shown)
+        if not self.setup.step:
+            self.views.setCurrentWidget(self.gestures_page if shown else self.body)
+
+    def start_setup(self) -> None:
+        self.setup.go("profile")
+
+    def _practise(self) -> None:
+        if self._phase != "streaming":
+            self.show_error("Conecte o celular para praticar.")
+            return
+        self.setup.alone = True
+        self.setup.go("practice")
+
+    def _on_profile(self) -> None:
+        self.reload_config()
+        self._changed()
+
+    def _on_setup_step(self, step: str) -> None:
+        guided = step != "" and not self.setup.alone
+        self.setup_bar.setVisible(guided)
+        self.gestures_button.setVisible(not step)
+        if guided:
+            self.trail.set_index(SETUP_STEPS.index(step))
+        if step in ("connect", "train", ""):
+            back = self.gestures_button.isChecked() and not step
+            self.views.setCurrentWidget(self.gestures_page if back else self.body)
+        else:
+            self.views.setCurrentWidget(self.setup)
+        self.tabs.setVisible(step not in ("connect", "train") and not self._training)
+        if step == "connect" and self._phase == "streaming":
+            self.setup.go("place")
+        elif step == "train":
+            self.training_requested.emit()
+
+    def _on_setup_finished(self) -> None:
+        if self._training:
+            self._cancel_training()
+        self.config.setup.done = True
         self._changed()
 
     # --- controle, treino e gravação ---
@@ -973,7 +855,8 @@ class ControlPanel(QMainWindow):
 
     def _show_training(self, shown: bool) -> None:
         self._training = shown
-        self.tabs.setVisible(not shown)  # o espaço vai para o texto grande
+        # O espaço vai para o texto grande
+        self.tabs.setVisible(not shown and self.setup.step not in ("connect", "train"))
         self.live_page.show_training(shown)
 
     def _close_training(self) -> None:
@@ -982,12 +865,17 @@ class ControlPanel(QMainWindow):
         self.training.reset()
         self._show_training(False)
         self.reload_config()
+        if self.setup.step == "train" and self._phase == "streaming":
+            self.setup.go("practice")
 
     def _cancel_training(self) -> None:
         self._close_training()
         self.training_cancelled.emit()
 
     def _escape(self) -> None:
+        if self.setup.step == "practice":
+            self.setup.leave_practice()
+            return
         if not self._training:
             return
         if self.training.active:
@@ -1063,12 +951,18 @@ class ControlPanel(QMainWindow):
 
         if status.phase == "streaming":
             self.stack.setCurrentWidget(self.live_page)
+            if self.setup.step == "connect":
+                self.setup.go("place")
         else:
             if self._training and self.training.active:
                 self._cancel_training()  # sem vídeo não há o que aprender
             else:
                 self._close_training()
             self.stack.setCurrentWidget(self.connect_page)
+            if self.setup.alone:
+                self.setup.finish()
+            elif self.setup.step in ("place", "train", "practice"):
+                self.setup.go("connect")
             if previous == "streaming":
                 self.preview.clear()
                 self.set_stats(PipelineStats())
@@ -1078,7 +972,8 @@ class ControlPanel(QMainWindow):
         # Sem janela visível não há por que copiar e espelhar quadros.
         if self._phase != "streaming" or not self.isVisible() or self.isMinimized():
             return
-        self.preview.set_frame(image, hand_frame)
+        if self.views.currentWidget() is self.body:
+            self.preview.set_frame(image, hand_frame)
 
     def set_stats(self, stats: PipelineStats) -> None:
         values = {
