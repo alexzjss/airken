@@ -48,3 +48,10 @@ jobs:
       - run: ruff format --check .
       # -rs mostra se a sessão do runner obrigou algum teste do Win32 a ser pulado
       - run: pytest -rs
+      # Roda o instalador duas vezes: do zero e reaproveitando o .venv. "< NUL" solta o pause.
+      - name: instalar.bat
+        shell: cmd
+        run: |
+          call instalar.bat < NUL || exit /b 1
+          call instalar.bat < NUL || exit /b 1
+          .venv\Scripts\python -c "import airken"
