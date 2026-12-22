@@ -39,6 +39,7 @@ from airken.types import (
     Flick,
     Frame,
     FrameSlot,
+    Hand,
     HandFrame,
     Mode,
     MoveTo,
@@ -106,6 +107,7 @@ class Snapshot:
     stage: StageView = StageView()  # menus e encaixes por cima da tela
     hint: str = ""  # dica de gesto que cabe agora
     seen: bool = False  # há mão na imagem
+    acting: Hand | None = None  # a que controla, quando há controle
     scene: Scene = Scene.GENERAL
     practice: bool = False  # os gestos vão para o tutorial, não para o Windows
 
@@ -358,6 +360,7 @@ class Pipeline:
         now = time.perf_counter()
         self._latency.add(now, (now - frame.t_recv) * 1000)
         changes: dict[str, object] = {"frame": frame, "hands": hands, "seen": bool(hands.hands)}
+        changes["acting"] = self._acting(hands)
         changes["scene"] = self._scene().scene
         changes["stats"] = PipelineStats(
             fps=self._latency.fps(now),
@@ -367,6 +370,17 @@ class Pipeline:
             resting=self._resting,
         )
         self._publish(**changes)
+
+    def _acting(self, hands: HandFrame) -> Hand | None:
+        place = self._engine.hand
+        if place is None or not hands.hands or self._typing:
+            return None
+
+        def away(hand: Hand) -> float:
+            x, y = hand.points.mean(axis=0)
+            return math.hypot(x * hands.aspect - place[0], y - place[1])
+
+        return min(hands.hands, key=away)
 
     def _rests(self, t: float, busy: bool) -> bool:
         """Verdadeiro se esta imagem pode ser pulada: ninguém mostra a mão há um tempo."""

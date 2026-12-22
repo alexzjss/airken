@@ -22,6 +22,7 @@ class Rig:
         monkeypatch.setattr(module, "SETTLE_MS", 10)
         self.clipboard = app.clipboard()
         self.clipboard.clear()
+        self.viewed = []
         self.ran, self.said, self.sent, self.states = [], [], [], []
         self.selection = None  # o que o programa copiaria
         self.phone = True
@@ -31,6 +32,7 @@ class Rig:
             Tray(),
             carrying=self.states.append,
             flash=self.said.append,
+            view=self.viewed.append,
             send=lambda item: self.phone and not self.sent.append(item),
         )
 
@@ -68,6 +70,21 @@ def test_take_and_drop(rig):
     assert rig.it.held is None and rig.states == [True, False]
     rig.pump()
     assert [i.text for i in rig.it.tray.items] == ["olá"]
+
+
+def test_view_shows_the_selection_without_keeping_it(rig):
+    rig.it.ask("view")
+    rig.pump()
+    assert rig.viewed == [None] and rig.said == []  # sem seleção, quem mostra decide
+    rig.selection = QMimeData()
+    rig.selection.setText("algo")
+    rig.it.ask("view")
+    rig.pump()
+    assert rig.viewed[-1].text == "algo"
+    assert rig.it.held is None and rig.it.tray.items == ()
+    rig.take("na mão")
+    rig.it.ask("view")
+    assert rig.viewed[-1].text == "na mão"
 
 
 def test_nothing_selected_is_explained_and_throwing_needs_something(rig):

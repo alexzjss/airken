@@ -2,6 +2,13 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.3.0
+
+- **Central completa.** Janelas, música, volume, lembretes, bandeja e o estado do PC numa tela só.
+- **Janelas no espaço.** Pegue, empilhe, gire e jogue as janelas; elas vão mesmo para onde você jogou.
+- **Visualizador 3D.** Abra um STL, OBJ ou imagem, gire com a pinça e desmonte com os dois punhos.
+- **Mão luminosa.** Um contorno discreto em volta do cursor reage à pinça e ao agarre.
+
 ## 0.2.0
 
 - **Instalador.** Um arquivo só, sem Python nem comandos. As próximas versões chegam por dentro do airken.

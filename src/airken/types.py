@@ -230,6 +230,7 @@ class Zoom:
     """Ctrl + roda no ponto atual do cursor; + aproxima. Em cliques, fracionário."""
 
     amount: float
+    turn: float = 0.0  # graus que as duas mãos giraram desde o anterior, + no sentido horário
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,7 +371,7 @@ class StageView:
 
     kind: Literal[
         "", "ring", "grid", "labels", "zone", "lens", "ask", "listen", "dial", "draw", "keys",
-        "present",
+        "present", "space", "hub", "model",
     ] = ""  # fmt: skip
     title: str = ""
     center: tuple[float, float] = (0.5, 0.5)  # tela normalizada
@@ -381,6 +382,8 @@ class StageView:
     boxes: tuple[Target, ...] = ()  # cartões, etiquetas, encaixe ou recorte da lupa
     progress: float = 0.0
     reading: str = ""  # valor do botão giratório por extenso, ou a revisão do desenho
+    # Espaço: (x, y, escala, graus) de cada janela. Visualizador: (volta, altura, tamanho, abertura)
+    poses: tuple[tuple[float, float, float, float], ...] = ()
 
 
 class TargetSource(Protocol):

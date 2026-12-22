@@ -79,6 +79,10 @@ _RULES: tuple[tuple[str, str, str], ...] = (
     (rf"{_PUT}(?: (?:isso|isto|esse|essa))? (?:pro|para o|pra o|no|ao) (?:meu )?celular",
      "object", "phone"),
     (r"(?:mostra|mostre|abre|abra|ver)?(?: a)? ?bandeja", "show", "tray"),
+    (r"(?:mostra|mostre|abre|abra|fecha|feche)?(?: a)? ?central(?: completa)?", "show", "hub"),
+    (rf"{_SHOW}janelas no (?:espaco|ar)", "show", "space"),
+    (r"(?:mostra|mostre|abre|abra|ver|veja|ve)?(?: isso| isto)? ?em (?:3d|tres d)",
+     "object", "view"),
     (r"(?:limpa|limpe|esvazia|esvazie) a bandeja", "object", "clear"),
     (r"(?:escaneia|escaneie|escanear|digitaliza|digitalize|fotografa|le|leia)"
      r"(?: (?:isso|isto|esse|essa|este|esta|o|a))?"

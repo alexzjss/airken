@@ -195,6 +195,32 @@ colar; do QR code vem o texto. Para letra miúda, o botão **Papel** da página 
 **Desenhar na tela.** Indicador e mínimo esticados. A pinça risca por cima de tudo, polegar no médio desfaz
 o último risco, a mão fechada apaga e o mesmo gesto, ou segurar polegar e médio, sai.
 
+### No ar
+
+Três telas inteiras, em **Anel → Ações → Objetos** ou pela voz. Fechar a mão sai de qualquer uma.
+
+![A central, com janelas, relógio, música, volume, lembretes, estado do PC e bandeja](docs/central.png)
+
+**Central completa.** Tudo num lugar: abra uma janela, troque a música, arraste a barra do volume.
+
+![Janelas como cartões soltos no espaço](docs/espaco.png)
+
+**Janelas no espaço.** A pinça pega um cartão, e o que você faz com ele acontece com a janela.
+
+| Gesto | O que faz |
+|---|---|
+| Toque de pinça | Traz a janela para a frente |
+| Jogar para um lado | Manda ao monitor de lá; sem outro monitor, encaixa em metade da tela |
+| Jogar para cima ou para baixo | Tela cheia ou minimiza |
+| Levar devagar até uma borda | Encaixa onde a prévia mostra |
+| Soltar sobre outra | Empilha: a pilha anda junta. Duas pinças se afastando a desfazem |
+| Duas pinças | Aumentam e giram o cartão. Muito grande vira tela cheia; muito pequeno minimiza |
+
+![Um objeto desmontado no visualizador](docs/visualizador.png)
+
+**Ver em 3D.** Selecione um arquivo STL, OBJ ou uma imagem. Sem nada selecionado, abre um exemplo. A pinça
+gira, duas pinças aproximam, dois punhos se afastando desmontam. Cada peça solta do arquivo se separa.
+
 ### Assistente
 
 - **Percebe se você saiu.** Dez segundos sem ninguém na câmera pausam a mídia; dois minutos bloqueiam o
@@ -227,6 +253,7 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - **Rotinas:** "ensina a rotina estudo", arrume a tela e diga "pronto". Depois, "modo estudo".
 - **Objetos:** "pega isso", "solta aqui", "manda pro celular", "mostra a bandeja", "escaneia isso",
   "desenha na tela", "apaga o desenho".
+- **No ar:** "abre a central", "janelas no espaço", "ver em 3D".
 - **Silêncio:** "não perturbe", "para de falar", "bloqueia o PC".
 - **Texto:** "escreve bom dia" ou "ditar". Para corrigir: "troca terça por quinta" ou "apaga isso".
   "Terminei" encerra.
@@ -242,8 +269,8 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - O título da música que toca, só para o painel rápido.
 - Os lembretes que você cria ficam em `reminders.json`, no PC, e são apagados quando tocam.
 - Se há alguém diante da câmera, sem guardar imagem nem saber quem é.
-- A imagem das janelas abertas, só enquanto a troca de janelas está na tela.
-
+- A imagem das janelas abertas, só enquanto a troca de janelas, a central ou o espaço estão na tela.
+- Quanto do processador, da memória e do disco está em uso, só com a central aberta.
 - O que você copia, só quando você pede para pegar ou mandar. A bandeja fica na memória e some ao fechar.
 
 Nada disso sai do PC, a não ser o que você mesmo manda para o seu celular, pela rede local. O airken só
@@ -310,7 +337,7 @@ celular (navegador) ──WebRTC──► capture ─► FrameSlot (só o quadro
                                   ├─ gestures  pontos → cursor, clique, rolagem, janela
                                   ├─ big       palma, cabeça, duas mãos, corpo
                                   ├─ context   mesmo gesto, ação conforme o aplicativo
-                                  ├─ stage     anel, petelecos, etiquetas, encaixes, desenho
+                                  ├─ stage     anel, petelecos, etiquetas, encaixes, desenho, telas inteiras
                                   └─ output    120 Hz: predição, embalo e ímã
                                        └─ desktop  comandos → Win32
 ```

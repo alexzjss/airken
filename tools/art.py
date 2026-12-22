@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,15 +24,29 @@ from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 import gesture_hands as sim  # noqa: E402
 from airken.companion import Card, Notice, Row  # noqa: E402
 from airken.config import Config  # noqa: E402
+from airken.desktop.machine import Load  # noqa: E402
 from airken.objects.scan import png  # noqa: E402
+from airken.objects.solid import reactor  # noqa: E402
 from airken.objects.tray import Tray, files_item, image_item, text_item  # noqa: E402
 from airken.stage import cards, dial, menus  # noqa: E402
+from airken.stage.hub import Hub  # noqa: E402
 from airken.stage.keyboard import AirKeyboard  # noqa: E402
-from airken.types import Option, StageView  # noqa: E402
+from airken.stage.space import Space  # noqa: E402
+from airken.stage.viewer import Model, Viewer  # noqa: E402
+from airken.types import (  # noqa: E402
+    ButtonDown,
+    MoveTo,
+    Option,
+    ReleaseAll,
+    Resize,
+    StageView,
+    Zoom,
+)
 from airken.ui import holo, theme  # noqa: E402
 from airken.ui.card import CardWindow  # noqa: E402
 from airken.ui.gestures import GesturesPage  # noqa: E402
 from airken.ui.objects import TrayWindow  # noqa: E402
+from airken.ui.scenes import HubInfo  # noqa: E402
 from airken.ui.stage import StageWindow  # noqa: E402
 from airken.ui.tray import tile  # noqa: E402
 from airken.ui.widgets import CONNECTIONS  # noqa: E402
@@ -203,6 +218,56 @@ def cards_page() -> None:
     image.save(str(DOCS / "meus-gestos.png"))
 
 
+def scenes() -> None:
+    """A central, as janelas no espaço e o visualizador, com conteúdo inventado."""
+    window = StageWindow(QApplication.primaryScreen())
+    names = ("Projeto", "Vídeo", "Relatório", "Músicas", "Arquivos", "Notas")
+    windows = [Option(f"win:{i}", n, window=i + 1) for i, n in enumerate(names)]
+    tray = [Option("tray:1", "Endereço do cliente", "text"), Option("tray:2", "Papel", "image")]
+    rows = (
+        Row("timer", "Timer", "04:12"),
+        Row("bell", "Ligar para a Ana", "15:30"),
+        Row("play", "Noite azul", "Banda de Teste"),
+    )
+    card = Card("14:32", "quinta, 12 de março", rows)
+    window.scenes.hub = lambda: HubInfo(card, Load(0.18, 0.46, 0.63))
+    levels = {"volume": 0.61, "brightness": 0.8}
+    hub = Hub(lambda: windows, lambda: tray, levels.get, lambda name, value: None)
+    hub.take(MoveTo(0.27, 0.25), 0.0)
+    width, height = 1440, 810
+    space = Space(windows, cards(len(windows)), width / height)
+    for step in range(40):
+        x, y = 0.17 - step * 0.0022, 0.37 + step * 0.004
+        command = MoveTo(x, y) if step else ButtonDown(x, y)
+        space.take(command, step * 0.05)
+    space.take(ReleaseAll(), 2.0)
+    space.let_go()
+    space.take(MoveTo(0.61, 0.38), 2.0)
+    space.take(Zoom(2.0, -11.0), 2.0)
+    model = reactor()
+    window.scenes.model = model
+    viewer = Viewer(lambda: Model(model.name, model.parts), width / height)
+    viewer.step(0.0)
+    viewer.take(Resize(1.75, 1.0), 0.0)
+    for step in range(1, 40):
+        viewer.step(step * 0.1)
+    window.resize(width, height)
+    for name, scene in (("central", hub), ("espaco", space), ("visualizador", viewer)):
+        window.set_view(scene.view)
+        for index in range(len(windows)):
+            window.set_thumb(index + 1, mini(index))
+        for _ in range(40):
+            time.sleep(0.01)
+            window.scenes.follow(scene.view)
+        image = QImage(width, height, QImage.Format.Format_RGB32)
+        image.fill(QColor("#24465c"))
+        painter = QPainter(image)
+        window.render(painter, QPoint(0, 0), window.rect(), QWidget.RenderFlag.DrawChildren)
+        painter.end()
+        image.save(str(DOCS / f"{name}.png"))
+    window.close()
+
+
 def objects() -> None:
     page = np.full((400, 300, 3), 246, np.uint8)
     for line in range(8):
@@ -247,6 +312,7 @@ def main() -> None:
     banner()
     gestures()
     screens()
+    scenes()
     panel()
     objects()
     cards_page()

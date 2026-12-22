@@ -495,6 +495,9 @@ class DesktopShell:
                     self.on_message("O Windows não deixou mudar o Não perturbe")
             case "front":
                 self._window(system, system.foreground(), value)
+            case "place":  # janela e o que fazer com ela, como em ``front``
+                hwnd, _, what = value.partition(":")
+                self._window(system, int(hwnd), what)
             case "here":
                 self._window(system, system.under_cursor(), value)
             case "text":

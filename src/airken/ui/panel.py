@@ -82,6 +82,7 @@ LOCK_AFTER = (("1 minuto", 1.0), ("2 minutos", 2.0), ("5 minutos", 5.0), ("10 mi
 SCREEN = (
     ("beacon", "stage", "Sinal no alto", "Um ponto: vendo a mão, pausado ou ouvindo"),
     ("trail", "stage", "Rastro", "Uma linha curta segue os movimentos rápidos"),
+    ("hand", "stage", "Mão luminosa", "Um contorno em volta do cursor reage à pinça e ao agarre"),
     ("hints", "stage", "Dicas", "Lembra um gesto até você já o usar"),
     ("lens", "stage", "Lupa", "Amplia botões minúsculos quando a mão para neles"),
     ("sounds", "stage", "Sons", "Um toque curto ao escolher ou cancelar"),

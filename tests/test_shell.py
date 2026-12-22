@@ -166,6 +166,15 @@ def test_here_acts_on_the_window_under_the_cursor(rig):
     assert system.placed[1][2].left < 0  # foi para o monitor da esquerda
 
 
+def test_place_moves_one_window_wherever_it_is(rig):
+    shell, system = rig
+    shell.run("place:20:right")
+    shell.run("place:20:minimize")
+    shell.run("place:999:left")  # fechou nesse meio tempo
+    done(shell)
+    assert [(p[0], p[1]) for p in system.placed] == [(20, Show.RESTORE), (20, Show.MINIMIZE)]
+
+
 def test_missing_screen_is_explained(rig):
     shell, system = rig
     system.screens = [MAIN]

@@ -29,6 +29,7 @@ SCALE_LIMITS = (0.25, 4.0)
 ZOOM_CLICKS = 5.0  # cliques ao dobrar a distância
 ZOOM_DEAD = 0.06  # em log2
 ZOOM_RATE = 15.0  # cliques/s
+TURN_DEAD, TURN_STEP = 10.0, 1.0  # graus
 
 
 @dataclass(slots=True)
@@ -202,7 +203,8 @@ class TwoHands:
         self._first = self._measure(a, b)
         self._now = list(self._first)
         self._sent = (1.0, 1.0, 0.0, 0.0)
-        self._zoomed = 0.0
+        self._zoomed = self._turned = 0.0
+        self._angle, self._turn = _angle(a, b), 0.0
 
     def _move(self, t: float, a: Seen, b: Seen) -> tuple[Command, ...]:
         dt = min(max(t - self._t, 0.0), 0.1)
@@ -214,10 +216,18 @@ class TwoHands:
         if self.active == "pinch":
             pending = ZOOM_CLICKS * _dead(log, ZOOM_DEAD) - self._zoomed
             amount = _clamp(pending, -ZOOM_RATE * dt, ZOOM_RATE * dt)
+            angle = _angle(a, b)
+            self._turn += alpha * ((angle - self._angle - self._turn + 180) % 360 - 180)
+            turn = _dead(self._turn, TURN_DEAD) - self._turned
             if abs(amount) < 0.05:
+                amount = 0.0
+            if abs(turn) < TURN_STEP:
+                turn = 0.0
+            if not amount and not turn:
                 return ()
             self._zoomed += amount
-            return (Zoom(amount),)
+            self._turned += turn
+            return (Zoom(amount, turn),)
         target = (
             _clamp(1 + _dead(w, DEAD) / SIZE_REACH, *SCALE_LIMITS),
             _clamp(1 + _dead(h, DEAD) / SIZE_REACH, *SCALE_LIMITS),
@@ -228,6 +238,10 @@ class TwoHands:
             return ()
         self._sent = target
         return (Resize(*target),)
+
+
+def _angle(a: Seen, b: Seen) -> float:
+    return math.degrees(math.atan2(b.y - a.y, b.x - a.x))
 
 
 def _dead(value: float, band: float) -> float:

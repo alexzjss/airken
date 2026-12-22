@@ -295,3 +295,46 @@ def test_procurar_versao_responde_no_proprio_botao(app, monkeypatch):
     button.click()
     pump(button.isEnabled)
     assert "GitHub" in button.text()
+
+
+def test_ver_em_3d_abre_o_arquivo_a_imagem_ou_o_exemplo(app, tmp_path):
+    from airken.objects import solid
+    from airken.objects.tray import files_item, image_item
+
+    scenes = app.stage_window.scenes
+    app._view(None)
+    assert app.stage.showing == "model" and app.stage.view.title == "Abrindo…"
+    pump(lambda: isinstance(scenes.model, solid.Solid))
+    assert app._model.name == "Reator" and app._model.parts > 5
+
+    picture = tmp_path / "foto.png"
+    big = module.QImage(3000, 1500, module.QImage.Format.Format_RGB32)
+    big.fill(0x336699)
+    big.save(str(picture))
+    app._view(files_item([str(tmp_path / "nota.txt"), str(picture)]))
+    pump(lambda: isinstance(scenes.model, module.QImage))
+    assert app._model.flat and app._model.name == "foto" and scenes.model.width() == 1600
+
+    app.bin.add(image_item(picture.read_bytes()))
+    app._view(None)  # nada selecionado: vale o que há na bandeja
+    pump(lambda: isinstance(scenes.model, module.QImage))
+
+    broken = tmp_path / "peça.stl"
+    broken.write_bytes(b"nada")
+    app._view(files_item([str(broken)]))
+    pump(lambda: app.stage.showing == "")  # explica e fecha
+
+
+def test_o_contorno_segue_a_mao_que_controla_e_se_desliga(app):
+    from airken import handmodel
+    from airken.types import Hand, HandFrame
+
+    world = handmodel.joints(handmodel.LOOSE)
+    hand = Hand("right", 1.0, (world[:, :2] + 0.5).astype(np.float32), world)
+    app.pipeline._publish(acting=hand, hands=HandFrame(1, 0.0, 1.5, (hand,)))
+    app._poll_overlay()
+    assert app.overlay._hand is not None
+    app.config.stage.hand = False
+    app.pipeline._publish(acting=Hand("right", 1.0, hand.points, world))
+    app._poll_overlay()
+    assert app.overlay._hand is None

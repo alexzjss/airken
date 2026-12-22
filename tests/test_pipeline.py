@@ -59,6 +59,8 @@ class FakeDesktop:
 
 
 class FakeEngine:
+    hand = None
+
     def __init__(self, config):
         self.config = config
         self.resets = 0

@@ -11,8 +11,19 @@ import sys
 import time
 from collections import deque
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QRegion, QScreen
+from PySide6.QtGui import (
+    QFont,
+    QFontMetrics,
+    QPainter,
+    QPainterPath,
+    QPainterPathStroker,
+    QPen,
+    QPolygonF,
+    QRegion,
+    QScreen,
+)
 from PySide6.QtWidgets import QWidget
 
 from airken.types import EngineState, Mode, Target
@@ -46,6 +57,11 @@ RECORD_X = 22  # px à direita do sinal
 CHARGE = 0.38  # s: o mesmo tempo que o motor leva para abrir o anel
 TRAIL = 0.16  # s de rastro
 TRAIL_SPEED = 0.9  # alturas de tela por segundo; devagar, o rastro só sujaria a mira
+HAND_PALM = 52  # px da palma no contorno da mão
+BONES = ((0, 1, 2, 3, 4), (0, 5, 6, 7, 8), (5, 9, 10, 11, 12), (9, 13, 14, 15, 16),
+         (13, 17, 18, 19, 20), (0, 17))  # fmt: skip
+BURST, BURST_REACH = 0.34, 150  # s e px do risco de uma janela jogada
+THROWN = 1.0  # alturas de tela por segundo ao abrir a mão
 HINT_Y = 0.9
 # O que o sinal diz: cor e se o ponto do meio está aceso
 BEACONS = {
@@ -103,6 +119,10 @@ class Overlay(QWidget):
         self._hint = ""
         self.show_trail = True
         self._trail: deque[tuple[float, QPointF, bool]] = deque()  # quando, onde, depressa
+        self._hand: np.ndarray | None = None  # os 21 pontos em px, com a pinça na origem
+        self._outline = QPainterPath()
+        self._moves: deque[tuple[float, QPointF]] = deque(maxlen=12)
+        self._burst: tuple[float, QPointF, QPointF] | None = None  # quando, onde, para onde
         self._paused = self._laser = False
         self._target: Target | None = None
         # (início, retângulo de, retângulo para, opacidade de, opacidade para)
@@ -144,12 +164,15 @@ class Overlay(QWidget):
         if state.mode != previous.mode:
             self._mode_since = now
             released = previous.mode is Mode.PINCHING and state.mode is Mode.POINTING
+            if previous.mode is Mode.GRABBING:
+                self._throw(now)
             if released and state.cursor is not None:
                 self._ripple = (now, self._to_widget(state.cursor))
             if state.mode is not Mode.IDLE or self._ripple:
                 self._timer.start()
         if state.cursor is not None and state.cursor != previous.cursor:
             self._leave_trail(now, state)
+            self._moves.append((now, self._to_widget(state.cursor)))
         self._state = state
         self._follow_pinch(now)
         self._invalidate()
@@ -192,6 +215,43 @@ class Overlay(QWidget):
         if text != self._hint:
             self._hint = text
             self._invalidate()
+
+    def set_hand(self, points: np.ndarray | None, aspect: float = 1.0) -> None:
+        """Os 21 pontos da mão que controla, como a câmera os vê; ``None`` esconde."""
+        if points is None:
+            if self._hand is not None:
+                self._hand = None
+                self._invalidate()
+            return
+        flat = np.asarray(points, float) * (aspect, 1.0)
+        palm = float(np.linalg.norm(flat[[5, 9, 17]] - flat[0], axis=1).mean())
+        if not math.isfinite(palm) or palm < 1e-4:
+            return
+        shape = (flat - (flat[4] + flat[8]) / 2) / palm * HAND_PALM
+        # Metade do caminho por imagem: some o tremor da câmera, fica o gesto
+        self._hand = shape if self._hand is None else self._hand + (shape - self._hand) * 0.5
+        self._outline = _outline(self._hand)
+        self._invalidate()
+
+    def _shows_hand(self) -> bool:
+        return (
+            self._hand is not None
+            and self._state.cursor is not None
+            and self._state.mode not in (Mode.IDLE, Mode.ARMING, Mode.CLOSING)
+            and not self._state.fine
+            and not self._laser
+        )
+
+    def _throw(self, now: float) -> None:
+        """Se a mão abriu em movimento, a janela foi jogada: um risco mostra para onde."""
+        recent = [move for move in self._moves if now - move[0] < 0.12]
+        if self._hand is None or len(recent) < 2:
+            return
+        (t0, a), (t1, b) = recent[0], recent[-1]
+        away = _length(a, b)
+        if away > THROWN * self.height() * max(t1 - t0, 0.02):
+            self._burst = (now, b, (b - a) / away)
+            self._timer.start()
 
     def set_laser(self, on: bool) -> None:
         """Apresentando, o cursor vira um ponto de luz que a plateia enxerga."""
@@ -375,6 +435,14 @@ class Overlay(QWidget):
             region += QRectF(x - 12, BEACON_Y - 12, 24, 24).toAlignedRect()
         if self._ripple:
             region += around(self._ripple[1])
+        if self._shows_hand():
+            low, high = self._hand.min(axis=0), self._hand.max(axis=0)
+            box = QRectF(QPointF(*low), QPointF(*high)).translated(self._anchor())
+            region += box.adjusted(-14, -14, 14, 14).toAlignedRect()
+        if self._burst:
+            _, at, way = self._burst
+            box = QRectF(at, at + way * BURST_REACH).normalized()
+            region += box.adjusted(-34, -34, 34, 34).toAlignedRect()
         for a, b, _ in self._trail_lines(time.perf_counter()):
             # Em pedaços: a caixa de uma diagonal longa repintaria meia tela
             pieces = max(int(_length(a, b) // 60), 1)
@@ -401,6 +469,7 @@ class Overlay(QWidget):
         return (
             (self._state.mode is not Mode.IDLE and now - self._mode_since < TRANSITION)
             or self._ripple is not None
+            or self._burst is not None
             or self._highlight_moving(now)
             or not self._pinch_settled()
             or (self._state.mode is Mode.CHOOSING and now - self._mode_since < CHARGE + 0.05)
@@ -411,6 +480,8 @@ class Overlay(QWidget):
         now = time.perf_counter()
         if self._ripple and now - self._ripple[0] > RIPPLE:
             self._ripple = None
+        if self._burst and now - self._burst[0] > BURST:
+            self._burst = None
         if self._flash and now - self._flash[0] > FLASH_HOLD + FLASH_FADE:
             self._flash = None
         # Pelo timer de espera, não pela idade: ele pode disparar um pouco antes da hora.
@@ -440,6 +511,19 @@ class Overlay(QWidget):
         for a, b, left in self._trail_lines(now):
             _stroke(painter, lambda a=a, b=b: painter.drawLine(a, b), theme.ACCENT,
                     0.6 + 3.4 * left, round(200 * left))  # fmt: skip
+        if self._shows_hand():
+            painter.save()
+            painter.translate(self._anchor())
+            _ghost(
+                painter,
+                self._outline,
+                self._hand,
+                self._ghost_light(),
+                min(max(self._pinch, 0.0), 1.0),
+            )
+            painter.restore()
+        if self._burst:
+            _streaks(painter, *self._burst[1:], min((now - self._burst[0]) / BURST, 1.0))
         if self._beacon:
             self._paint_beacon(painter)
         if self._recording:
@@ -475,6 +559,12 @@ class Overlay(QWidget):
             age = now - self._flash[0]
             painter.setOpacity(max(0.0, min(1.0, 1 - (age - FLASH_HOLD) / FLASH_FADE)))
             _pill(painter, flash, self._flash[1], theme.ACCENT)
+
+    def _ghost_light(self) -> float:
+        """Discreta sobre um botão, para não tapar o que se mira; acesa quando segura algo."""
+        if self._state.mode is Mode.POINTING:
+            return 0.35 if self._target is not None else 0.6
+        return 1.0
 
     def _paint_beacon(self, painter: QPainter) -> None:
         tone, lit = BEACONS[self._beacon]
@@ -577,6 +667,49 @@ def _highlight(painter: QPainter, rect: QRectF, alpha: float) -> None:
     painter.setOpacity(alpha)
     holo.corners(painter, rect, radius, theme.ACCENT, 3.2)
     painter.setOpacity(1)
+
+
+def _outline(hand: np.ndarray) -> QPainterPath:
+    """O contorno da mão: os ossos engrossados, com a palma preenchida."""
+    spots = [QPointF(x, y) for x, y in hand]
+    bones = QPainterPath()
+    for line in BONES:
+        bones.moveTo(spots[line[0]])
+        for index in line[1:]:
+            bones.lineTo(spots[index])
+    wide = QPainterPathStroker()
+    wide.setWidth(HAND_PALM * 0.24)
+    wide.setCapStyle(Qt.PenCapStyle.RoundCap)
+    wide.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    palm = QPainterPath()
+    palm.addPolygon(QPolygonF([spots[n] for n in (0, 5, 9, 13, 17, 0)]))
+    return wide.createStroke(bones).united(palm).simplified()
+
+
+def _ghost(
+    painter: QPainter, outline: QPainterPath, hand: np.ndarray, light: float, pinch: float
+) -> None:
+    painter.setPen(_pen(holo.HALO, 3.4, round(80 * light)))
+    painter.setBrush(theme.color(theme.ACCENT, round(16 * light)))
+    painter.drawPath(outline)
+    painter.setPen(_pen(theme.ACCENT, 1.3, round(190 * light)))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawPath(outline)
+    if pinch > 0.05:
+        for index in (4, 8):
+            holo.glow(painter, QPointF(*hand[index]), 10, theme.ACCENT, round(200 * pinch))
+
+
+def _streaks(painter: QPainter, at: QPointF, way: QPointF, age: float) -> None:
+    side = QPointF(-way.y(), way.x())
+    head = 1 - (1 - age) ** 3
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    for n in (-2, -1, 0, 1, 2):
+        reach = BURST_REACH * (1 - 0.18 * abs(n))
+        start = at + side * (11 * n) + way * reach * max(head - 0.35, 0.0)
+        end = at + side * (11 * n) + way * reach * head
+        painter.setPen(_pen(theme.ACCENT, 2.2 - 0.4 * abs(n), round(220 * (1 - age))))
+        painter.drawLine(start, end)
 
 
 def _record_dot(painter: QPainter, center: QPointF) -> None:

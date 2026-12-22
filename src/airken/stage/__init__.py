@@ -18,7 +18,10 @@ from typing import Protocol
 from airken.config import StageConfig
 from airken.objects.ink import Ink
 from airken.stage import dial, hop, menus
+from airken.stage.hub import Hub
 from airken.stage.keyboard import AirKeyboard
+from airken.stage.space import Space
+from airken.stage.viewer import Model, Viewer
 from airken.types import (
     Action,
     ButtonDown,
@@ -74,6 +77,8 @@ FEW = 3  # com menos elementos que isto conhecidos, o cursor comum é melhor
 SWEEP_EVERY, SWEEP_FRESH, SETTLE = 1.0, 3.0, 0.15
 MAX_LABELS = 80
 COLUMNS, MAX_CARDS = 4, 12
+SCENES = ("space", "hub", "model")  # ocupam a tela toda
+FIST_CLOSES = 0.5  # s de mão fechada para sair delas
 CARD, CARD_GAP = (0.20, 0.22), 0.02  # frações da tela
 
 
@@ -126,6 +131,9 @@ class Stage:
         self._auto = False  # começou sozinha, com os slides: termina com eles
         self._declined = False  # saiu no meio destes slides: não volta até os próximos
         self._zoom: tuple[float, float] | None = None
+        self.model: Callable[[], Model] = Model  # o objeto aberto no visualizador
+        self._scene: Space | Viewer | Hub | None = None  # ocupa a tela toda até ser fechada
+        self._fist: float | None = None  # quando a mão fechou com uma dessas aberta
         self._clock: float | None = None
         self.moved_to: tuple[float, float] | None = None  # o motor precisa seguir daqui
         self._lock = threading.RLock()  # perguntas chegam de outra thread
@@ -198,6 +206,8 @@ class Stage:
             if self._ask is not None:
                 if name == "pull":
                     self._answer(False)
+            elif self._scene is not None:
+                return  # empurrar e puxar também acontecem ao girar um objeto
             elif self._view.kind == "dial":
                 return  # girar também muda o tamanho da mão na imagem
             elif self._menu and name == "pull":
@@ -212,7 +222,7 @@ class Stage:
                 self._present(not self.presenting)
                 return
             if self._ask is None:
-                same = self._menu == menu and menu in ("draw", "keys")
+                same = self._menu == menu and menu in ("draw", "keys", *SCENES)
                 self._close()
                 if same:
                     self.on_sound("cancel")
@@ -305,6 +315,9 @@ class Stage:
             if self.presenting:
                 self.ink.end()
                 self._view = self._rest_view()
+            if self._scene is not None:
+                self._fist = None
+                self._scene.let_go()
             out.append(command)
             return
         if self._muted is not None:  # o resto de um gesto que já serviu para escolher
@@ -319,6 +332,8 @@ class Stage:
             self._draw(command, out)
         elif self.keyboard is not None:
             self._type(command, out)
+        elif self._scene is not None:
+            self._take_scene(command, out)
         elif self._menu and not self._sticky:
             self._take_held(command, out)
         elif self._menu:
@@ -358,6 +373,8 @@ class Stage:
                 self._zone, self._view = "", StageView()
                 self._changed = self._t
                 out.append(command)
+            case Zoom(amount=0.0):
+                pass  # as duas mãos só giraram: isso serve ao visualizador
             case ButtonUp() | Scroll() | ScrollEnd() | Shortcut() | Zoom():
                 self._changed = self._t  # a tela pode ter mudado
                 out.append(command)
@@ -462,6 +479,60 @@ class Stage:
             boxes=self.keyboard.boxes,
             reading="" if self.keyboard.secret else self.keyboard.word,
         )
+
+    # --- central, janelas no espaço e visualizador ---
+
+    def _take_scene(self, command: Command, out: list[Command]) -> None:
+        scene = self._scene
+        match command:
+            case MoveTo():
+                out.append(replace(command, exact=True))
+            case GrabStart():
+                self._fist = self._t  # ou é o primeiro de dois punhos; o tempo dirá
+                return
+            case GrabEnd():
+                if self._fist is not None:
+                    self._cancel()
+                return
+            case RingStart():
+                self._muted = RingEnd
+                self._cancel()
+                return
+            case ButtonDown(button="right"):
+                self._muted = ButtonUp
+                self._cancel()
+                return
+        if not isinstance(command, MoveTo):
+            self._chosen_t = self._t
+        scene.take(command, self._t)
+        self._after_scene(isinstance(command, ButtonDown))
+
+    def _pass_scene_time(self, t: float) -> None:
+        self._scene.step(t)
+        if self._fist is not None and t - self._fist >= FIST_CLOSES:
+            self._cancel()
+            self._muted = GrabEnd
+        elif t - self._chosen_t > self._scene.idle:
+            self._cancel()
+        else:
+            self._after_scene(False)
+
+    def _after_scene(self, pressed: bool) -> None:
+        scene = self._scene
+        asked, scene.asked = scene.asked, []
+        menu = getattr(scene, "menu", "")
+        if scene.over or menu:
+            self._close()
+            if pressed:
+                self._muted = ButtonUp
+        elif (view := scene.view) != self._view:
+            self._view = view
+        if menu:
+            self._open(menu, self._pointer, sticky=True)
+            if self._view.kind == "ring":
+                self.moved_to = self._view.center
+        for option_id in asked:
+            self._run(option_id)
 
     # --- apresentação ---
 
@@ -582,7 +653,7 @@ class Stage:
         self._zone_t = 0.0
         self._muted: type[Command] | None = None
         self._cursor: tuple[float, float] = self._view.center
-        self.keyboard = None
+        self.keyboard = self._scene = self._fist = None
         self._view = self._rest_view()
 
     def _close(self, listening: str = "stop") -> None:
@@ -641,6 +712,9 @@ class Stage:
             selected = hop.nearest(boxes, *center, self.aspect)
         elif menu == "listen":
             kind, title = "listen", "Ouvindo…"
+        elif menu in SCENES:
+            self._open_scene(menu)
+            return
         if kind == "ring":
             center = self._fit(center)
         self._menu, self._sticky = menu, sticky
@@ -654,6 +728,25 @@ class Stage:
         elif kind in ("grid", "labels") and not boxes:
             empty = {"windows": "Nenhuma janela", "tray": "Bandeja vazia"}
             self._view = replace(self._view, title=empty.get(menu, "Procurando botões…"))
+
+    def _open_scene(self, name: str) -> None:
+        shell = self._shell
+        if name == "space":
+            windows = tuple(shell.windows())[:MAX_CARDS]
+            self._scene = Space(
+                windows, cards(len(windows)), self.aspect, self.neighbours, self.on_sound
+            )
+        elif name == "model":
+            self._scene = Viewer(lambda: self.model(), self.aspect, self.on_sound)
+        else:
+            shell.ask_levels()
+            self._scene = Hub(
+                shell.windows, lambda: self.tray(), shell.level, shell.set_level, self.on_sound
+            )
+        self._menu, self._sticky, self._fist = name, True, None
+        self._chosen_t = self._t
+        self._view = self._scene.view
+        self.on_sound("open")
 
     def _fit(self, center: tuple[float, float]) -> tuple[float, float]:
         """O anel inteiro cabe na tela, mesmo aberto na barra de tarefas."""
@@ -910,6 +1003,8 @@ class Stage:
             else:
                 done = 0.0 if self._ask_down is None else (t - self._ask_down) / ASK_HOLD
                 self._view = replace(self._view, progress=round(done, 2))
+        elif self._scene is not None:
+            self._pass_scene_time(t)
         elif self._menu:
             self._pass_menu_time(t)
         elif self.presenting and self._clock is not None:

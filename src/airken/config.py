@@ -98,6 +98,7 @@ class StageConfig:
     sounds: bool = True
     beacon: bool = True  # sinal no alto da tela: vendo a mão, pausado, ouvindo
     trail: bool = True  # rastro nos movimentos rápidos
+    hand: bool = True  # contorno da mão em volta do cursor
     hints: bool = True  # dicas até a pessoa aprender
     dial: bool = True  # girar a mão com o anel aberto: volume, brilho, zoom, tempo
     support: bool = True  # a outra mão parada muda o que esta faz

@@ -73,12 +73,13 @@ class Carrier(QObject):
         flash: Callable[[str], None] = lambda text: None,
         sound: Callable[[str], None] = lambda name: None,
         send: Callable[[Item], bool] = lambda item: False,
+        view: Callable[[Item | None], None] = lambda item: None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._clipboard, self._run, self.tray = clipboard, run, tray
         self._show, self._carrying, self._flash = show, carrying, flash
-        self._sound, self._send = sound, send
+        self._sound, self._send, self._view = sound, send, view
         self.held: Item | None = None
         self._then = ""  # o que fazer com o que está sendo copiado
         self._copying = self._timer(COPY_MS, self._nothing)
@@ -96,13 +97,18 @@ class Carrier(QObject):
     # --- pedidos ---
 
     def ask(self, what: str) -> None:
-        """``take``, ``here``, ``left``, ``right``, ``up``, ``down``, ``phone``, ``clear`` ou o
-        número de um item da bandeja."""
+        """``take``, ``here``, ``left``, ``right``, ``up``, ``down``, ``phone``, ``view``,
+        ``clear`` ou o número de um item da bandeja."""
         if what == "take":
             if self.held is None:
                 self._copy("hold")
             else:
                 self._drop("here")
+        elif what == "view":
+            if self.held is not None:
+                self._view(self.held)
+            else:
+                self._copy("view")
         elif what in ("phone", "up"):
             if self.held is not None:
                 self._to_phone(self.held)
@@ -165,7 +171,10 @@ class Carrier(QObject):
             self._settling.start()  # alguns programas avisam várias vezes
 
     def _nothing(self) -> None:
-        self._then = ""
+        then, self._then = self._then, ""
+        if then == "view":  # sem nada selecionado, vale o que estiver na bandeja
+            self._view(None)
+            return
         self._sound("cancel")
         self._flash("Selecione algo antes de pegar")
 
@@ -176,6 +185,9 @@ class Carrier(QObject):
         except Exception:
             log.warning("Área de transferência ilegível", exc_info=True)
             item = None
+        if then == "view":
+            self._view(item)
+            return
         if item is None:
             self._nothing()
             return

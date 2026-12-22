@@ -75,6 +75,13 @@ SHAPES = {
     "shift": '<path d="M12 4 4.5 12H8.5v7h7v-7h4z"/>',
     "backspace": '<path d="M8 5.5h12.5v13H8L2.5 12zM11 9.5l5 5M16 9.5l-5 5"/>',
     "enter": '<path d="M19.5 5v7.5h-14M9.5 8.5l-4 4 4 4"/>',
+    "cube": '<path d="M12 3 4.5 7v10l7.5 4 7.5-4V7zM4.5 7l7.5 4 7.5-4M12 11v10"/>',
+    "space": '<rect x="7" y="8" width="10" height="8" rx="1.2"/>'
+    '<path d="M4.5 10.5 2.5 11v6l5 1.5M19.5 10.5l2 .5v6l-5 1.5M8 4.5h8"/>',
+    "hub": '<rect x="3" y="4" width="8" height="9" rx="1.2"/>'
+    '<rect x="14" y="4" width="7" height="5" rx="1.2"/>'
+    '<rect x="14" y="12" width="7" height="8" rx="1.2"/><rect x="3" y="16" width="8" height="4"'
+    ' rx="1.2"/>',
     "laser": '<circle cx="8" cy="8" r="2.5"/><path d="M8 2.5v.1M2.5 8h.1M12.5 12.5l8 8'
     'M4 4l.1.1M12 4l-.1.1M4 12l.1-.1"/>',
     "erase": '<path d="M9 20 3.5 14.5 14 4l6.5 6.5L11 20zM8 9.5 15 16.5M9 20h11"/>',

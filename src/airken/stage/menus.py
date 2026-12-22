@@ -32,11 +32,11 @@ KEYBOARD = Option("do:keys", "Teclado", "keyboard", menu="keys")
 OBJECTS = Option("do:objects", "Objetos", "tray", menu="objects")
 OBJECT_MENU = (
     Option("obj:take", "Pegar a seleção", "take"),
-    EMPTY,
+    Option("obj:view", "Ver em 3D", "cube"),
     Option("do:tray", "Bandeja", "tray", menu="tray"),
-    EMPTY,
+    Option("do:space", "Janelas no espaço", "space", menu="space"),
     Option("do:draw", "Desenhar", "pen", menu="draw"),
-    EMPTY,
+    Option("do:hub", "Central completa", "hub", menu="hub"),
     Option("obj:phone", "Para o celular", "phone"),
     Option("obj:scan", "Mostrar à câmera", "camera"),
 )

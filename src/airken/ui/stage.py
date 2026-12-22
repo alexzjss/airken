@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import sys
 
-from PySide6.QtCore import QFileInfo, QPointF, QRectF, Qt
+from PySide6.QtCore import QFileInfo, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QFont,
     QFontMetrics,
@@ -27,11 +27,14 @@ from airken.types import Option, StageView, Target
 
 from . import holo, icons, theme
 from .overlay import apply_win32_styles
+from .scenes import Scenes
 
 RING_RADIUS = 0.145  # alturas da tela, até o centro das opções
 BUBBLE = 0.042
 LENS_SIZE, LENS_ZOOM = 220, 3.0
 LENS_GAP = 70
+FRAME_MS, HUB_MS = 16, 500  # o que se move; o relógio e o processador
+WIDE = ("space", "model", "hub")
 
 
 def _window(widget: QWidget) -> None:
@@ -65,6 +68,9 @@ class StageWindow(QWidget):
         self._icons: dict[str, QPixmap] = {}
         self._thumbs: dict[int, QPixmap] = {}
         self._provider = QFileIconProvider()
+        self.scenes = Scenes(self._icon, self._thumbs)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
         self.set_screen(screen)
 
     def set_screen(self, screen: QScreen) -> None:
@@ -84,6 +90,11 @@ class StageWindow(QWidget):
         elif not view.progress:
             self._zoomed = None
         self._view = view
+        if view.kind in WIDE:
+            self.scenes.follow(view)
+            self._timer.start(HUB_MS if view.kind == "hub" else FRAME_MS)
+        else:
+            self._timer.stop()
         empty = view.kind == "present" and self.ink.empty and not (view.progress or view.title)
         if view.kind and not empty:
             if not self.isVisible():
@@ -97,6 +108,11 @@ class StageWindow(QWidget):
         super().showEvent(event)
         if sys.platform == "win32":
             apply_win32_styles(int(self.winId()))
+
+    def _tick(self) -> None:
+        if not self.scenes.follow(self._view) and self._view.kind != "hub":
+            self._timer.stop()
+        self.update()
 
     # --- pintura ---
 
@@ -127,6 +143,8 @@ class StageWindow(QWidget):
                 self._keys(painter, view)
             case "present":
                 self._present(painter, view)
+            case "space" | "model" | "hub":
+                self.scenes.paint(painter, view, QRectF(self.rect()))
 
     def _present(self, painter: QPainter, view: StageView) -> None:
         if self._zoomed is not None and view.progress:
@@ -330,7 +348,7 @@ class StageWindow(QWidget):
 
     def set_thumb(self, window: int, image: QImage) -> None:
         self._thumbs[window] = QPixmap.fromImage(image)
-        if self._view.kind == "grid":
+        if self._view.kind in ("grid", *WIDE):
             self.update()
 
     def _thumb(self, painter, rect: QRectF, picture: QPixmap, option: Option, on: bool) -> None:

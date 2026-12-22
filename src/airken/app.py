@@ -20,6 +20,7 @@ from airken.companion import Companion
 from airken.config import Config, data_dir
 from airken.desktop import create_desktop, cursor_position, set_dpi_awareness
 from airken.desktop.activity import seconds_since_input
+from airken.desktop.machine import Machine
 from airken.desktop.room import create_room
 from airken.desktop.shell import create_shell
 from airken.desktop.targets import create_target_source
@@ -39,15 +40,16 @@ from airken.gestures.habit import Habit  # noqa: E402
 from airken.gestures.training import TrainingStatus  # noqa: E402
 from airken.hints import Hints  # noqa: E402
 from airken.mine import Mine  # noqa: E402
-from airken.objects import scan  # noqa: E402
+from airken.objects import scan, solid  # noqa: E402
+from airken.objects.tray import Item, files_item, image_item, text_item  # noqa: E402
 from airken.objects.tray import Tray as Bin  # noqa: E402
-from airken.objects.tray import files_item, image_item, text_item  # noqa: E402
 from airken.output import OutputDriver  # noqa: E402
 from airken.output.places import Places  # noqa: E402
 from airken.pipeline import Pipeline, Snapshot  # noqa: E402
 from airken.reminders import Reminders  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
 from airken.stage import Stage  # noqa: E402
+from airken.stage.viewer import Model  # noqa: E402
 from airken.startup import set_start_with_windows, wants_tray  # noqa: E402
 from airken.tutorial import Tutorial  # noqa: E402
 from airken.types import (  # noqa: E402
@@ -65,6 +67,7 @@ from airken.ui.flash import FlashWindow  # noqa: E402
 from airken.ui.objects import ScanWindow, TrayWindow  # noqa: E402
 from airken.ui.overlay import Overlay  # noqa: E402
 from airken.ui.panel import ControlPanel  # noqa: E402
+from airken.ui.scenes import HubInfo  # noqa: E402
 from airken.ui.screens import controlled_screen, ordered_screens  # noqa: E402
 from airken.ui.sounds import Sounds  # noqa: E402
 from airken.ui.stage import Lens, StageWindow  # noqa: E402
@@ -91,6 +94,8 @@ SEEN_FRESH = 3.0  # s; sem notícia mais nova da câmera, não se sabe se há al
 LENS_WAIT, LENS_SECONDS = 0.25, 0.1  # s parado para abrir a lupa; s entre imagens dela
 LENS_STILL = 0.004  # alturas de tela
 LENS_TINY = 22  # px lógicos
+PICTURES = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif")
+PICTURE_SIDE = 1600  # px; maior que isto só gastaria memória no visualizador
 CHECK_SECONDS = 180.0
 LATENCY_FLASHES = 24
 LATENCY_MAX_SECONDS = 45
@@ -109,6 +114,7 @@ class App(QObject):
     received = Signal(str, str, object)
     scanned = Signal(object)
     speak_chosen = Signal(bool)
+    model_ready = Signal(object)
     update_found = Signal(object)
     update_status = Signal(str)
     update_done = Signal(str)
@@ -214,6 +220,12 @@ class App(QObject):
         self.overlay.show_trail = config.stage.trail
         self.thumbed.connect(self.stage_window.set_thumb, Qt.ConnectionType.QueuedConnection)
         self._thumbs_for: tuple = ()
+        self.machine = Machine()
+        self.stage_window.scenes.hub = lambda: HubInfo(self.companion.card(), self.machine.load())
+        self._model = Model()
+        self.stage.model = lambda: self._model
+        self.model_ready.connect(self._on_model, Qt.ConnectionType.QueuedConnection)
+        self._hand_from: object = None
         self.card = CardWindow(controlled_screen(config.desktop.monitor), self.companion.card)
         self.noticed.connect(self.card.show_notice, Qt.ConnectionType.QueuedConnection)
         self.speak_chosen.connect(self._on_speak, Qt.ConnectionType.QueuedConnection)
@@ -229,6 +241,7 @@ class App(QObject):
             flash=self.overlay.flash,
             sound=self.sounds.play,
             send=self.capture.send,
+            view=self._view,
             parent=self,
         )
         self.object_asked.connect(self._on_object, Qt.ConnectionType.QueuedConnection)
@@ -498,6 +511,43 @@ class App(QObject):
             self._start_scan()
         else:
             self.carrier.ask(what)
+
+    # --- visualizador ---
+
+    def _view(self, item: Item | None) -> None:
+        """O que estava selecionado; senão, o mais novo da bandeja que dê para ver."""
+        found = next(
+            (source for each in (item, *self.bin.items) if each and (source := _viewable(each))),
+            None,
+        )
+        self._model = Model()
+        self.stage_window.scenes.model = None
+        self.stage.show("model")
+        if found is None:
+            self.overlay.flash("Nada selecionado que dê para ver: aqui vai um exemplo")
+
+        def read() -> None:
+            try:
+                self.model_ready.emit(solid.reactor() if found is None else _open_model(found))
+            except solid.Unreadable as error:
+                self.model_ready.emit(str(error))
+            except Exception:
+                log.warning("Falha ao abrir no visualizador", exc_info=True)
+                self.model_ready.emit("Não consegui abrir isso")
+
+        threading.Thread(target=read, name="airken-model", daemon=True).start()
+
+    def _on_model(self, result: object) -> None:
+        if isinstance(result, str):
+            self.overlay.flash(result)
+            if self.stage.showing == "model":
+                self.stage.close()
+            return
+        if isinstance(result, tuple):
+            name, picture = result
+            self._model, self.stage_window.scenes.model = Model(name, flat=True), picture
+        else:
+            self._model, self.stage_window.scenes.model = Model(result.name, result.parts), result
 
     def _to_desktop(self, request: str) -> None:
         """Soltar sobre um campo de texto clica nele antes: é ali que a pessoa quer."""
@@ -838,6 +888,11 @@ class App(QObject):
         if target != self._overlay_target:
             self._overlay_target = target
             self.overlay.update_target(target)
+        if snap.acting is not self._hand_from:
+            self._hand_from = snap.acting
+            shown = snap.acting if self.config.stage.hand and not snap.practice else None
+            aspect = snap.hands.aspect if snap.hands else 1.0
+            self.overlay.set_hand(None if shown is None else shown.points, aspect)
         self.stage_window.set_view(snap.stage)
         self.overlay.set_laser(snap.stage.kind == "present")
         self._ask_thumbs(snap.stage)
@@ -846,9 +901,10 @@ class App(QObject):
         self._poll_lens(state, target)
 
     def _ask_thumbs(self, view: StageView) -> None:
-        wanted = tuple(o.window for o in view.options if o.window) if view.kind == "grid" else ()
-        if wanted != self._thumbs_for:
-            self._thumbs_for = wanted
+        shown = view.kind in ("grid", "space", "hub")
+        wanted = tuple(o.window for o in view.options if o.window) if shown else ()
+        if (view.kind, wanted) != self._thumbs_for:
+            self._thumbs_for = (view.kind, wanted)
             if windows := tuple(n for n in wanted if n > 0):
                 self.shell.picture(windows, self._on_thumb)
             for number in wanted:
@@ -954,6 +1010,33 @@ class App(QObject):
             flash.close()
             flash.deleteLater()
         self.panel.set_latency_result(text)
+
+
+def _viewable(item: Item) -> bytes | Path | None:
+    """O que o visualizador sabe abrir neste item: uma imagem ou um arquivo."""
+    if item.image:
+        return item.image
+    paths = (Path(path) for path in item.paths)
+    return next((p for p in paths if p.suffix.lower() in (*solid.SUFFIXES, *PICTURES)), None)
+
+
+def _open_model(source: bytes | Path) -> solid.Solid | tuple[str, QImage]:
+    if isinstance(source, Path) and source.suffix.lower() in solid.SUFFIXES:
+        return solid.load(source)
+    if isinstance(source, Path):
+        name, picture = source.stem[:60], QImage(str(source))
+    else:
+        name, picture = "Imagem", QImage.fromData(source)
+    if picture.isNull():
+        raise solid.Unreadable("Não consegui ler esta imagem")
+    if max(picture.width(), picture.height()) > PICTURE_SIDE:
+        picture = picture.scaled(
+            PICTURE_SIDE,
+            PICTURE_SIDE,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    return name, picture
 
 
 def _setup_logging() -> None:
