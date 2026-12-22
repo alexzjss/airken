@@ -40,7 +40,7 @@ PROFILES = (
         ("Apontar, clicar e rolar", "Anel de programas e ações", "Mover janelas"),
         "cursor",
         {
-            "big.palm": False, "big.head": False, "big.context": False,
+            "big.palm": False, "big.head": False, "big.context": False, "big.two_hands": False,
             "gestures.flick": False,
             "stage.dial": False, "stage.support": False, "stage.gaze": False, "stage.desk": False,
             "stage.horns": "", "stage.three": "", "stage.pinky": "",
@@ -55,6 +55,7 @@ PROFILES = (
         ("Palma pausa e troca de janela", "Volume girando a mão", "Pausa o vídeo se você sair"),
         "play",
         {
+            "big.two_hands": False,
             "stage.support": False, "stage.gaze": False, "stage.desk": False,
             "stage.horns": "", "stage.three": "",
             "presence.lock": False, "presence.rest": False,

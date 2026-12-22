@@ -2,6 +2,12 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.6.1
+
+- **Duas mãos funcionam nos dois sentidos.** Quem fica parada apoia, quem se mexe age, não importa qual você ergueu primeiro.
+- **Dois punhos e duas pinças** já vêm ligados: redimensionam a janela e dão zoom.
+- **Menos braço para cruzar a tela.** Num movimento seguido o cursor ganha alcance; na mira, continua igual.
+
 ## 0.6.0
 
 - **Cola na tela.** Segure o anel sem escolher e veja o que dá para fazer naquele programa.

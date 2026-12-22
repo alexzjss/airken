@@ -18,7 +18,7 @@ from airken.types import (
     ScrollStart,
     Shortcut,
 )
-from gesture_hands import FIST, LOOSE, LOOSE_TAP, OPEN, TWO, Sim, View, joints, render
+from gesture_hands import FIST, LOOSE, LOOSE_TAP, OPEN, PINCH, TWO, Sim, View, joints, render
 
 
 class Recorder:
@@ -184,3 +184,28 @@ def test_olhar_espera_a_pessoa_parar_de_digitar():
     idle[0] = 9.0
     look(0, t, 0.5)
     assert looked == ["right"]
+
+
+def test_a_mao_parada_apoia_mesmo_tendo_chegado_primeiro():
+    sim = Sim(fps=30, scale=1.0)
+    joined = Joined()
+    joined.pipe = Pipeline(
+        None, None, Recorder(), GestureConfig(), big=BigConfig(head=False),
+        stage=Stage(NullShell(), None, StageConfig()),
+    )  # fmt: skip
+    sim.engine = joined
+    sim.arm((-0.15, 0.0))
+    sim.go(LOOSE, secs=0.2)
+    first = render(joints(OPEN), sim.anchor((-0.15, 0.0)), View(side="left", scale=1.0))
+
+    def other(pose, start, end, secs):
+        for i in range(1, round(secs * 30) + 1):
+            u = i / round(secs * 30)
+            at = [a + (b - a) * u for a, b in zip(start, end, strict=True)]
+            sim.feed(first, sim.hand(LOOSE, at, pose, min(3 * u, 1.0)))
+
+    sim.log.clear()
+    other(LOOSE, (0.12, 0), (0.12, 0), 2.5)
+    assert kinds(sim) == []  # a palma parada espera a outra: não é "tocar/pausar"
+    other(PINCH, (0.12, 0), (0.12, 0), 0.4)
+    assert kinds(sim) == [GrabStart]

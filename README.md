@@ -169,6 +169,9 @@ para o lado troca para brilho, zoom ou tempo do vídeo. O brilho depende de o mo
 | Aberta e depois fechada | Seleciona texto, sem pinçar |
 | Dois dedos | Subir e descer dá zoom |
 
+Tanto faz qual você ergueu primeiro: a que fica parada apoia, a que se mexe ou pinça age. Fechar as
+duas quase juntas é outro gesto: dois punhos se afastando redimensionam a janela, duas pinças dão zoom.
+
 **Junto do teclado.** Com a mão apoiada na mesa, sem erguer a palma, dois toques do polegar num dedo
 valem um atalho: indicador toca ou pausa, médio volta à janela anterior, anelar tira o som. A câmera
 precisa enxergar os dedos.

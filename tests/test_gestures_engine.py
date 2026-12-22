@@ -881,3 +881,15 @@ def test_random_sessions_keep_the_invariants(seed):
     checker.feed(sim.engine.reset().commands)
     assert checker.held is None
     assert {Mode.POINTING, Mode.GRABBING, Mode.PINCHING} <= seen
+
+
+@pytest.mark.parametrize("fps", [24, 30, 60])
+def test_one_calm_sweep_crosses_the_screen_and_small_moves_stay_small(fps):
+    from airken.gestures.pointer import gain
+
+    s = Sim(fps=fps).arm((-0.10, 0.0))
+    s.engine.jump(0.02, 0.5)
+    s.go(to=(0.08, 0.0), secs=0.9, linear=True)  # 18 cm a 0,2 m/s
+    assert s.cursor[0] > 0.95
+    assert gain(0.1, 0.01) == gain(0.1)  # antes de 1,5 cm seguidos nada muda
+    assert gain(0.1, 0.10) > 2 * gain(0.1)

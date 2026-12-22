@@ -16,7 +16,7 @@ from airken.types import Command, Mode, ReleaseAll, Resize, ResizeEnd, ResizeSta
 Kind = Literal["fist", "pinch"]
 
 LOST = 0.20
-TOGETHER = 0.60  # s entre o fechamento de uma e da outra
+TOGETHER = 0.80  # s entre o fechamento de uma e da outra
 CONFIRM, CONFIRM_IDLE = 0.12, 0.30
 OPEN_CONFIRM = 0.08
 APART, APART_ACTIVE, APART_MAX = 0.12, 0.06, 1.30  # m; duplicata da mesma mão fica a < 5 cm

@@ -87,7 +87,7 @@ class BigConfig:
 
     palm: bool = True  # varrer e segurar a palma
     head: bool = True  # pausar ao olhar para fora, trocar de monitor
-    two_hands: bool = False  # extra: redimensionar e zoom
+    two_hands: bool = True  # redimensionar e zoom
     body: bool = False  # extra: braços e tronco
     context: bool = True  # os mesmos gestos mudam conforme o app
 
@@ -172,6 +172,7 @@ class StartupConfig:
 @dataclass(slots=True)
 class SetupConfig:
     done: bool = False  # o passo a passo inicial já foi visto ou pulado
+    pair: bool = True  # quem salvou antes disto tinha as duas mãos desligadas de fábrica
 
 
 @dataclass(slots=True)
@@ -205,6 +206,7 @@ class Config:
             for pose in ("horns", "three", "pinky"):
                 if stage.get(pose) == "":
                     del stage[pose]
+        _pair_on(raw)
         for section in fields(config):
             values = raw.get(section.name)
             if not isinstance(values, dict):
@@ -224,3 +226,14 @@ class Config:
         temp = path.with_suffix(".tmp")
         temp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
         temp.replace(path)
+
+
+def _pair_on(raw: dict) -> None:
+    """Os gestos de duas mãos passaram a vir ligados, menos para quem não usa a mão de apoio."""
+    setup, big, stage = (raw.get(name) for name in ("setup", "big", "stage"))
+    if not (isinstance(big, dict) and isinstance(stage, dict)):
+        return
+    if isinstance(setup, dict) and "pair" in setup:
+        return
+    if stage.get("support", True) is True:
+        big.pop("two_hands", None)

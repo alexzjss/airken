@@ -149,8 +149,8 @@ GESTURES = (
             switch="stage.support", other=OPEN,
             more=(("Apoio aberto que se fecha", "A outra mão seleciona texto"),
                   ("Apoio com dois dedos", "Subir e descer a outra dá zoom"))),
-    Gesture("two_hands", "Duas mãos", "Dois punhos ou duas pinças, afastando",
-            "Redimensiona a janela ou dá zoom",
+    Gesture("two_hands", "Duas mãos", "Fechar as duas juntas e afastar",
+            "Dois punhos redimensionam a janela, duas pinças dão zoom",
             (Key(FIST, -0.02, 0, 0.4), Key(FIST, 0.04, 0, 0.8), Key(FIST, -0.02, 0, 0.8)),
             switch="big.two_hands", other=FIST),
     Gesture("space", "No ar", "Central, janelas no espaço e objetos 3D",
@@ -206,10 +206,6 @@ def conflicts(
     """Avisos por gesto. ``names`` traduz ids de ação para o texto que a pessoa conhece e
     ``own`` são os gestos ensinados, com a ação de cada um."""
     found: dict[str, str] = {}
-    both = BY_ID["support"], BY_ID["two_hands"]
-    if all(enabled(gesture, config) for gesture in both):
-        for one, other in (both, both[::-1]):
-            found[one.id] = f"Usa as mesmas poses que “{other.title}”: prefira uma das duas"
     labels = dict(names)
     owners: dict[str, list[Gesture]] = {}
     for gesture in GESTURES:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -331,6 +332,34 @@ class GestureEngine:
         self._pointer.jump(np.clip(np.array((x, y), dtype=float), 0.0, 1.0))
         if self._active and self._motion.trail:
             self._pointer.hold(self._motion.pos, self._t)
+
+    def adopt(self, frames: Sequence[HandFrame]) -> EngineOutput:
+        """O controle passa para outra mão, sem repetir a palma e sem mexer o cursor.
+
+        ``frames``: os últimos instantes, só com a mão nova. Uma pinça só é reconhecida por
+        quem viu os dedos se fecharem, e ela pode ter começado antes da troca.
+        """
+        held = self._mode not in (Mode.IDLE, Mode.ARMING, Mode.POINTING)
+        found = next(
+            ((i, h, f) for i, frame in enumerate(frames) for h in frame.hands
+             if (f := ft.extract(h, frame.aspect)) is not None),
+            None,
+        )  # fmt: skip
+        if not self._active or found is None:
+            return EngineOutput(self._state())
+        first, hand, f = found
+        now = self._t
+        self.start = self._xy()
+        self._clear()
+        self._active, self._mode, self._side = True, Mode.POINTING, hand.side
+        self._fist_ready = False
+        self._t, self._aspect = frames[first].t, frames[first].aspect
+        self._track(hand, f)
+        out: list[Command] = [ReleaseAll()] if held else []
+        for frame in frames[first + 1 :]:
+            out += self.process(frame).commands
+        self._t = max(self._t, now)
+        return EngineOutput(self._state(), tuple(out))
 
     def _undo_drop(self) -> list[Command]:
         """Baixar a mão é a embreagem do cursor: a descida em si não deve arrastá-lo."""

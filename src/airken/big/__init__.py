@@ -129,7 +129,9 @@ class BigGestures:
             self._two.reset()
 
         if config.palm:
-            blocked = capture or t - self._body.arm_t < ARM_TAIL
+            # Com a outra mão erguida e aberta, a palma parada é apoio, não "tocar/pausar"
+            pair = any(s.hand is helper and s.f.upright > 0.3 and s.f.openness > 0.5 for s in seen)
+            blocked = capture or pair or t - self._body.arm_t < ARM_TAIL
             action, sweeping, hint = self._palm.update(t, alone, mode, blocked)
             capture = capture or sweeping
             live = live or hint

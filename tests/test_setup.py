@@ -85,12 +85,9 @@ def test_conflicts_name_the_other_gesture():
     config.stage.tap_pinky = "act:play_pause"
     found = catalog.conflicts(config)
     config.stage.horns = config.stage.three
-    config.big.two_hands = True
     found = catalog.conflicts(config, [("obj:take", "Pegar ou soltar")])
     assert "Pegar ou soltar" in found["three"] and "Três dedos" in found["horns"]
-    assert "support" in found and "two_hands" in found
-    config.stage.support = False
-    assert "two_hands" not in catalog.conflicts(config)
+    assert "support" not in found and "two_hands" not in found  # convivem
 
 
 @pytest.mark.parametrize("name", POSES)

@@ -1,3 +1,5 @@
+import json
+
 from airken.config import Config
 
 
@@ -27,3 +29,20 @@ def test_poses_that_were_born_empty_get_their_new_use_once(tmp_path):
     config.stage.horns = ""  # quem as desliga depois disso é obedecido
     config.save(path)
     assert Config.load(path).stage.horns == ""
+
+
+def test_two_hands_turn_on_once_for_those_who_had_the_old_default(tmp_path):
+    path = tmp_path / "config.json"
+
+    def load(**raw):
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        return Config.load(path)
+
+    off = {"two_hands": False}
+    assert load(big=dict(off), stage={"support": True}).big.two_hands
+    assert not load(big=dict(off), stage={"support": False}).big.two_hands
+    config = load(big=dict(off), stage={"support": True}, setup={"done": True})
+    assert config.big.two_hands and config.setup.done
+    config.big.two_hands = False  # desligado depois, de propósito
+    config.save(path)
+    assert not Config.load(path).big.two_hands

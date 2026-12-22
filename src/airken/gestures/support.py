@@ -4,13 +4,18 @@
 - fechada (depois de vista aberta): a outra seleciona texto, sem pinçar;
 - dois dedos: subir e descer a outra dá zoom.
 
+Qual das duas apoia não depende de qual apareceu primeiro: quem fica parada apoia, quem se
+mexe ou pinça age (``takeover``). Nas gravações reais a pessoa erguia a mão de apoio antes, o
+controle ficava com ela e tudo o que a outra fazia era ignorado.
+
 O motor continua sem saber de nada: aqui só se traduz o que saiu dele.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import replace
+from collections import deque
+from dataclasses import dataclass, replace
 
 from airken.gestures.features import HandFeatures, extract
 from airken.types import (
@@ -34,7 +39,24 @@ SURE, LEAVE, LOST = 0.18, 0.12, 0.25  # s
 OPENED = 2.0  # s; quem fecha a mão de apoio de propósito acabou de mostrá-la aberta
 SELECT_FROM = 0.008  # alturas de tela; antes disso não houve seleção, só a pose
 ZOOM_STEP, ZOOM_DEAD = 0.018, 0.012  # m por clique de zoom; m até começar
+# Troca de papéis: a que controla parada, a outra andando ou fechando a pinça
+PAST, PAST_MIN = 0.45, 0.15  # s de passado das duas mãos
+STILL, ACTS = 0.018, 0.030  # m andados nesse tempo
+CLOSED_BY, CLOSED_AT = 0.25, 0.45  # palmas: quanto o polegar se aproximou e até onde
+SAME_HAND = 0.20  # m entre dois quadros; mais que isso é outra mão
+SWAP_AGAIN = 0.5  # s
 LABELS = {"open": "Mover janela", "fist": "Selecionar", "two": "Zoom"}
+
+
+@dataclass(frozen=True, slots=True)
+class _Both:
+    """As duas mãos num instante; posições em alturas de imagem."""
+
+    frame: HandFrame  # só com a outra
+    mine: HandFeatures
+    other: HandFeatures
+    at: tuple[float, float]
+    other_at: tuple[float, float]
 
 
 class Support:
@@ -51,6 +73,8 @@ class Support:
         self._from = self._cursor = (0.5, 0.5)
         self._height = self._zoomed = 0.0
         self._mute = False  # a mão que age ainda segura algo que não foi repassado
+        self._past: deque[_Both] = deque()
+        self._swapped = -math.inf
 
     @property
     def label(self) -> str:
@@ -70,8 +94,11 @@ class Support:
             self.hand, f = found
             self._seen = t
             raw = self._read(f, t)
+            self._remember(frame, active, self.hand, f)
         elif t - self._seen <= LOST:
             return  # some por um ou dois quadros o tempo todo
+        if self.hand is None:
+            self._past.clear()
         if raw != self._raw:
             self._raw, self._raw_t = raw, t
         if raw != self.pose and t - self._raw_t >= (SURE if raw else LEAVE):
@@ -89,6 +116,60 @@ class Support:
             if away > far:
                 best, far = (hand, f), away
         return best
+
+    def _remember(self, frame: HandFrame, active, hand: Hand, f: HandFeatures) -> None:
+        def place(g: HandFeatures) -> tuple[float, float]:
+            return g.anchor[0] * frame.aspect, g.anchor[1]
+
+        rest = [g for h in frame.hands if h is not hand and (g := extract(h, frame.aspect))]
+        if not rest:
+            return
+        mine = min(rest, key=lambda g: math.dist(place(g), active[:2]))
+        both = _Both(replace(frame, hands=(hand,)), mine, f, place(mine), place(f))
+        past = self._past
+        if past:
+            last = past[-1]
+            jump = max(math.dist(last.other_at, both.other_at), math.dist(last.at, both.at))
+            if jump / f.scale > SAME_HAND or frame.t - last.frame.t > LOST:
+                past.clear()
+        past.append(both)
+        while past[0].frame.t < frame.t - PAST:
+            past.popleft()
+
+    def alone(self, frame: HandFrame) -> HandFrame:
+        """O quadro sem a mão de apoio: se a que age sai da imagem, o controle não pula."""
+        if self.hand is None or (len(frame.hands) == 1 and not self.pose):
+            return frame
+        return replace(frame, hands=tuple(h for h in frame.hands if h is not self.hand))
+
+    def takeover(self, mode: Mode) -> tuple[HandFrame, ...]:
+        """Os últimos quadros da outra mão, se é ela quem age agora; vazio se nada muda."""
+        past = self._past
+        if self._doing or mode not in (Mode.POINTING, Mode.SCROLLING) or len(past) < 4:
+            return ()
+        now = past[-1]
+        t = now.frame.t
+        if t - past[0].frame.t < PAST_MIN or t - self._swapped < SWAP_AGAIN:
+            return ()
+        mine = max(math.dist(p.at, now.at) for p in past) / now.mine.scale
+        if mine > STILL or now.other.upright < 0.3:
+            return ()
+        if max(p.mine.pinch_index for p in past) - now.mine.pinch_index > 0.12:
+            return ()  # está mirando e já vai clicar
+        moved = max(math.dist(p.other_at, now.other_at) for p in past) / now.other.scale
+        fingers = [p.other.pinch_index for p in past]
+        pinching = max(fingers) - fingers[-1] > CLOSED_BY and max(fingers[-2:]) < CLOSED_AT
+        # Mão que se fecha inteira é a de apoio pedindo seleção, não uma pinça
+        folding = max(p.other.openness for p in past) - now.other.openness > 0.30
+        if folding or now.other.openness < 0.28 or not (pinching or moved > ACTS):
+            return ()
+        frames = tuple(p.frame for p in past)
+        self.pose = self._raw = ""
+        if (pose := self._read(now.mine, t)) in ("open", "two"):
+            self.pose = self._raw = pose  # já estava parada nela: não espera de novo
+        self._raw_t = self._seen = self._swapped = t
+        past.clear()
+        return frames[:-1]  # o quadro atual segue o caminho normal
 
     def _read(self, f: HandFeatures, t: float) -> str:
         keep = self.pose

@@ -559,6 +559,10 @@ class Pipeline:
                 self._on_pose(self._action(TAPS[finger]))
         support = self._support
         support.update(hands, self._engine.hand if stage is not None and stage.support else None)
+        swap: tuple[Command, ...] = ()
+        if frames := support.takeover(state.mode):
+            swap = self._engine.adopt(frames).commands
+            support.update(hands, self._engine.hand)
         self._hands_t, self._starved = hands.t, False
         # O cursor exibido difere do calculado depois de um clique corrigido pelo ímã.
         cursor = getattr(self._desktop, "cursor", None) or state.cursor
@@ -577,7 +581,11 @@ class Pipeline:
             since = self._poses.since
         if not (big.capture or big.paused or posing):
             self._captured = False
-            output = self._engine.process(hands)
+            output = self._engine.process(support.alone(hands))
+            release = tuple(c for c in swap if isinstance(c, ReleaseAll))
+            if swap:
+                later = tuple(c for c in swap if not isinstance(c, ReleaseAll))
+                output = EngineOutput(output.state, (*later, *output.commands))
             if support.busy or support.pose:
                 output = support.map(output, self._engine.travelled[1])
                 if support.back_to is not None:
@@ -593,9 +601,11 @@ class Pipeline:
             ):
                 self._tune()
             glance = self._glance(state, output.state)
-            return EngineOutput(output.state, (*big.commands, *output.commands, *glance))
+            commands = (*release, *big.commands, *output.commands, *glance)
+            return EngineOutput(output.state, commands)
         # O motor fino pode estar segurando algo; solta antes do gesto grande começar.
         first, self._captured = not self._captured, True
+        support.reset()  # as duas mãos são do gesto grande
         if big.paused:
             # Quem volta a olhar mostra a palma de novo: a mão pode estar em qualquer pose.
             self._engine.reset()

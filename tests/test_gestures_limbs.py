@@ -218,6 +218,88 @@ def test_one_hand_alone_changes_nothing():
     assert support.hand is None and support.pose == ""
 
 
+class Pair:
+    """A esquerda apareceu primeiro e controla; a direita chega depois."""
+
+    def __init__(self, first=sim.OPEN):
+        self.s, self.support, self.state = sim.Sim().arm((-0.15, 0.0)), Support(), None
+        self.left, self.right, self.at = sim.LOOSE, sim.LOOSE, np.array((0.15, 0.0))
+        self.s.go(sim.LOOSE, secs=0.2)
+        self.state = self.s.states[-1]
+        self.swaps = 0
+        self.left = first
+
+    def go(self, right=None, to=None, secs=0.3, left_to=None, gone=False):
+        s, view = self.s, sim.View(side="left")
+        right = right or self.right
+        to = self.at if to is None else np.asarray(to, dtype=float)
+        home = getattr(self, "home", np.array((-0.15, 0.0)))
+        left_to = home if left_to is None else np.asarray(left_to, dtype=float)
+        got, n = [], round(secs * 30)
+        for i in range(1, n + 1):
+            u = i / n
+            left = sim.render(sim.joints(self.left), s.anchor(home + (left_to - home) * u), view)
+            hands = (left,) if gone else (left, s.hand(self.right, self.at + (to - self.at) * u,
+                                                       right, u))  # fmt: skip
+            s.t += 1 / 30
+            frame = HandFrame(0, s.t, s.view.aspect, hands)
+            self.support.update(frame, s.engine.hand)
+            if frames := self.support.takeover(self.state.mode):
+                self.swaps += 1
+                early = s.engine.adopt(frames).commands
+                self.support.update(frame, s.engine.hand)
+            else:
+                early = ()
+            raw = s.engine.process(self.support.alone(frame))
+            raw = EngineOutput(raw.state, (*early, *raw.commands))
+            out = self.support.map(raw, s.engine.travelled[1])
+            self.state = out.state
+            got += out.commands
+        self.right, self.at, self.home = right, to, left_to
+        return got
+
+
+def test_the_hand_that_moves_takes_over_from_the_one_that_waits():
+    pair = Pair()
+    pair.go(secs=0.6)
+    assert pair.swaps == 0
+    pair.go(to=(0.22, 0.0))
+    assert pair.swaps == 1 and pair.support.label == "Mover janela"
+    out = pair.go(sim.PINCH) + pair.go(to=(0.15, 0.05))
+    assert [type(c).__name__ for c in out if type(c).__name__ != "MoveTo"][0] == "GrabStart"
+
+
+def test_a_pinch_by_the_waiting_hand_is_not_lost():
+    pair = Pair()
+    pair.go(secs=0.6)
+    out = pair.go(sim.PINCH, secs=0.2) + pair.go(secs=0.2)
+    assert pair.swaps == 1
+    assert "GrabStart" in [type(c).__name__ for c in out]
+
+
+def test_two_hands_moving_or_a_closing_fist_do_not_swap():
+    pair = Pair()
+    pair.go(secs=0.4)
+    pair.go(to=(0.23, 0.05), left_to=(-0.23, 0.05))
+    assert pair.swaps == 0
+    pair = Pair()
+    pair.go(secs=0.6)
+    pair.go(sim.FIST, secs=0.2)
+    pair.go(secs=0.4)
+    assert pair.swaps == 0
+
+
+def test_control_does_not_jump_to_the_helper_when_the_other_leaves():
+    pair = Pair()
+    pair.go(secs=0.6)
+    pair.go(to=(0.22, 0.0))
+    pair.go(secs=0.4)
+    where = pair.state.cursor
+    out = pair.go(gone=True, secs=0.2)
+    assert pair.state.cursor == pytest.approx(where, abs=0.02)
+    assert not any(type(c).__name__.startswith(("Scroll", "Button", "Grab")) for c in out)
+
+
 # --- olhar ---
 
 
