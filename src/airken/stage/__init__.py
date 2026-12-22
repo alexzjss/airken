@@ -16,6 +16,7 @@ from dataclasses import replace
 from typing import Protocol
 
 from airken.config import StageConfig
+from airken.objects.ink import Ink
 from airken.stage import dial, hop, menus
 from airken.types import (
     ButtonDown,
@@ -62,6 +63,7 @@ IDLE_CLOSE = 7.0  # s com um menu solto sem ninguém mexer nele
 ASK_SECONDS, ASK_HOLD = 15.0, 0.5
 PAUSE = 1.0  # s sem passos
 SHORT_FLICK = 0.045  # m; até aqui é "o próximo", além é "lá longe"
+THROW = 0.035  # m; com algo na mão, menos que isto ainda é só mirar
 FEW = 3  # com menos elementos que isto conhecidos, o cursor comum é melhor
 SWEEP_EVERY, SWEEP_FRESH, SETTLE = 1.0, 3.0, 0.15
 MAX_LABELS = 80
@@ -108,6 +110,11 @@ class Stage:
         self.on_sound: Callable[[str], None] = lambda name: None
         # Dá a função que pontua cada elemento pelo costume
         self.usual: Callable[[float], Callable[[Target], float]] = lambda aspect: lambda item: 0.0
+        # Pegar, jogar, escanear: "take", "scan", "left"… ou o número de um item da bandeja
+        self.on_object: Callable[[str], None] = lambda what: None
+        self.tray: Callable[[], Sequence[Option]] = lambda: ()
+        self.carrying = False  # há algo na mão: o peteleco o joga
+        self.ink = Ink()
         self.moved_to: tuple[float, float] | None = None  # o motor precisa seguir daqui
         self._lock = threading.RLock()  # perguntas chegam de outra thread
         self._context = Context()
@@ -131,18 +138,21 @@ class Stage:
     @property
     def open(self) -> bool:
         """Há algo a confirmar ou cancelar."""
-        return self._menu != "" or self._ask is not None
+        return self._menu not in ("", "draw") or self._ask is not None
 
     @property
     def can_flick(self) -> bool:
         if self._menu:
             return self._sticky and self._view.kind == "ring"
+        if self.carrying:
+            return self._ask is None
         return self._ask is None and len(self._everywhere()) >= FEW
 
     def reset(self) -> None:
         with self._lock:
             self._stop_listening("discard")
             self._answer(False)
+            self.ink.clear()
             self._clear()
             self._clicks.clear()
 
@@ -179,15 +189,25 @@ class Stage:
                 self._choose(self._view.selected)
 
     def show(self, menu: str) -> None:
-        """Abre ``labels``, ``windows`` ou ``listen`` sem passar pelo anel."""
+        """Abre um menu sem passar pelo anel. ``draw`` de novo sai do desenho."""
         with self._lock:
             if self._ask is None:
+                drawing = self._menu == "draw"
                 self._close()
+                if drawing and menu == "draw":
+                    self.on_sound("cancel")
+                    return
                 self._open(menu, self._pointer, sticky=True)
 
     @property
     def showing(self) -> str:
         return self._view.kind
+
+    def wipe(self) -> None:
+        with self._lock:
+            self.ink.clear()
+            if self._menu == "draw":
+                self._view = replace(self._view, reading=str(self.ink.revision))
 
     def choose_label(self, number: int) -> bool:
         with self._lock:
@@ -269,6 +289,8 @@ class Stage:
                 return
         if self._ask is not None:
             self._take_asked(command, out)
+        elif self._menu == "draw":
+            self._draw(command, out)
         elif self._menu and not self._sticky:
             self._take_held(command, out)
         elif self._menu:
@@ -323,6 +345,12 @@ class Stage:
         return found.targets
 
     def _jump(self, flick: Flick, out: list[Command]) -> None:
+        if self.carrying and math.hypot(flick.dx, flick.dy) >= THROW:
+            across = abs(flick.dx) > abs(flick.dy)
+            side = ("right" if flick.dx > 0 else "left") if across else None
+            self._go((flick.x, flick.y), out)  # quem anda é o objeto, não o cursor
+            self.on_object(side or ("down" if flick.dy > 0 else "up"))
+            return
         items = self._everywhere()
         here, end = (flick.x, flick.y), (flick.end_x, flick.end_y)
         if math.hypot(flick.dx, flick.dy) < SHORT_FLICK:
@@ -336,6 +364,35 @@ class Stage:
     def _go(self, place: tuple[float, float], out: list[Command]) -> None:
         self.moved_to = self._cursor = place
         out.append(MoveTo(*place, exact=True))
+
+    # --- desenho ---
+
+    def _draw(self, command: Command, out: list[Command]) -> None:
+        """A pinça risca; nada chega ao programa que está embaixo."""
+        ink = self.ink
+        match command:
+            case MoveTo(x, y):
+                ink.move(x, y)
+                out.append(replace(command, exact=True))
+            case ButtonDown(x, y, "left"):
+                ink.start(x, y)
+            case ButtonUp(button="left"):
+                ink.end()
+            case ButtonDown():
+                ink.undo()
+            case GrabStart():
+                self._muted = GrabEnd
+                if ink.empty:
+                    self._cancel()
+                    return
+                ink.clear()
+                self.on_sound("cancel")
+            case RingStart():
+                self._muted = RingEnd
+                self._cancel()
+                return
+        if (reading := str(ink.revision)) != self._view.reading:
+            self._view = replace(self._view, reading=reading)
 
     # --- encaixes ---
 
@@ -378,6 +435,8 @@ class Stage:
     def _close(self, listening: str = "stop") -> None:
         self._stop_listening(listening)
         muted = self._muted
+        if self._menu == "draw":
+            self.ink.clear()
         if self._view.kind:
             self._changed = self._t  # o que foi visto com o menu por cima não vale
         self._clear()
@@ -406,6 +465,16 @@ class Stage:
             options = tuple(self._shell.windows())[:MAX_CARDS]
             boxes = cards(len(options))
             selected = min(1, len(options) - 1)  # a anterior: soltar já troca para ela
+        elif menu == "objects":
+            options, title = menus.OBJECT_MENU, "Objetos"
+        elif menu == "tray":
+            kind, title = "grid", "Bandeja"
+            options = tuple(self.tray())
+            boxes = cards(len(options))
+            selected = 0 if options else -1
+        elif menu == "draw":
+            kind, sticky = "draw", True
+            self.ink.aspect = self.aspect
         elif menu == "labels":
             kind, title = "labels", "Botões"
             boxes = self._everywhere()[:MAX_LABELS]
@@ -423,9 +492,8 @@ class Stage:
         if menu == "listen":
             self.on_listen("start")
         elif kind in ("grid", "labels") and not boxes:
-            self._view = replace(
-                self._view, title="Nenhuma janela" if kind == "grid" else "Procurando botões…"
-            )
+            empty = {"windows": "Nenhuma janela", "tray": "Bandeja vazia"}
+            self._view = replace(self._view, title=empty.get(menu, "Procurando botões…"))
 
     def _fit(self, center: tuple[float, float]) -> tuple[float, float]:
         """O anel inteiro cabe na tela, mesmo aberto na barra de tarefas."""
@@ -579,7 +647,11 @@ class Stage:
     def _run(self, option_id: str) -> None:
         self.on_sound("choose")
         self._changed = self._t
-        self._shell.run(option_id)
+        kind, _, value = option_id.partition(":")
+        if kind in ("obj", "tray"):
+            self.on_object(value)
+        else:
+            self._shell.run(option_id)
 
     # solto: o cursor anda pelo menu e clica
 
@@ -687,7 +759,7 @@ class Stage:
             near = hop.nearest(boxes, *self._cursor, self.aspect)
             self._view = view = replace(view, title="Botões", boxes=boxes, selected=near)
         if self._sticky:
-            if self._menu != "listen" and t - self._chosen_t > IDLE_CLOSE:
+            if self._menu not in ("listen", "draw") and t - self._chosen_t > IDLE_CLOSE:
                 self._cancel()
             return
         if view.kind != "ring" or view.selected < 0:

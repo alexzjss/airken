@@ -379,6 +379,7 @@ async function connect(current) {
       if (reply.status === 403) return expired();
       const data = await reply.json();
       missed = 0;
+      checkOutbox(data.outbox);
       if (data.session === null) scheduleRetry("O PC encerrou a conexão.");
       else if (data.session !== session) takenOver();
     } catch {

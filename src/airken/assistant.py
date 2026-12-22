@@ -37,6 +37,7 @@ class Assistant:
     ) -> None:
         self._companion = companion
         self._teaching: str | None = None  # nome da rotina que está sendo mostrada
+        self.on_object: Callable[[str], None] = lambda what: None
         self.on_speak: Callable[[bool], None] = lambda on: None
         self._stage, self._shell, self._voice = stage, shell, voice
         self._say, self._clock = say, clock
@@ -240,6 +241,12 @@ class Assistant:
                 self._teaching = None
             case "taught":
                 return False
+            case "object" if value == "wipe":
+                if self._stage.showing != "draw":
+                    return False
+                self._stage.wipe()
+            case "object":
+                self.on_object(value)
             case "quiet":
                 self._shell.run(f"quiet:{value}")
             case "speak" | "hush":

@@ -1,7 +1,8 @@
 """O conteúdo dos menus.
 
 ``Option.id`` é ``tipo:valor``: ``app:`` abre um programa, ``win:`` ativa uma janela, ``key:``
-aperta um atalho, ``act:`` é uma ``Action``, ``layout:`` aplica um arranjo e ``do:`` é interno.
+aperta um atalho, ``act:`` é uma ``Action``, ``layout:`` aplica um arranjo, ``obj:`` pega, solta,
+escaneia ou envia, ``tray:`` cola um item da bandeja e ``do:`` é interno.
 O anel tem oito lugares, em sentido horário a partir de cima. Cada coisa fica sempre no mesmo
 lugar: depois de uns dias, a mão vai sem olhar.
 """
@@ -27,6 +28,17 @@ COPY = Option("key:ctrl+c", "Copiar", "copy")
 PASTE = Option("key:ctrl+v", "Colar", "paste")
 UNDO = Option("key:ctrl+z", "Desfazer", "undo")
 
+OBJECTS = Option("do:objects", "Objetos", "tray", menu="objects")
+OBJECT_MENU = (
+    Option("obj:take", "Pegar a seleção", "take"),
+    EMPTY,
+    Option("do:tray", "Bandeja", "tray", menu="tray"),
+    EMPTY,
+    Option("do:draw", "Desenhar", "pen", menu="draw"),
+    EMPTY,
+    Option("obj:phone", "Para o celular", "phone"),
+    Option("obj:scan", "Mostrar à câmera", "camera"),
+)
 QUICK_MENU = (
     Option("act:volume_up", "Mais volume", "volume_up", repeat=0.12),
     Option("key:media_next", "Próxima", "next"),
@@ -47,10 +59,7 @@ BY_SCENE = {
         Option("key:esc", "Sair", "close"),
     ),
 }
-ELSEWHERE = (
-    Option("key:ctrl+s", "Salvar", "save"),
-    Option("key:win+v", "Bandeja", "tray"),  # tudo o que foi copiado
-)
+ELSEWHERE = (Option("key:ctrl+s", "Salvar", "save"), UNDO)
 
 
 def main_menu(apps: Sequence[Option], voice: bool) -> tuple[Option, ...]:
@@ -63,7 +72,7 @@ def main_menu(apps: Sequence[Option], voice: bool) -> tuple[Option, ...]:
 
 def action_menu(context: Context) -> tuple[Option, ...]:
     first, second = BY_SCENE.get(context.scene, ELSEWHERE)
-    return (BUTTONS, first, COPY, second, UNDO, LAYOUTS, PASTE, QUICK)
+    return (BUTTONS, first, COPY, OBJECTS, second, LAYOUTS, PASTE, QUICK)
 
 
 def layout_menu(names: Sequence[str]) -> tuple[Option, ...]:

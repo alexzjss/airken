@@ -318,3 +318,88 @@ def test_damaged_pairing_file_is_replaced(tmp_path):
     instance = _server()
     assert len(instance._pairing.token) >= 32 and not instance.paired
     instance.forget_devices()  # parado também funciona
+
+
+# --- itens ---
+
+
+@pytest.fixture
+def items(tmp_path):
+    got = []
+    instance = CaptureServer(
+        CaptureConfig(port=0, host="127.0.0.1"),
+        FrameSlot(),
+        lambda status: None,
+        lambda *item: got.append(item),
+        tmp_path / "recebidos",
+    )
+    instance.start()
+    instance.got, instance.folder = got, tmp_path / "recebidos"
+    yield instance
+    instance.stop()
+
+
+async def _put(http, server_, headers, body=b"x", **query):
+    base, _ = _split(server_)
+    async with http.post(
+        f"{base}/api/inbox", params=query, data=body, headers=headers, ssl=NO_VERIFY
+    ) as reply:
+        return reply.status
+
+
+async def test_phone_sends_text_photo_and_files(items):
+    _, headers = _split(items)
+    big = os.urandom(700_000)
+    async with aiohttp.ClientSession() as http:
+        assert await _put(http, items, headers, "olá".encode(), kind="text") == 200
+        assert await _put(http, items, headers, b"jpeg", kind="scan", name="a.jpg") == 200
+        for _ in range(2):
+            name = "../../Startup/nota.txt"
+            assert await _put(http, items, headers, big, kind="file", name=name) == 200
+        assert await _put(http, items, headers, kind="outro") == 400
+    assert items.got[0] == ("text", "arquivo", "olá".encode()) and items.got[1][2] == b"jpeg"
+    assert sorted(p.name for p in items.folder.iterdir()) == ["nota (2).txt", "nota.txt"]
+    assert items.got[2] == ("file", "nota.txt", items.folder / "nota.txt")
+    assert (items.folder / "nota.txt").read_bytes() == big
+
+
+async def test_strangers_and_oversized_files_leave_nothing_behind(items, monkeypatch):
+    base, headers = _split(items)
+    monkeypatch.setattr(server, "MAX_ITEM", 1000)
+    async with aiohttp.ClientSession() as http:
+        assert await _put(http, items, {}, kind="file", name="a.txt") == 403
+        assert await _put(http, items, {"X-Airken-Token": "x"}, kind="text") == 403
+        for path in ("/api/outbox", "/api/outbox/1"):
+            async with http.get(base + path, ssl=NO_VERIFY) as reply:
+                assert reply.status == 403
+        big = os.urandom(5000)
+        assert await _put(http, items, headers, big, kind="file", name="a.txt") == 413
+    assert items.got == [] and list(items.folder.iterdir()) == []
+
+
+async def test_pc_sends_only_what_was_chosen(items, tmp_path):
+    from airken.objects.tray import Item
+
+    base, headers = _split(items)
+    path = tmp_path / "relatório.txt"
+    path.write_text("oi", "utf-8")
+    assert not items.send(Item("text", "a", "a", id=1))  # nenhum celular
+    items._status = server.replace(items._status, phase="streaming")
+    assert items.send(Item("text", "a", "a", id=1))
+    assert items.send(Item("files", path.name, paths=(str(path),), id=2))
+    assert items.send(Item("image", "Papel", image=b"png", id=3))
+    async with aiohttp.ClientSession() as http:
+
+        async def get(where):
+            async with http.get(base + where, headers=headers, ssl=NO_VERIFY) as reply:
+                return reply.status, await reply.read()
+
+        status, body = await get("/api/outbox")
+        assert [i["id"] for i in __import__("json").loads(body)["items"]] == [3, 2, 1]
+        assert str(tmp_path) not in body.decode()  # as pastas do PC não interessam ao celular
+        assert await get("/api/outbox/2") == (200, b"oi")
+        assert await get("/api/outbox/3") == (200, b"png")
+        assert (await get("/api/outbox/9"))[0] == 404
+        items.forget_devices()
+        assert (await get("/api/outbox"))[0] == 403
+    assert items._outbox == ()

@@ -6,6 +6,7 @@ import asyncio
 import errno
 import ipaddress
 import logging
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -18,6 +19,7 @@ from airken.capture import cert, net
 from airken.capture.pairing import Pairing
 from airken.capture.receiver import Converter, PhoneSession
 from airken.config import CaptureConfig
+from airken.objects.tray import Item, free_path, safe_name
 from airken.types import CaptureStatus, FrameSlot
 
 log = logging.getLogger(__name__)
@@ -26,6 +28,7 @@ WEB_DIR = Path(__file__).parent / "web"
 PAGES = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/items.js": ("items.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/icon.png": ("icon.png", "image/png"),
@@ -53,6 +56,11 @@ COOKIE_SECONDS = 400 * 86400  # teto dos navegadores; renovado a cada visita
 MAX_FAILURES = 10  # tokens errados por IP dentro da janela
 FAILURE_WINDOW = 60.0
 
+MAX_ITEM = 500 * 1024 * 1024
+MAX_TEXT = 1024 * 1024
+MAX_PHOTO = 40 * 1024 * 1024
+MAX_OUTBOX = 8
+
 WAITING = "Aguardando o celular. Leia o QR code."
 
 
@@ -64,7 +72,14 @@ class CaptureServer:
         config: CaptureConfig,
         slot: FrameSlot,
         on_status: Callable[[CaptureStatus], None],
+        on_item: Callable[[str, str, bytes | Path], None] = lambda kind, name, data: None,
+        downloads: Path | None = None,
     ) -> None:
+        # ``on_item`` recebe ("text", "", bytes), ("scan", nome, bytes) ou ("file", nome, caminho)
+        self._on_item = on_item
+        self._downloads = downloads
+        self._outbox: tuple[Item, ...] = ()  # só o que a pessoa mandou para o celular
+        self._outbox_revision = 0
         self._config = config
         self._slot = slot
         self._on_status = on_status
@@ -106,7 +121,17 @@ class CaptureServer:
         else:
             asyncio.run_coroutine_threadsafe(self._forget(), loop).result(timeout=10)
 
+    def send(self, item: Item) -> bool:
+        """Deixa um item para o celular buscar. Falso se nenhum está conectado."""
+        if self._status.phase != "streaming":
+            return False
+        self._outbox = (item, *(i for i in self._outbox if i.id != item.id))[:MAX_OUTBOX]
+        self._outbox_revision += 1
+        return True
+
     async def _forget(self) -> None:
+        self._outbox = ()
+        self._outbox_revision += 1
         async with self._offer_lock:
             await self._drop_session()
             if self._status.url:
@@ -327,6 +352,9 @@ class CaptureServer:
         app.router.add_get("/api/config", self._get_config)
         app.router.add_get("/api/status", self._get_status)
         app.router.add_post("/api/offer", self._post_offer)
+        app.router.add_post("/api/inbox", self._post_inbox)
+        app.router.add_get("/api/outbox", self._get_outbox)
+        app.router.add_get(r"/api/outbox/{id:\d+}", self._get_item)
         return app
 
     @web.middleware
@@ -383,7 +411,89 @@ class CaptureServer:
 
     async def _get_status(self, request: web.Request) -> web.Response:
         self._authorize(request)
-        return web.json_response({"session": self._session.id if self._session else None})
+        session = self._session.id if self._session else None
+        return web.json_response({"session": session, "outbox": self._outbox_revision})
+
+    # --- itens ---
+
+    async def _post_inbox(self, request: web.Request) -> web.Response:
+        self._authorize(request)
+        kind, name = request.query.get("kind", ""), safe_name(request.query.get("name", ""))
+        if kind == "file":
+            data = await self._store(request, name)
+            name = data.name
+        elif kind in ("text", "scan"):
+            data = await self._read(request, MAX_TEXT if kind == "text" else MAX_PHOTO)
+        else:
+            raise web.HTTPBadRequest(text="tipo desconhecido")
+        try:
+            self._on_item(kind, name, data)
+        except Exception:
+            log.exception("on_item falhou")
+        return web.json_response({"ok": True})
+
+    @staticmethod
+    async def _read(request: web.Request, limit: int) -> bytes:
+        data = bytearray()
+        async for chunk in request.content.iter_chunked(64 * 1024):
+            data += chunk
+            if len(data) > limit:
+                raise web.HTTPRequestEntityTooLarge(limit, len(data), text="grande demais")
+        return bytes(data)
+
+    async def _store(self, request: web.Request, name: str) -> Path:
+        """Grava com nome provisório: um envio cortado não deixa arquivo pela metade."""
+        folder = self._downloads
+        if folder is None:
+            raise web.HTTPServiceUnavailable(text="o PC não está recebendo arquivos")
+        part = folder / f"{secrets.token_hex(8)}.part"
+        done = False
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            size = 0
+            with part.open("xb") as file:
+                async for chunk in request.content.iter_chunked(256 * 1024):
+                    size += len(chunk)
+                    if size > MAX_ITEM:
+                        raise web.HTTPRequestEntityTooLarge(MAX_ITEM, size, text="grande demais")
+                    await asyncio.to_thread(file.write, chunk)
+            path = free_path(folder, name)
+            part.rename(path)
+            done = True
+            return path
+        except OSError:
+            log.warning("Não foi possível guardar o arquivo do celular", exc_info=True)
+            raise web.HTTPInsufficientStorage(text="o PC não conseguiu guardar") from None
+        finally:
+            if not done:
+                part.unlink(missing_ok=True)
+
+    async def _get_outbox(self, request: web.Request) -> web.Response:
+        self._authorize(request)
+        items = [
+            {
+                "id": item.id,
+                "kind": item.kind,
+                "label": item.label,
+                "text": item.text,
+                "name": Path(item.paths[0]).name if item.paths else "imagem.png",
+            }
+            for item in self._outbox
+        ]
+        return web.json_response({"items": items})
+
+    async def _get_item(self, request: web.Request) -> web.StreamResponse:
+        self._authorize(request)
+        number = int(request.match_info["id"])
+        item = next((i for i in self._outbox if i.id == number), None)
+        if item is None:
+            raise web.HTTPNotFound(text="não está mais aqui")
+        if item.kind == "image":
+            return web.Response(body=item.image, content_type="image/png")
+        path = Path(item.paths[0]) if item.paths else None
+        if path is None or not path.is_file():
+            raise web.HTTPNotFound(text="não está mais aqui")
+        return web.FileResponse(path)
 
     async def _post_offer(self, request: web.Request) -> web.Response:
         self._authorize(request)

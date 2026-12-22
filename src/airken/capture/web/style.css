@@ -98,6 +98,36 @@ button:disabled { opacity: 0.4; }
 .hint { margin: 0; text-align: center; color: var(--muted); font-size: 15px; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .row button { font-size: 16px; padding: 0 6px; }
+.row.three { grid-template-columns: repeat(3, 1fr); }
+.hint.bad { color: var(--bad); }
+.primary.small { min-height: 52px; font-size: 18px; }
+.from-pc { max-height: 30vh; overflow: auto; }
+.from-pc h2 { margin: 0 0 6px; font-size: 15px; color: var(--muted); }
+.from-pc ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.from-pc li { display: flex; align-items: center; gap: 8px; }
+.from-pc li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.from-pc li button { flex: none; width: auto; min-height: 44px; padding: 0 14px; font-size: 15px; }
+dialog {
+  width: min(92vw, 480px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--card);
+  color: var(--text);
+}
+dialog::backdrop { background: rgb(0 0 0 / 70%); }
+dialog label { font-size: 16px; }
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 17px;
+}
 .dim {
   position: fixed;
   inset: 0;

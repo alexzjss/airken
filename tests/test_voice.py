@@ -44,6 +44,14 @@ from airken.voice.commands import Intent, fix_dictation, number, understand
         ("apaga a rotina estudo", "layout-forget", "estudo", False),
         ("desliga o não perturbe", "quiet", "off", False),
         ("bloqueia o PC", "lock", "", False),
+        ("pega isso", "object", "take", True),
+        ("solta aqui", "object", "here", True),
+        ("manda isso pro celular", "object", "phone", True),
+        ("escaneia esse papel", "object", "scan", True),
+        ("lê esse código", "object", "scan", True),
+        ("abre a bandeja", "show", "tray", False),
+        ("mostra a bandeja", "show", "tray", False),
+        ("desenhar na tela", "show", "draw", False),
     ],
 )
 def test_understands(said, kind, value, here):

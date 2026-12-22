@@ -102,8 +102,8 @@ precisa enxergar os dedos.
 **Olhar escolhe a janela.** Com duas janelas lado a lado, virar o rosto leva o teclado para a de lá.
 Vale com as mãos livres e nunca no meio da digitação. O que conta é a cabeça, não os olhos.
 
-Em **Recursos** cada um desses se liga e desliga, e dá para escolher o que fazem os quatro dedos e três
-poses livres: indicador e mínimo, três dedos e só o mínimo. Outros gestos de duas mãos e de braços
+Em **Recursos** cada um desses se liga e desliga, e dá para escolher o que fazem os quatro dedos e as
+três poses: três dedos (pegar), indicador e mínimo (desenhar) e só o mínimo (painel rápido). Outros gestos de duas mãos e de braços
 existem ali como extras.
 
 ### Anel
@@ -117,13 +117,40 @@ mesmo lugar, então com o tempo a mão vai sem olhar.
 |---|---|
 | Cima, soltando logo | Volta para a janela anterior |
 | Cima, esperando | Mostra as janelas abertas |
-| Baixo | Ações: copiar, colar, desfazer, botões numerados, arranjos de janelas, volume e música |
+| Baixo | Ações: copiar, colar, objetos, botões numerados, arranjos de janelas, volume e música |
 | Esquerda | Fala um comando (ou abre o ditado do Windows, se a voz estiver desligada) |
 | Direita e diagonais | Os programas que você mais usa |
 
 ![As janelas abertas em cartões, com a imagem de cada uma](docs/janelas.png)
 
 Soltar no meio deixa o anel aberto para escolher com calma. Fechar a mão ou puxá-la para si cancela.
+
+### Objetos
+
+![A bandeja embaixo da tela, com um texto na mão, um papel, um arquivo e um link](docs/bandeja.png)
+
+**Pegar e jogar.** Selecione um texto, uma imagem ou um arquivo e estique três dedos, sem o mínimo: ele
+fica na sua mão. O original nunca é apagado.
+
+| Com algo na mão | O que faz |
+|---|---|
+| Três dedos de novo | Solta onde está o cursor |
+| Peteleco para um lado | Joga na janela ou no monitor daquele lado |
+| Peteleco para cima | Manda para o celular |
+| Peteleco para baixo | Só guarda na bandeja |
+
+A bandeja guarda as últimas coisas pegas e recebidas: abra pelo anel (Ações → Objetos → Bandeja) e escolha
+para colar.
+
+**Trocar com o celular.** Na página do airken, **Texto**, **Arquivo** e **Papel** mandam para o PC, e o que
+você jogou para cima aparece em **Do PC**. Arquivos ficam em `Downloads\airken` e nunca se abrem sozinhos.
+
+**Mostrar para a câmera.** Diga "escaneia isso" ou use o anel (Ações → Objetos → Mostrar à câmera) e segure
+um papel, uma página ou um QR code diante do celular. Ele chega recortado, reto e sem sombra, pronto para
+colar; do QR code vem o texto. Para letra miúda, o botão **Papel** da página usa a foto inteira.
+
+**Desenhar na tela.** Indicador e mínimo esticados. A pinça risca por cima de tudo, polegar no médio desfaz
+o último risco, a mão fechada apaga e o mesmo gesto, ou segurar polegar e médio, sai.
 
 ### Assistente
 
@@ -155,6 +182,8 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - **Tempo:** "timer de dez minutos", "me lembra às 15h30 de ligar para a Ana", "quanto falta",
   "cancela o timer", "que horas são".
 - **Rotinas:** "ensina a rotina estudo", arrume a tela e diga "pronto". Depois, "modo estudo".
+- **Objetos:** "pega isso", "solta aqui", "manda pro celular", "mostra a bandeja", "escaneia isso",
+  "desenha na tela", "apaga o desenho".
 - **Silêncio:** "não perturbe", "para de falar", "bloqueia o PC".
 - **Texto:** "escreve bom dia" ou "ditar". Para corrigir: "troca terça por quinta" ou "apaga isso".
   "Terminei" encerra.
@@ -172,7 +201,9 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - Se há alguém diante da câmera, sem guardar imagem nem saber quem é.
 - A imagem das janelas abertas, só enquanto a troca de janelas está na tela.
 
-Nada disso sai do PC. No disco ficam só números e nomes de programas, sem títulos nem textos:
+- O que você copia, só quando você pede para pegar ou mandar. A bandeja fica na memória e some ao fechar.
+
+Nada disso sai do PC, a não ser o que você mesmo manda para o seu celular, pela rede local. No disco ficam só números e nomes de programas, sem títulos nem textos:
 
 - os programas mais usados e os arranjos salvos (`menus.json`);
 - em que ponto da janela de cada programa você costuma clicar, para a mira preferir esses lugares
@@ -228,7 +259,7 @@ celular (navegador) ──WebRTC──► capture ─► FrameSlot (só o quadro
                                   ├─ gestures  pontos → cursor, clique, rolagem, janela
                                   ├─ big       palma, cabeça, duas mãos, corpo
                                   ├─ context   mesmo gesto, ação conforme o aplicativo
-                                  ├─ stage     anel, petelecos, etiquetas, encaixes, perguntas
+                                  ├─ stage     anel, petelecos, etiquetas, encaixes, desenho
                                   └─ output    120 Hz: predição, embalo e ímã
                                        └─ desktop  comandos → Win32
 ```

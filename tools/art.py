@@ -22,10 +22,13 @@ from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 import gesture_hands as sim  # noqa: E402
 from airken.companion import Card, Notice, Row  # noqa: E402
+from airken.objects.scan import png  # noqa: E402
+from airken.objects.tray import Tray, files_item, image_item, text_item  # noqa: E402
 from airken.stage import cards, dial, menus  # noqa: E402
 from airken.types import Option, StageView  # noqa: E402
 from airken.ui import holo, theme  # noqa: E402
 from airken.ui.card import CardWindow  # noqa: E402
+from airken.ui.objects import TrayWindow  # noqa: E402
 from airken.ui.stage import StageWindow  # noqa: E402
 from airken.ui.tray import tile  # noqa: E402
 from airken.ui.widgets import CONNECTIONS  # noqa: E402
@@ -170,6 +173,24 @@ def panel() -> None:
     window.close()
 
 
+def objects() -> None:
+    page = np.full((400, 300, 3), 246, np.uint8)
+    for line in range(8):
+        page[50 + line * 38 : 58 + line * 38, 36 : 200 + (line * 53) % 70] = 70
+    tray = Tray()
+    tray.add(text_item("https://github.com/alexzjss/airken"))
+    tray.add(files_item(["Relatório.docx"]))
+    tray.add(image_item(png(page), "Papel"))
+    tray.add(text_item("Reunião na quinta, 15h"))
+    window = TrayWindow(QApplication.primaryScreen())
+    window.show_items(tray.items, tray.items[0])
+    image, painter = canvas(window.width(), window.height())
+    window.render(painter, QPoint(0, 0), window.rect(), QWidget.RenderFlag(0))
+    painter.end()
+    image.save(str(DOCS / "bandeja.png"))
+    window.close()
+
+
 def mini(index: int) -> QImage:
     image = QImage(480, 300, QImage.Format.Format_RGB32)
     light = index % 2 == 0
@@ -197,6 +218,7 @@ def main() -> None:
     gestures()
     screens()
     panel()
+    objects()
     del app
 
 

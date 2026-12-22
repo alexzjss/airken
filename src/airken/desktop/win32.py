@@ -172,6 +172,10 @@ EXTENDED_KEYS = frozenset(
         w.VK_LEFT,
         w.VK_RIGHT,
         w.VK_LWIN,
+        0x23,  # End
+        0x24,  # Home
+        0x2D,  # Insert
+        0x2E,  # Delete
         w.VK_VOLUME_DOWN,
         w.VK_VOLUME_UP,
         w.VK_MEDIA_PLAY_PAUSE,

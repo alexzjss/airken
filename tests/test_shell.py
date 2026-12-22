@@ -417,3 +417,44 @@ def test_layouts_saved_by_older_versions_still_open(tmp_path):
     memory = Memory(path)
     memory.load()
     assert memory.layouts == {"Arranjo 1": {"windows": [{"path": "a.exe"}]}}
+
+
+def test_paste_goes_to_the_window_seen_on_that_side(rig):
+    shell, system = rig
+    bring = system.activate
+
+    def activate(hwnd, minimized):
+        bring(hwnd, minimized)
+        system.front = hwnd
+
+    system.activate = activate
+    system.open = [
+        AppWindow(window(10, frame=(0, 0, 960, 1040)), "Word", WORD),
+        AppWindow(window(20, frame=(960, 0, 1920, 1040)), "Zen", ZEN),
+        AppWindow(window(40, frame=(1000, 100, 1900, 900)), "Coberta", ZEN),
+        AppWindow(window(30, frame=(-2000, 0, -900, 900)), "Spotify", MUSIC),
+    ]
+    shell.run("paste:right")
+    done(shell)
+    assert system.active == [20] and system.sent == chord("ctrl+v")
+    system.front, system.sent = 10, []
+    shell.run("paste:left")  # não há outra neste monitor: vale a do vizinho
+    done(shell)
+    assert system.active == [20, 30] and system.sent == chord("ctrl+v")
+    system.sent = []
+    shell.run("paste:left")
+    done(shell)
+    assert system.sent == [] and "bandeja" in shell.said[-1]
+
+
+def test_copy_never_interrupts_a_terminal(rig):
+    shell, system = rig
+    shell.run("copy:")
+    done(shell)
+    assert system.sent == chord("ctrl+c")
+    system.open[0] = AppWindow(window(10), "Terminal", "C:\\x\\WindowsTerminal.exe")
+    system.sent = []
+    done(shell)
+    shell.run("copy:")
+    done(shell)
+    assert system.sent == chord("ctrl+insert") != []

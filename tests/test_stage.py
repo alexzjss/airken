@@ -472,3 +472,64 @@ def test_a_hand_already_choosing_does_not_open_the_dial():
     off = Rig(dial=False)
     off.do(RingStart(0.5, 0.5), RingMove(0, 0, 40))
     assert off.view.kind == "ring"
+
+
+# --- objetos e desenho ---
+
+
+def test_a_flick_throws_what_is_in_the_hand():
+    rig = Rig(button(0.6, 0.5), button(0.7, 0.5), button(0.8, 0.5))
+    asked = []
+    rig.stage.on_object = asked.append
+    throw = Flick(0.5, 0.5, 0.06, 0.01, 0.9, 0.55)
+    rig.do(throw)
+    assert asked == []  # de mãos vazias, é um pulo comum
+    rig.stage.carrying = True
+    out = rig.do(throw)
+    assert asked == ["right"] and out == [MoveTo(0.5, 0.5, exact=True)]
+    rig.do(Flick(0.5, 0.5, 0.01, -0.06, 0.5, 0.2))
+    rig.do(Flick(0.5, 0.5, -0.02, 0.0, 0.4, 0.5))  # curto: só mirando
+    assert asked == ["right", "up"]
+
+
+def test_tray_pastes_the_chosen_item():
+    rig = Rig()
+    asked = []
+    rig.stage.on_object = asked.append
+    rig.stage.show("tray")
+    assert rig.view.title == "Bandeja vazia"
+    rig.stage.tray = lambda: [Option("tray:7", "a", "text"), Option("tray:4", "b", "text")]
+    rig.stage.show("tray")
+    box = rig.view.boxes[1]
+    at = ((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    rig.do(MoveTo(*at), ButtonDown(*at), ButtonUp(*at))
+    assert asked == ["4"] and rig.view.kind == "" and rig.shell.ran == []
+
+
+def test_drawing_keeps_everything_away_from_the_windows_below():
+    rig = Rig()
+    rig.stage.show("draw")
+    ink = rig.stage.ink
+    out = rig.do(ButtonDown(0.2, 0.2), MoveTo(0.3, 0.3), MoveTo(0.4, 0.3), ButtonUp(0.4, 0.3))
+    assert out == [MoveTo(0.3, 0.3, exact=True), MoveTo(0.4, 0.3, exact=True)]
+    assert [len(s) for s in ink.done] == [3] and rig.view.kind == "draw"
+    assert not rig.stage.open  # as poses seguem valendo: é com uma que se sai
+    before = rig.view
+    rig.do(ButtonDown(0.5, 0.5), ButtonUp(0.5, 0.5))
+    assert rig.view != before and len(ink.done) == 2
+    rig.hold(20)
+    assert rig.view.kind == "draw"  # pensar entre um risco e outro não fecha
+    assert rig.do(GrabStart(0.5, 0.5), GrabMove(0.6, 0.5), GrabEnd(0.6, 0.5)) == []
+    assert ink.empty and rig.view.kind == "draw"
+    rig.do(ButtonDown(0.2, 0.2), ButtonUp(0.2, 0.2))
+    rig.stage.show("draw")
+    assert rig.view.kind == "" and ink.empty
+    assert rig.do(ButtonDown(0.2, 0.2)) == [ButtonDown(0.2, 0.2)]
+
+
+def test_emergency_stop_wipes_the_drawing():
+    rig = Rig()
+    rig.stage.show("draw")
+    rig.do(ButtonDown(0.2, 0.2), MoveTo(0.3, 0.3))
+    rig.stage.reset()
+    assert rig.stage.ink.empty and rig.view.kind == ""

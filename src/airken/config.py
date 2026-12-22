@@ -106,8 +106,8 @@ class StageConfig:
     tap_pinky: str = "do:panel"
     glance: bool = False  # experimento: o cursor começa do lado para onde o rosto aponta
     # Poses livres e o que cada uma faz (``Option.id`` de ``airken.stage.menus``); vazio = nada
-    horns: str = ""  # indicador e mínimo
-    three: str = ""  # indicador, médio e anelar
+    horns: str = "do:draw"  # indicador e mínimo
+    three: str = "obj:take"  # indicador, médio e anelar
     pinky: str = "do:panel"  # só o mínimo
 
 
@@ -159,6 +159,11 @@ class Config:
             return config
         if not isinstance(raw, dict):
             return config
+        if "presence" not in raw and isinstance(stage := raw.get("stage"), dict):
+            # Antes desta seção existir as poses nasciam vazias; agora já vêm com algo útil
+            for pose in ("horns", "three", "pinky"):
+                if stage.get(pose) == "":
+                    del stage[pose]
         for section in fields(config):
             values = raw.get(section.name)
             if not isinstance(values, dict):

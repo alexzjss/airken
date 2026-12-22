@@ -74,6 +74,18 @@ _RULES: tuple[tuple[str, str, str], ...] = (
     (r"(?:pronto|(?:guarda|salva|termina) (?:a |essa )?rotina)", "taught", ""),
     (r"(?:fica quieto|fique quieto|para de falar|pare de falar|silencia a voz)", "hush", ""),
     (r"(?:pode falar|volta a falar|volte a falar)", "speak", ""),
+    (r"(?:pega|pegue|segura|segure)(?: (?:isso|isto|esse|essa|a selecao|aqui))?", "object", "take"),
+    (r"(?:solta|solte|larga|largue)(?: (?:isso|isto|aqui|ai))*", "object", "here"),
+    (rf"{_PUT}(?: (?:isso|isto|esse|essa))? (?:pro|para o|pra o|no|ao) (?:meu )?celular",
+     "object", "phone"),
+    (r"(?:mostra|mostre|abre|abra|ver)?(?: a)? ?bandeja", "show", "tray"),
+    (r"(?:limpa|limpe|esvazia|esvazie) a bandeja", "object", "clear"),
+    (r"(?:escaneia|escaneie|escanear|digitaliza|digitalize|fotografa|le|leia)"
+     r"(?: (?:isso|isto|esse|essa|este|esta|o|a))?"
+        r"(?: (?:papel|folha|pagina|livro|codigo|qr code))?",
+     "object", "scan"),
+    (r"(?:desenha|desenhe|desenhar|risca|riscar)(?: na tela)?", "show", "draw"),
+    (r"(?:apaga|apague|limpa|limpe) (?:o desenho|os riscos|a tela)", "object", "wipe"),
     (r"(?:bloqueia|bloqueie|trava|trave) (?:o |a |meu )?(?:pc|computador|tela)", "lock", ""),
     (r"(?:cancela|cancele|cancelar|deixa pra la|esquece|nada)", "cancel", ""),
 )

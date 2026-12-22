@@ -22,6 +22,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFileIconProvider, QWidget
 
+from airken.objects.ink import Ink
 from airken.types import Option, StageView, Target
 
 from . import holo, icons, theme
@@ -57,6 +58,8 @@ class StageWindow(QWidget):
         _window(self)
         self.setWindowTitle("airken menus")
         self._view = StageView()
+        self.ink = Ink()
+        self._drawn: tuple[tuple, QPixmap] | None = None  # riscos prontos, já pintados
         self._screen = screen
         self._icons: dict[str, QPixmap] = {}
         self._thumbs: dict[int, QPixmap] = {}
@@ -73,6 +76,7 @@ class StageWindow(QWidget):
         if view == self._view:
             return
         if view.kind != self._view.kind:
+            self._drawn = None
             self._thumbs.clear()  # imagens de janelas não ficam guardadas
         self._view = view
         if view.kind:
@@ -110,6 +114,45 @@ class StageWindow(QWidget):
                 self._listen(painter, view)
             case "dial":
                 self._dial(painter, view)
+            case "draw":
+                self._draw(painter)
+
+    def _draw(self, painter: QPainter) -> None:
+        done, live = self.ink.done, self.ink.live
+        if self._drawn is None or self._drawn[0] is not done:
+            scale = self.devicePixelRatioF()
+            layer = QPixmap(self.size() * scale)
+            layer.setDevicePixelRatio(scale)
+            layer.fill(Qt.GlobalColor.transparent)
+            brush = QPainter(layer)
+            brush.setRenderHint(QPainter.RenderHint.Antialiasing)
+            for stroke in done:
+                self._stroke(brush, stroke)
+            brush.end()
+            self._drawn = (done, layer)
+        painter.drawPixmap(0, 0, self._drawn[1])
+        self._stroke(painter, live)
+        text = "Pinça risca · mão fechada apaga · segurar polegar e médio sai"
+        font = theme.font(13, QFont.Weight.DemiBold)
+        width = QFontMetrics(font).horizontalAdvance(text) + 40
+        pill = QRectF((self.width() - width) / 2, self.height() - 64, width, 32)
+        holo.glass(painter, pill, radius=16)
+        self._text(painter, pill, text, 13, theme.MUTED)
+
+    def _stroke(self, painter: QPainter, points) -> None:
+        if not points:
+            return
+        spots = [self._at(x, y) for x, y in points]
+        path = QPainterPath(spots[0])
+        for a, b in zip(spots[1:], spots[2:], strict=False):  # curvas pelos meios: sem quinas
+            path.quadTo(a, (a + b) / 2)
+        path.lineTo(spots[-1] + QPointF(0.01, 0))
+        width = max(self.height() * 0.0042, 3)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for tone, size, alpha in ((theme.ACCENT, 3.2, 50), (theme.BG, 1.7, 150),
+                                  (theme.ACCENT, 1.0, 255)):  # fmt: skip
+            painter.setPen(holo.pen(tone, width * size, alpha))
+            painter.drawPath(path)
 
     def _at(self, x: float, y: float) -> QPointF:
         return QPointF(x * self.width(), y * self.height())

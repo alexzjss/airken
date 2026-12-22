@@ -119,6 +119,16 @@ GUIDE = (
         ),
     ),
     (
+        "Objetos",
+        (
+            ("Três dedos, sem o mínimo", "Pega o que está selecionado; de novo, solta ali"),
+            ("Com algo na mão: peteleco para o lado", "Joga na janela ou no monitor de lá"),
+            ("Com algo na mão: peteleco para cima", "Manda para o celular; para baixo, guarda"),
+            ("Indicador e mínimo", "Desenha na tela: a pinça risca, a mão fechada apaga"),
+            ("Anel: Ações, depois Objetos", "Bandeja, mostrar um papel à câmera, celular"),
+        ),
+    ),
+    (
         "Conforme o app",
         (
             ("Vídeo em tela cheia: dois dedos para cima / baixo", "Volume"),
@@ -218,6 +228,11 @@ POSE_ACTIONS = (
     ("Mostrar janelas", "do:windows"),
     ("Numerar botões", "do:labels"),
     ("Mostrar o painel rápido", "do:panel"),
+    ("Pegar ou soltar", "obj:take"),
+    ("Desenhar na tela", "do:draw"),
+    ("Mostrar à câmera", "obj:scan"),
+    ("Abrir a bandeja", "do:tray"),
+    ("Mandar para o celular", "obj:phone"),
     ("Janela anterior", "do:last-window"),
     ("Tocar ou pausar", "act:play_pause"),
     ("Sem som", "key:mute"),

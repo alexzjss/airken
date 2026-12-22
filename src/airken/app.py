@@ -6,9 +6,11 @@ import logging
 import math
 import signal
 import sys
+import threading
 import time
 from dataclasses import asdict, replace
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 import numpy as np
 
@@ -23,7 +25,7 @@ from airken.desktop.targets import create_target_source
 # Precisa vir antes do Qt criar qualquer janela.
 set_dpi_awareness()
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal  # noqa: E402
+from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal  # noqa: E402
 from PySide6.QtGui import QDesktopServices, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -34,6 +36,9 @@ from airken.desktop.hotkey import EmergencyHotkey  # noqa: E402
 from airken.gestures.habit import Habit  # noqa: E402
 from airken.gestures.training import TrainingStatus  # noqa: E402
 from airken.hints import Hints  # noqa: E402
+from airken.objects import scan  # noqa: E402
+from airken.objects.tray import Tray as Bin  # noqa: E402
+from airken.objects.tray import files_item, image_item, text_item  # noqa: E402
 from airken.output import OutputDriver  # noqa: E402
 from airken.output.places import Places  # noqa: E402
 from airken.pipeline import Pipeline, Snapshot  # noqa: E402
@@ -51,7 +56,9 @@ from airken.types import (  # noqa: E402
     Target,
 )
 from airken.ui.card import CardWindow  # noqa: E402
+from airken.ui.carrier import Carrier  # noqa: E402
 from airken.ui.flash import FlashWindow  # noqa: E402
+from airken.ui.objects import ScanWindow, TrayWindow  # noqa: E402
 from airken.ui.overlay import Overlay  # noqa: E402
 from airken.ui.panel import ControlPanel  # noqa: E402
 from airken.ui.screens import controlled_screen, ordered_screens  # noqa: E402
@@ -72,6 +79,8 @@ log = logging.getLogger("airken")
 POLL_MS = 8
 PREVIEW_SECONDS = 1 / 24
 STATS_SECONDS = 0.5
+CLICK_MS = 160  # do clique no campo até colar nele
+SCAN_SECONDS = 0.12
 PRESENCE_SECONDS = 0.3
 SEEN_FRESH = 3.0  # s; sem notícia mais nova da câmera, não se sabe se há alguém
 LENS_WAIT, LENS_SECONDS = 0.25, 0.1  # s parado para abrir a lupa; s entre imagens dela
@@ -90,6 +99,9 @@ class App(QObject):
     voice_status = Signal(str)
     thumbed = Signal(int, object)
     noticed = Signal(object)
+    object_asked = Signal(str)
+    received = Signal(str, str, object)
+    scanned = Signal(object)
     speak_chosen = Signal(bool)
 
     def __init__(self, config: Config) -> None:
@@ -155,7 +167,18 @@ class App(QObject):
             self.habit,
             lambda side: self.shell.run(f"look:{side}"),
         )
-        self.capture = CaptureServer(config.capture, self.slot, self.capture_status.emit)
+        places = QStandardPaths.StandardLocation
+        folder = QStandardPaths.writableLocation(places.DownloadLocation) or str(data_dir())
+        self.capture = CaptureServer(
+            config.capture,
+            self.slot,
+            self.capture_status.emit,
+            self.received.emit,
+            Path(folder) / "airken",
+        )
+        self.bin = Bin()
+        self.stage.tray = self.bin.options
+        self.stage.on_object = self.assistant.on_object = self.object_asked.emit
         self.hotkey = EmergencyHotkey(self._on_hotkey)
         # Só existe durante a gravação, para não tomar o F9 dos outros programas.
         self.mark_hotkey: EmergencyHotkey | None = None
@@ -175,6 +198,24 @@ class App(QObject):
         self.card = CardWindow(controlled_screen(config.desktop.monitor), self.companion.card)
         self.noticed.connect(self.card.show_notice, Qt.ConnectionType.QueuedConnection)
         self.speak_chosen.connect(self._on_speak, Qt.ConnectionType.QueuedConnection)
+        self.stage_window.ink = self.stage.ink
+        self.tray_window = TrayWindow(controlled_screen(config.desktop.monitor))
+        self.scan_window = ScanWindow(controlled_screen(config.desktop.monitor))
+        self.carrier = Carrier(
+            QApplication.clipboard(),
+            self._to_desktop,
+            self.bin,
+            show=lambda: self.tray_window.show_items(self.bin.items, self.carrier.held),
+            carrying=lambda on: setattr(self.stage, "carrying", on),
+            flash=self.overlay.flash,
+            sound=self.sounds.play,
+            send=self.capture.send,
+            parent=self,
+        )
+        self.object_asked.connect(self._on_object, Qt.ConnectionType.QueuedConnection)
+        self.received.connect(self._on_received, Qt.ConnectionType.QueuedConnection)
+        self.scanned.connect(self._on_scanned, Qt.ConnectionType.QueuedConnection)
+        self._scan: threading.Event | None = None  # existe enquanto a câmera procura um papel
         self._presence_at = 0.0
         self._stood_down = False  # F8: ninguém é observado até o controle ligar de novo
         self.lens = Lens()
@@ -260,6 +301,10 @@ class App(QObject):
         self.stage_window.close()
         self.lens.close()
         self.card.close()
+        self._stop_scan()
+        self.carrier.close()
+        self.tray_window.close()
+        self.scan_window.close()
         self.hints.save()
         self.habit.save()
         self.places.save()
@@ -304,6 +349,8 @@ class App(QObject):
         self._emergency_pending = False
         self._may_autostart = False
         self._stood_down = True
+        self._stop_scan()
+        self.carrier.put_down()
         self.companion.stand_down()
         self._show_control(False)
         self.overlay.flash("Controle parado")
@@ -390,6 +437,8 @@ class App(QObject):
         self.sounds.play("choose")
         if value == "panel":
             self.companion.panel()
+        elif kind == "obj":
+            self.object_asked.emit(value)
         elif kind == "do" and value != "last-window":
             if value != "listen" or self.stage.can_listen:
                 self.stage.show(value)
@@ -405,6 +454,108 @@ class App(QObject):
             self.shell.forget_layout(name)
         else:
             self.shell.run(f"layout:{name}")
+
+    # --- objetos ---
+
+    def _on_object(self, what: str) -> None:
+        if what == "scan":
+            self._start_scan()
+        else:
+            self.carrier.ask(what)
+
+    def _to_desktop(self, request: str) -> None:
+        """Soltar sobre um campo de texto clica nele antes: é ali que a pessoa quer."""
+        if request == "paste:here" and (cursor := self.desktop.cursor) and self.targets:
+            under = [
+                target
+                for target in self.targets.latest().targets
+                if target.x0 <= cursor[0] <= target.x1 and target.y0 <= cursor[1] <= target.y1
+            ]
+            if any(target.kind == "edit" for target in under):
+                self.stage.press()
+                QTimer.singleShot(CLICK_MS, self, lambda: self.shell.run(request))
+                return
+        self.shell.run(request)
+
+    def _on_received(self, kind: str, name: str, data: object) -> None:
+        if kind == "file":
+            self.carrier.receive(files_item([str(data)]), f"Do celular: {name}")
+        elif kind == "text":
+            if item := text_item(data.decode("utf-8", "replace")):
+                self.carrier.receive(item, "Texto do celular: é só colar")
+        else:
+            threading.Thread(
+                target=self._read_photo, args=(data,), name="airken-photo", daemon=True
+            ).start()
+
+    def _read_photo(self, data: bytes) -> None:
+        try:
+            image = scan.decode(data)
+            self.scanned.emit(None if image is None else scan.scan_photo(image))
+        except Exception:
+            log.warning("Foto ilegível", exc_info=True)
+            self.scanned.emit(None)
+
+    def _start_scan(self) -> None:
+        if self._scan is not None:
+            self._stop_scan()
+            return
+        if not self._streaming:
+            self.overlay.flash("Conecte o celular para mostrar algo à câmera")
+            return
+        self._scan = threading.Event()
+        threading.Thread(
+            target=self._scan_frames, args=(self._scan,), name="airken-scan", daemon=True
+        ).start()
+
+    def _stop_scan(self) -> None:
+        if self._scan is not None:
+            self._scan.set()
+            self._scan = None
+        self.scan_window.hide()
+
+    def _scan_frames(self, stop: threading.Event) -> None:
+        scanner, last, began = scan.Scanner(), None, time.perf_counter()
+        while not stop.wait(SCAN_SECONDS):
+            frame = self.pipeline.snapshot().frame
+            if time.perf_counter() - began > scan.GIVE_UP:
+                self.scanned.emit(stop)
+                return
+            if frame is None or frame is last:
+                continue
+            last = frame
+            try:
+                found = scanner.update(frame.t_recv, frame.image)
+            except Exception:
+                log.warning("Falha ao procurar o papel", exc_info=True)
+                self.scanned.emit(stop)
+                return
+            if stop.is_set():
+                return
+            self.scanned.emit(found or (stop, frame.image, scanner.quad, scanner.steady))
+            if found:
+                return
+
+    def _on_scanned(self, result: object) -> None:
+        """Um achado, um quadro para mostrar (tupla), a busca que desistiu, ou foto ilegível."""
+        if isinstance(result, tuple):
+            stop, image, quad, steady = result
+            if stop is self._scan:
+                self.scan_window.show_frame(image, quad, steady)
+            return
+        if isinstance(result, threading.Event):
+            if result is self._scan:
+                self._stop_scan()
+                self.overlay.flash("Não achei papel nem código")
+            return
+        self._stop_scan()
+        if result is None:
+            self.overlay.flash("Não consegui ler a foto")
+        elif result.kind == "code":
+            if item := text_item(result.text):
+                self.carrier.receive(item, "Código lido: é só colar")
+        else:
+            self.carrier.receive(image_item(scan.png(result.image), "Papel"), "Pronto para colar")
 
     def _on_startup(self) -> None:
         self.config.save()
@@ -424,7 +575,8 @@ class App(QObject):
         aspect = size.width() / max(size.height(), 1)
         self.overlay.set_screen(screen)
         self.stage_window.set_screen(screen)
-        self.card.set_screen(screen)
+        for window in (self.card, self.tray_window, self.scan_window):
+            window.set_screen(screen)
         x = size.center().x()
         centers = [other.geometry().center().x() for other in ordered_screens()]
         self.stage.neighbours = frozenset(
@@ -577,8 +729,11 @@ class App(QObject):
         wanted = tuple(o.window for o in view.options if o.window) if view.kind == "grid" else ()
         if wanted != self._thumbs_for:
             self._thumbs_for = wanted
-            if wanted:
-                self.shell.picture(wanted, self._on_thumb)
+            if windows := tuple(n for n in wanted if n > 0):
+                self.shell.picture(windows, self._on_thumb)
+            for number in wanted:
+                if number < 0 and (item := self.bin.get(-number)):  # imagem da bandeja
+                    self.thumbed.emit(number, QImage.fromData(item.image))
 
     def _on_thumb(self, window: int, pixels: np.ndarray) -> None:
         # Da thread que copia as janelas; ``copy`` porque a imagem não pode depender do array

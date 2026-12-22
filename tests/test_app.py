@@ -177,3 +177,36 @@ def test_rotina_guardada_pelo_painel(app):
     assert app.panel.routine_list.count() == 1
     app.panel.set_routines([])
     assert app.panel.routine_list.count() == 0
+
+
+def test_papel_mostrado_a_camera_vira_imagem_pronta_para_colar(app):
+    from test_objects import scene
+
+    app._on_pose("obj:scan")
+    pump(lambda: app.scan_window.isVisible() is False and app._scan is None)
+    stream(app)
+    sheet, seq = scene(), 0
+    app._on_object("scan")
+
+    def show():
+        nonlocal seq
+        seq += 1
+        app.slot.put(Frame(sheet, seq, time.perf_counter()))
+        return bool(app.bin.items)
+
+    pump(show, timeout=20)
+    assert app.bin.items[0].kind == "image" and app._scan is None
+    assert not QApplication.clipboard().image().isNull()
+    assert not app.scan_window.isVisible() and app.tray_window.isVisible()
+
+
+def test_f8_larga_o_que_estava_na_mao_e_para_a_camera(app):
+    from airken.objects.tray import text_item
+
+    stream(app)
+    app._on_object("scan")
+    app.carrier.held = app.bin.add(text_item("oi"))
+    app.stage.carrying = True
+    app._on_hotkey()
+    pump(lambda: app._scan is None and app._stood_down)
+    assert app.carrier.held is None and not app.stage.carrying

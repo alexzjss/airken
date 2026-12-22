@@ -36,12 +36,15 @@ MAX_WINDOWS = 24
 PICTURE_WIDTH = 480  # px
 HALF_LIFE = 7 * 24 * 3600.0  # s; o hábito da semana passada vale metade
 SAVE_EVERY = 30.0
+FRONT_SECONDS = 0.6  # s para uma janela chegar à frente antes de colar nela
+TERMINALS = {"terminal", "cmd", "powershell", "pwsh", "conhost", "wsl", "bash", "mintty"}
 OPEN_SECONDS = 30.0  # s esperando os programas de uma rotina abrirem
 CLOSE_ENOUGH = 0.72  # semelhança mínima entre o nome falado e o do programa
 
 KEYS = {
     "ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "tab": 0x09, "enter": 0x0D,
-    "esc": 0x1B, "space": 0x20, "back": 0x08, "delete": 0x2E, "home": 0x24, "end": 0x23,
+    "esc": 0x1B, "space": 0x20, "back": 0x08, "delete": 0x2E, "insert": 0x2D,
+    "home": 0x24, "end": 0x23,
     "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "pageup": 0x21, "pagedown": 0x22,
     "mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF, "media_next": 0xB0, "media_prev": 0xB1,
     "play_pause": 0xB3, "printscreen": 0x2C, "plus": 0xBB, "minus": 0xBD,
@@ -464,6 +467,12 @@ class DesktopShell:
                     self._activate(system, open_now[1].info.hwnd)
             case "look":
                 self._look(system, value)
+            case "copy":
+                # Num terminal, Ctrl+C sem seleção derrubaria o que está rodando
+                name = _app_name(self._front).lower()
+                system.keys(chord("ctrl+insert" if name in TERMINALS else "ctrl+c"))
+            case "paste":
+                self._paste(system, value)
             case "quiet":
                 if system.set_quiet(value == "on"):
                     self.on_message(f"Não perturbe {'ligado' if value == 'on' else 'desligado'}")
@@ -479,6 +488,54 @@ class DesktopShell:
                 count, _, text = value.partition(":")
                 erase = [KeyEvent(KEYS["back"], down) for down in (True, False)] * int(count)
                 system.keys(erase + typed(text))
+
+    def _paste(self, system: System, where: str) -> None:
+        """Cola na janela da frente, na sob o cursor (``here``) ou na vizinha de um lado."""
+        front = system.foreground()
+        if where == "front":
+            there = front
+        elif where == "here":
+            there = system.under_cursor()
+        else:
+            there = self._beside(system, front, where)
+        if not there and where != "here":
+            self.on_message("Não há janela desse lado. Ficou na bandeja")
+            return
+        if there and there != front and any(w.info.hwnd == there for w in system.windows()):
+            self._activate(system, there)
+            end = time.monotonic() + FRONT_SECONDS
+            while system.foreground() != there:
+                if time.monotonic() > end:
+                    self.on_message("A janela não abriu. Ficou na bandeja")
+                    return
+                time.sleep(0.02)
+        system.keys(chord("ctrl+v"))
+
+    def _beside(self, system: System, front: int, side: str) -> int:
+        """A janela à mostra mais próxima daquele lado, no mesmo monitor ou no vizinho."""
+        seen = [w.info for w in system.windows() if not w.info.minimized]
+        here = next((i for i in seen if i.hwnd == front), None)
+        if here is None:
+            return 0
+        sign = 1 if side == "right" else -1
+
+        def middle(info: WindowInfo) -> tuple[float, float]:
+            frame = info.frame
+            return (frame.left + frame.right) / 2, (frame.top + frame.bottom) / 2
+
+        def on_top(info: WindowInfo) -> bool:
+            x, y = middle(info)
+            top = next(i for i in seen if i.frame.left <= x < i.frame.right
+                       and i.frame.top <= y < i.frame.bottom)  # fmt: skip
+            return top.hwnd == info.hwnd
+
+        x, y = middle(here)
+        found = [
+            (abs(middle(i)[0] - x) + 0.5 * abs(middle(i)[1] - y), i.hwnd)
+            for i in seen
+            if (middle(i)[0] - x) * sign > 0.25 * here.frame.width and on_top(i)
+        ]
+        return min(found)[1] if found else 0
 
     def _look(self, system: System, where: str) -> None:
         """O rosto virou para um lado, ou para outro monitor (``screen``)."""

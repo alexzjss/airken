@@ -47,6 +47,18 @@
         <button id="flip" class="secondary" type="button">Câmera: frontal</button>
         <button id="dimmer" class="secondary" type="button" aria-pressed="false">Tela escura: não</button>
       </div>
+      <div class="row three" role="group" aria-label="Mandar para o PC">
+        <button id="send-text" class="secondary" type="button">Texto</button>
+        <button id="send-file" class="secondary" type="button">Arquivo</button>
+        <button id="send-scan" class="secondary" type="button">Papel</button>
+      </div>
+      <input id="file" type="file" multiple hidden>
+      <input id="photo" type="file" accept="image/*" capture="environment" hidden>
+      <p id="sent" class="hint" role="status" hidden></p>
+      <section id="from-pc" class="from-pc" hidden>
+        <h2>Do PC</h2>
+        <ul id="items"></ul>
+      </section>
       <p id="hint" class="hint">Mantenha esta página aberta e a tela ligada.</p>
       <p id="install" class="hint" hidden></p>
     </div>
@@ -56,6 +68,15 @@
     <span id="dim-info"></span>
     <span>Toque para voltar</span>
   </button>
+  <dialog id="writer">
+    <label for="text">Texto ou link para o PC</label>
+    <textarea id="text" rows="5"></textarea>
+    <div class="row">
+      <button id="text-cancel" class="secondary" type="button">Cancelar</button>
+      <button id="text-ok" class="primary small" type="button">Enviar</button>
+    </div>
+  </dialog>
   <script src="app.js"></script>
+  <script src="items.js"></script>
 </body>
 </html>
