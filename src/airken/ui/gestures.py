@@ -187,7 +187,7 @@ class ProfileButton(QAbstractButton):
         near = on or self.underMouse() or self.hasFocus()
         body = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         painter.setPen(holo.pen(theme.ACCENT if near else theme.BORDER, 2 if on else 1.2))
-        painter.setBrush(theme.color("#123240" if on else theme.RAISED))
+        painter.setBrush(theme.color(theme.ON if on else theme.RAISED))
         painter.drawRoundedRect(body, 10, 10)
         tone = theme.ACCENT if on else theme.TEXT
         if not self.large:
@@ -284,7 +284,8 @@ class GesturesPage(QWidget):
         self._groups: list[tuple[QLabel, QGridLayout, list[GestureCard]]] = []
         for group in ("Seus", *catalog.GROUPS):
             header = label(group.upper(), "section")
-            header.setStyleSheet(f"color: {theme.ACCENT}; padding-top: 6px;")
+            header.setProperty("tone", "ok")
+            header.setStyleSheet("padding-top: 6px;")
             self.sections.addWidget(header)
             grid = QGridLayout()
             grid.setSpacing(GAP)

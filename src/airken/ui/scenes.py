@@ -42,7 +42,7 @@ class Glide:
     def step(self, goal: dict, born: Callable[[tuple], tuple] = lambda pose: pose) -> bool:
         """Verdadeiro enquanto ainda falta chegar."""
         now = self._clock()
-        near = 1 - math.exp(-min(now - self._t, 0.1) / EASE)
+        near = 1 - math.exp(-min(now - self._t, 0.1) / EASE) if theme.MOTION != "none" else 1.0
         self._t = now
         moving = False
         fresh = {}
@@ -90,7 +90,8 @@ class Scenes:
         return False
 
     def paint(self, painter: QPainter, view: StageView, area: QRectF) -> None:
-        painter.fillRect(area, theme.color(theme.BG, 205 if view.kind == "space" else 236))
+        alpha = theme.glass(205 if view.kind == "space" else 236)
+        painter.fillRect(area, theme.color(theme.BG, alpha))
         getattr(self, f"_{view.kind}")(painter, view, area)
 
     # --- janelas no espaço ---
@@ -312,7 +313,7 @@ def _button(painter: QPainter, option: Option, rect: QRectF, on: bool, wide: boo
     if on:
         holo.glow(painter, rect.center(), rect.height(), theme.ACCENT, 90)
     painter.setPen(holo.pen(theme.ACCENT if on else theme.BORDER, 2 if on else 1))
-    painter.setBrush(theme.color("#17465a" if on else theme.RAISED, 240))
+    painter.setBrush(theme.color(theme.PRESSED if on else theme.RAISED, 240))
     painter.drawRoundedRect(rect, 12, 12)
     tone, side = theme.ACCENT if on else theme.TEXT, min(rect.height() * 0.42, 28)
     icon = QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side)

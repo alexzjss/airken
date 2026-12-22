@@ -1,10 +1,28 @@
-"""Paleta, fontes e folha de estilo compartilhadas por toda a interface."""
+"""Paleta, fontes e folha de estilo compartilhadas por toda a interface.
+
+A cor, o tamanho, o vidro e a animação são escolha da pessoa: ``apply`` troca os valores daqui, e
+quem desenha os lê na hora de pintar. Por isso nenhum módulo pode guardar uma cópia deles.
+"""
 
 from __future__ import annotations
 
+import re
 import sys
+from pathlib import Path
 
 from PySide6.QtGui import QColor, QFont
+
+from airken.config import LookConfig
+
+ACCENTS = {
+    "blue": ("Azul", "#5ad4ff"),
+    "teal": ("Verde-água", "#4fe3c1"),
+    "green": ("Verde", "#93e36b"),
+    "gold": ("Dourado", "#ffc95c"),
+    "red": ("Vermelho", "#ff8577"),
+    "violet": ("Violeta", "#b9a2ff"),
+    "white": ("Branco", "#dfe9f2"),
+}
 
 # Um matiz de destaque e um de alerta: o resto é neutro para o estado saltar aos olhos.
 ACCENT = "#5ad4ff"
@@ -18,6 +36,12 @@ LINE = "#2c5268"  # traço apagado do mostrador
 TEXT = "#e8edf2"
 MUTED = "#93a9b8"
 FAINT = "#56707f"
+# Misturas do destaque com o fundo; quem as calcula é ``apply``
+PRESSED = ON = DIM = TIP = INK = WARN_BACK = RECORD_BACK = TOP = BG
+ARROW = (Path(__file__).parent / "arrow.svg").as_posix()
+SCALE = 1.0  # dos menus no ar e dos avisos
+GLASS = 1.0  # quanto o vidro escuro cobre
+MOTION = "full"  # "calm" tira os efeitos; "none" tira também os deslizes
 
 HUD_FAMILIES = ["Bahnschrift", "Segoe UI Variable Display", "Segoe UI", "Inter", "DejaVu Sans"]
 FAMILIES = ["Segoe UI Variable Text", "Segoe UI", "Inter", "DejaVu Sans"]
@@ -61,7 +85,59 @@ def dark_title_bar(hwnd: int) -> None:
     function(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value))  # IMMERSIVE_DARK_MODE
 
 
-STYLE = f"""
+def mix(low: str, high: str, part: float) -> str:
+    a, b = QColor(low), QColor(high)
+    pairs = zip((a.red(), a.green(), a.blue()), (b.red(), b.green(), b.blue()), strict=True)
+    return "#" + "".join(f"{round(x + (y - x) * part):02x}" for x, y in pairs)
+
+
+def readable(hex_code: str) -> str:
+    """A mesma cor, clara o bastante para um traço fino sobre fundo escuro."""
+    tone = QColor(hex_code)
+    if not tone.isValid():
+        return ACCENTS["blue"][1]
+    red, green, blue = tone.redF(), tone.greenF(), tone.blueF()
+    light = 0.30 * red + 0.59 * green + 0.11 * blue
+    lift = max((0.55 - light) / max(1 - light, 0.01), 0.0)
+    return mix(tone.name(), "#ffffff", lift)
+
+
+def accent_of(choice: str) -> str:
+    """De um nome de ``ACCENTS`` ou de uma cor ``#rrggbb`` escolhida pela pessoa."""
+    if choice in ACCENTS:
+        return ACCENTS[choice][1]
+    known = re.fullmatch(r"#[0-9a-fA-F]{6}", choice)
+    return readable(choice) if known else ACCENTS["blue"][1]
+
+
+def apply(look: LookConfig) -> bool:
+    """Adota a aparência escolhida. Verdadeiro se algo mudou e é preciso repintar."""
+    global ACCENT, WARN, RECORD, PRESSED, ON, DIM, TIP, INK, WARN_BACK, RECORD_BACK, TOP
+    global SCALE, GLASS, MOTION
+    before = (ACCENT, SCALE, GLASS, MOTION, PRESSED)
+    ACCENT = accent_of(look.accent)
+    tone = QColor(ACCENT)
+    hue = tone.hsvHue() if tone.hsvSaturation() > 40 else -1
+    # Aviso e gravação não podem se confundir com o destaque
+    WARN = "#ff8a4c" if 36 <= hue <= 70 else "#ffd23f" if 0 <= hue < 36 else "#ffb454"
+    RECORD = "#ff3fa4" if hue >= 335 or 0 <= hue < 20 else "#ff5d6c"
+    PRESSED, ON = mix(BG, ACCENT, 0.27), mix(BG, ACCENT, 0.18)
+    DIM, TIP, INK = mix(BG, ACCENT, 0.22), mix(BG, ACCENT, 0.11), mix("#000000", ACCENT, 0.14)
+    TOP = mix(BG, ACCENT, 0.13)
+    WARN_BACK, RECORD_BACK = mix(BG, WARN, 0.13), mix(BG, RECORD, 0.13)
+    SCALE = min(max(look.size, 0.8), 1.5)
+    GLASS = min(max(look.glass, 0.5), 1.0)
+    MOTION = look.motion if look.motion in ("full", "calm", "none") else "full"
+    return before != (ACCENT, SCALE, GLASS, MOTION, PRESSED)
+
+
+def glass(alpha: int) -> int:
+    """A opacidade de um fundo, já com o vidro que a pessoa escolheu."""
+    return round(alpha * GLASS)
+
+
+def style() -> str:
+    return f"""
 QMainWindow, QWidget#root {{ background: {BG}; }}
 QWidget {{ color: {TEXT}; font-size: 13px; }}
 QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {BORDER}; }}
@@ -70,6 +146,9 @@ QLabel[role="muted"] {{ color: {MUTED}; }}
 QLabel[role="title"] {{ font-size: 19px; font-weight: 600; }}
 QLabel[role="brand"] {{ font-size: 20px; font-weight: 700; letter-spacing: 1px; }}
 QLabel[role="section"] {{ color: {MUTED}; font-size: 11px; font-weight: 600; letter-spacing: 1px; }}
+QLabel[role="section"][tone="ok"] {{ color: {ACCENT}; }}
+QLabel[role="faint"] {{ color: {FAINT}; font-size: 11px; }}
+QLabel[tone="alert"] {{ color: {WARN}; }}
 QLabel[role="value"] {{ font-size: 20px; font-weight: 600; font-family: "Bahnschrift"; }}
 QLabel[role="chip"] {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 13px;
     padding: 4px 12px; color: {MUTED}; }}
@@ -80,21 +159,22 @@ QLabel[role="step"] {{ background: {RAISED}; border: 1px solid {BORDER}; border-
 QLabel[role="key"] {{ background: {RAISED}; border: 1px solid {WARN}; border-bottom-width: 3px;
     border-radius: 6px; padding: 2px 10px; color: {WARN}; font-weight: 700; }}
 QFrame[role="card"] {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
-QFrame[role="banner"] {{ background: #2a2117; border: 1px solid {WARN}; border-radius: 8px; }}
-QFrame[role="recording"] {{ background: #2a171d; border: 1px solid {RECORD};
+QFrame[role="banner"] {{ background: {WARN_BACK}; border: 1px solid {WARN}; border-radius: 8px; }}
+QFrame[role="recording"] {{ background: {RECORD_BACK}; border: 1px solid {RECORD};
     border-radius: 8px; }}
 QFrame[role="training"] {{ background: {SURFACE}; border: 1px solid {ACCENT};
     border-radius: 10px; }}
-QFrame[role="tip"] {{ background: #0e2430; border: none; border-radius: 8px; }}
+QFrame[role="tip"] {{ background: {TIP}; border: none; border-radius: 8px; }}
 QPushButton {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 8px;
     padding: 8px 14px; font-weight: 600; }}
 QPushButton:hover {{ border-color: {ACCENT}; }}
+QPushButton:checked {{ background: {ON}; border-color: {ACCENT}; }}
 QPushButton:pressed {{ background: {BORDER}; }}
 QPushButton:focus {{ border: 2px solid {ACCENT}; padding: 7px 13px; }}
-QPushButton[tone="primary"] {{ background: {ACCENT}; border-color: {ACCENT}; color: #06232d; }}
+QPushButton[tone="primary"] {{ background: {ACCENT}; border-color: {ACCENT}; color: {INK}; }}
 QPushButton[tone="primary"]:hover {{ border-color: {TEXT}; }}
 QPushButton[tone="primary"]:focus {{ border-color: {TEXT}; }}
-QPushButton[tone="primary"]:disabled {{ background: #17394a; border-color: #17394a;
+QPushButton[tone="primary"]:disabled {{ background: {DIM}; border-color: {DIM};
     color: {MUTED}; }}
 QPushButton:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {SURFACE}; }}
 QLabel[role="hint"] {{ color: {WARN}; font-size: 12px; }}
@@ -110,6 +190,8 @@ QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 2px; min-hei
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QComboBox {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 8px;
     padding: 6px 10px; min-height: 18px; }}
+QComboBox::drop-down {{ border: none; background: transparent; width: 26px; }}
+QComboBox::down-arrow {{ image: url({ARROW}); width: 12px; height: 12px; }}
 QLineEdit {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 8px;
   padding: 6px 10px; color: {TEXT}; }}
 QLineEdit:focus {{ border: 2px solid {ACCENT}; padding: 5px 9px; }}
@@ -125,3 +207,6 @@ QSlider::handle:horizontal {{ background: {TEXT}; width: 14px; margin: -5px 0;
 QProgressBar {{ background: {BORDER}; border: none; border-radius: 2px; max-height: 4px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
 """
+
+
+apply(LookConfig())

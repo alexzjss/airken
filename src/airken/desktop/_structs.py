@@ -86,6 +86,16 @@ class MONITORINFOEXW(ctypes.Structure):
     ]
 
 
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", c_uint32),
+        ("scanCode", c_uint32),
+        ("flags", c_uint32),
+        ("time", c_uint32),
+        ("dwExtraInfo", c_size_t),
+    ]
+
+
 class MSG(ctypes.Structure):
     _fields_ = [
         ("hwnd", c_void_p),

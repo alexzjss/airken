@@ -70,8 +70,6 @@ class Trail(QWidget):
 
 
 class CheckRow(QWidget):
-    TONES = {"ok": theme.ACCENT, "warn": theme.WARN, "wait": theme.FAINT}
-
     def __init__(self) -> None:
         super().__init__()
         self.check = Check("", "", "wait", "")
@@ -86,7 +84,8 @@ class CheckRow(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        check, tone = self.check, self.TONES[self.check.state]
+        check = self.check
+        tone = {"ok": theme.ACCENT, "warn": theme.WARN, "wait": theme.FAINT}[check.state]
         painter.setPen(holo.pen(tone, 1.4))
         painter.setBrush(theme.color(tone, 28))
         painter.drawEllipse(QRectF(4, 14, 34, 34))

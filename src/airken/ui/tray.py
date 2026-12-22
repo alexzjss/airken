@@ -24,7 +24,7 @@ def tile(size: int, on: bool = True, round_corners: bool = True) -> QImage:
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     back = QLinearGradient(0, 0, 0, size)
-    back.setColorAt(0, theme.color("#12283a"))
+    back.setColorAt(0, theme.color(theme.TOP))
     back.setColorAt(1, theme.color(theme.BG))
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(back)
@@ -52,6 +52,7 @@ class Tray(QObject):
             f"QMenu::item {{ padding: 6px 22px; }}"
             f"QMenu::item:selected {{ background: {theme.BORDER}; }}"
         )
+        self._on = False
         self.show_action = QAction("Mostrar painel", self.menu)
         self.toggle_action = QAction("Ligar controle", self.menu)
         self.quit_action = QAction("Sair", self.menu)
@@ -65,7 +66,11 @@ class Tray(QObject):
         self.icon.activated.connect(self._activated)
         self.set_control_enabled(False)
 
+    def restyle(self) -> None:
+        self.set_control_enabled(self._on)
+
     def set_control_enabled(self, enabled: bool) -> None:
+        self._on = enabled
         self.icon.setIcon(make_icon(enabled))
         self.icon.setToolTip(f"airken — controle {'ligado' if enabled else 'desligado'}")
         self.toggle_action.setText("Desligar controle" if enabled else "Ligar controle")

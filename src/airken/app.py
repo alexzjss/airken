@@ -36,9 +36,11 @@ from airken.assistant import Assistant  # noqa: E402
 from airken.capture import CaptureServer  # noqa: E402
 from airken.context.watcher import create_context_watcher  # noqa: E402
 from airken.desktop.hotkey import EmergencyHotkey  # noqa: E402
+from airken.desktop.keys import KeyWatcher  # noqa: E402
 from airken.gestures.habit import Habit  # noqa: E402
 from airken.gestures.training import TrainingStatus  # noqa: E402
 from airken.hints import Hints  # noqa: E402
+from airken.macro import Press, Recording, Runner  # noqa: E402
 from airken.mine import Mine  # noqa: E402
 from airken.objects import scan, solid  # noqa: E402
 from airken.objects.tray import Item, files_item, image_item, text_item  # noqa: E402
@@ -49,6 +51,7 @@ from airken.pipeline import Pipeline, Snapshot  # noqa: E402
 from airken.reminders import Reminders  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
 from airken.stage import Stage  # noqa: E402
+from airken.stage.menus import option_of  # noqa: E402
 from airken.stage.viewer import Model  # noqa: E402
 from airken.startup import set_start_with_windows, wants_tray  # noqa: E402
 from airken.tutorial import Tutorial  # noqa: E402
@@ -57,10 +60,12 @@ from airken.types import (  # noqa: E402
     EngineState,
     FrameSlot,
     Mode,
+    Option,
     Scene,
     StageView,
     Target,
 )
+from airken.ui import theme  # noqa: E402
 from airken.ui.card import CardWindow  # noqa: E402
 from airken.ui.carrier import Carrier  # noqa: E402
 from airken.ui.flash import FlashWindow  # noqa: E402
@@ -122,6 +127,7 @@ class App(QObject):
     def __init__(self, config: Config) -> None:
         super().__init__()
         self.config = config
+        theme.apply(config.look)
         self.slot = FrameSlot()
         self.recorder = SessionRecorder()
         self.body = BodyTracker(face=self._needs_face(), pose=config.big.body)
@@ -164,6 +170,15 @@ class App(QObject):
         self.assistant.on_speak = self.speak_chosen.emit
         self.assistant.on_status = self.voice_status.emit
         self.mine = Mine(data_dir() / "mine.json", self.shell.front_exe)
+        self.stage.size = theme.SCALE
+        self.stage.rings = self._ring_of
+        self.runner = Runner(self._act, self.shell.front_exe, self.said.emit)
+        self.shell.on_macro = self._on_macro
+        self.assistant.macros = lambda: [(macro.id, macro.name) for macro in self.mine.macros]
+        self._recorded: Recording | None = None  # existe enquanto se grava uma macro
+        self._recorded_app = ""
+        self._inside = True  # o airken é a janela em uso
+        self.keys = KeyWatcher(self._on_key)
         self.hints = Hints(data_dir() / "hints.json")
         self.hints.enabled = config.stage.hints
         self.pipeline = Pipeline(
@@ -287,6 +302,9 @@ class App(QObject):
         self.said.connect(self.overlay.flash, Qt.ConnectionType.QueuedConnection)
         self.voice_status.connect(self.panel.set_voice_status, Qt.ConnectionType.QueuedConnection)
         self.panel.routine_requested.connect(self._on_routine)
+        self.panel.macro_requested.connect(self._on_macro)
+        self.panel.macro_record_toggled.connect(self._record_macro)
+        self.panel.look_changed.connect(self._on_look)
         self.panel.forget_requested.connect(self._forget_phones)
         self.panel.closing.connect(QApplication.quit)
         self.panel.learnt_undone.connect(self._on_undo_learnt)
@@ -336,6 +354,8 @@ class App(QObject):
         self.body.close()
         self.capture.stop()
         self.hotkey.stop()
+        self.runner.stop()
+        self.keys.stop()
         self.voice.close()
         self.speaker.close()
         self.room.close()
@@ -389,6 +409,7 @@ class App(QObject):
         # Direto da thread do atalho: a parada não depende da interface responder.
         self._emergency_pending = True
         self.pipeline.set_enabled(False)
+        self.runner.stop()
         self.assistant.cancel()
         self.emergency.emit()
 
@@ -479,11 +500,64 @@ class App(QObject):
         self.recorder.event("click", data)
         self.assistant.on_used()
 
-    def _on_pose(self, option_id: str) -> None:
-        kind, _, value = option_id.partition(":")
-        if not option_id:
+    def _on_look(self) -> None:
+        self.stage.size = theme.SCALE
+        self.tray.restyle()
+        for window in (self.overlay, self.stage_window, self.card, self.tray_window):
+            window.update()
+
+    def _ring_of(self, menu: str) -> dict[int, Option]:
+        names = self.mine.names()
+        chosen = self.mine.rings.get(menu, {})
+        return {slot: option_of(action, names) for slot, action in chosen.items()}
+
+    # --- macros ---
+
+    def _on_macro(self, which: str) -> None:
+        if macro := self.mine.macro(which):
+            self.runner.run(macro)
+
+    def _record_macro(self, on: bool) -> None:
+        page = self.panel.custom_page.macros
+        if on:
+            self._recorded = Recording()
+            self._recorded_app, self._inside = "", True  # o primeiro programa também entra
+            if not self.keys.start():
+                self.panel.show_error("O Windows não deixou ouvir o teclado para gravar.")
+                self._recorded = None
+                return
+        else:
+            self.keys.stop()
+            done, self._recorded = self._recorded, None
+            if done is not None:
+                page.add_steps(done.finish())
+        page.set_recording(on)
+
+    def _on_key(self, press: Press) -> None:
+        """Da thread do gancho. Em campo de senha, nada é guardado."""
+        recorded = self._recorded
+        if recorded is None or self._inside:
+            return  # o que se digita no próprio airken não faz parte
+        if self.context is not None and self.context.latest().secret:
             return
-        self.sounds.play("choose")
+        self._follow_front(recorded)
+        recorded.press(press)
+
+    def _follow_front(self, recorded: Recording) -> None:
+        path = self.shell.front_path()
+        if path and path != self._recorded_app:
+            self._recorded_app = path
+            recorded.opened(path)
+
+    # --- ações ---
+
+    def _on_pose(self, option_id: str) -> None:
+        if option_id:
+            self.sounds.play("choose")
+            self._act(option_id)
+
+    def _act(self, option_id: str) -> None:
+        kind, _, value = option_id.partition(":")
         if value == "panel":
             self.companion.panel()
         elif kind == "obj":
@@ -509,6 +583,8 @@ class App(QObject):
     def _on_object(self, what: str) -> None:
         if what == "scan":
             self._start_scan()
+        elif what == "panel":
+            self.companion.panel()
         else:
             self.carrier.ask(what)
 
@@ -832,6 +908,10 @@ class App(QObject):
             self._presence_at = now
             self._poll_presence(now)
         self._poll_practice(self.pipeline.snapshot())
+        if self._recorded is not None:
+            self._inside = QApplication.activeWindow() is not None
+            if not self._inside:
+                self._follow_front(self._recorded)
         snap, last = self.pipeline.snapshot(), self._last
         if self._autostart and snap.ready:
             self._autostart = False

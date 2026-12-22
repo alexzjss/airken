@@ -6,7 +6,8 @@ import ctypes
 import logging
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from ctypes import POINTER, byref, c_int, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, sizeof
 from ctypes import c_int32 as LONG
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 from airken.desktop import api as w
 from airken.desktop._structs import (
     INPUT,
+    KBDLLHOOKSTRUCT,
     KEYBDINPUT,
     MINMAXINFO,
     MONITORINFOEXW,
@@ -100,6 +102,17 @@ GetMessageW = _bind(user32, "GetMessageW", c_int, POINTER(MSG), HANDLE, UINT, UI
 PeekMessageW = _bind(user32, "PeekMessageW", BOOL, POINTER(MSG), HANDLE, UINT, UINT, UINT)
 PostThreadMessageW = _bind(user32, "PostThreadMessageW", BOOL, DWORD, UINT, c_size_t, c_ssize_t)
 
+HOOKPROC = ctypes.WINFUNCTYPE(c_ssize_t, c_int, c_size_t, c_ssize_t)
+SetWindowsHookExW = _bind(user32, "SetWindowsHookExW", HANDLE, c_int, HOOKPROC, HANDLE, DWORD)
+UnhookWindowsHookEx = _bind(user32, "UnhookWindowsHookEx", BOOL, HANDLE)
+CallNextHookEx = _bind(user32, "CallNextHookEx", c_ssize_t, HANDLE, c_int, c_size_t, c_ssize_t)
+GetKeyState = _bind(user32, "GetKeyState", ctypes.c_short, c_int)
+GetKeyboardLayout = _bind(user32, "GetKeyboardLayout", HANDLE, DWORD)
+ToUnicodeEx = _bind(
+    user32, "ToUnicodeEx", c_int, UINT, UINT, POINTER(c_uint8), ctypes.c_wchar_p, c_int, UINT,
+    HANDLE,
+)  # fmt: skip
+
 SetProcessDpiAwarenessContext = _bind(user32, "SetProcessDpiAwarenessContext", BOOL, HANDLE)
 GetThreadDpiAwarenessContext = _bind(user32, "GetThreadDpiAwarenessContext", HANDLE)
 AreDpiAwarenessContextsEqual = _bind(user32, "AreDpiAwarenessContextsEqual", BOOL, HANDLE, HANDLE)
@@ -121,6 +134,11 @@ try:  # sem documentação de link; falta em builds antigos do Windows 10
     IsWindowArranged = _bind(user32, "IsWindowArranged", BOOL, HANDLE)
 except AttributeError:
     IsWindowArranged = None
+
+GetModuleHandleW = _bind(kernel32, "GetModuleHandleW", HANDLE, ctypes.c_wchar_p)
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN, WM_SYSKEYDOWN = 0x0100, 0x0104
+LLKHF_INJECTED = 0x10
 
 DPI_PER_MONITOR_V2 = HANDLE(-4)
 
@@ -225,6 +243,57 @@ def wait_hotkey() -> bool:
         if message.message == WM_HOTKEY and message.wParam == HOTKEY_ID:
             return True
     return False
+
+
+def pump() -> None:
+    """Atende os ganchos desta thread até ``quit_thread``."""
+    message = MSG()
+    while GetMessageW(byref(message), None, 0, 0) > 0:
+        pass
+
+
+@contextmanager
+def keyboard_hook(on_key: Callable[[int, int, bool, bool], None]) -> Iterator[bool]:
+    """Vê cada tecla sem segurá-la: código, posição, apertada, simulada por programa."""
+
+    def seen(code: int, message: int, data: int) -> int:
+        if code == 0:
+            key = ctypes.cast(data, POINTER(KBDLLHOOKSTRUCT)).contents
+            down = message in (WM_KEYDOWN, WM_SYSKEYDOWN)
+            try:
+                on_key(key.vkCode, key.scanCode, down, bool(key.flags & LLKHF_INJECTED))
+            except Exception:
+                log.exception("Falha ao ler uma tecla")
+        return CallNextHookEx(None, code, message, data)
+
+    PeekMessageW(byref(MSG()), None, 0, 0, 0)  # cria a fila, como em ``register_hotkey``
+    callback = HOOKPROC(seen)
+    hook = SetWindowsHookExW(WH_KEYBOARD_LL, callback, GetModuleHandleW(None), 0)
+    if not hook:
+        log.warning("O Windows não deixou ouvir o teclado (erro %d)", ctypes.get_last_error())
+    try:
+        yield bool(hook)
+    finally:
+        if hook:
+            UnhookWindowsHookEx(hook)
+
+
+def key_text(key: int, scan: int, held: frozenset[str]) -> tuple[str, bool]:
+    """O que a tecla escreve no teclado do programa em foco, e se é um acento à espera."""
+    state = (c_uint8 * 256)()
+    for name, codes in (("shift", (0x10,)), ("ctrl", (0x11,)), ("alt", (0x12,))):
+        for code in codes:
+            state[code] = 0x80 if name in held else 0
+    state[0x14] = GetKeyState(0x14) & 1  # Caps Lock
+    if ("ctrl" in held) != ("alt" in held):  # um atalho, não um texto
+        return "", False
+    layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None))
+    buffer = ctypes.create_unicode_buffer(8)
+    # 4 = não mexer no estado do teclado: um acento pela metade continua com a pessoa
+    count = ToUnicodeEx(key, scan, state, buffer, len(buffer), 4, layout)
+    if count < 0:
+        return buffer.value[:1], True
+    return "".join(c for c in buffer.value[:count] if c.isprintable()), False
 
 
 def quit_thread(thread_id: int) -> None:

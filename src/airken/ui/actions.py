@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from airken.desktop.shell import KEYS, fold
 from airken.mine import Mine
+from airken.stage.menus import KNOWN
 
 from . import theme
 
@@ -87,9 +88,14 @@ def name_of(action: str, mine: Mine | None = None) -> str:
         return " + ".join(_SPOKEN.get(part, part.upper()) for part in value.split("+"))
     if kind == "layout":
         return f"Rotina “{value}”"
+    if kind == "macro":
+        macro = mine.macro(action) if mine else None
+        return f"Macro “{macro.name}”" if macro else "Macro apagada"
+    if action in KNOWN:
+        return KNOWN[action].label
     if mine is not None and action in mine.labels:
         return f"Abrir {mine.labels[action]}"
-    return value.replace("/", "\\").rsplit("\\", 1)[-1] or "Ação"
+    return value.replace("/", "\\").rsplit("\\", 1)[-1].removesuffix(".exe") or "Ação"
 
 
 class ActionBox(QComboBox):
@@ -97,9 +103,13 @@ class ActionBox(QComboBox):
 
     chosen = Signal(object)
 
-    def __init__(self, mine: Mine | None = None, shell=None, *, inherits: bool = False) -> None:
+    def __init__(
+        self, mine: Mine | None = None, shell=None, *, inherits: bool = False, same: str = SAME,
+        blank: str = "", macros: bool = True,
+    ) -> None:  # fmt: skip
         super().__init__()
         self.mine, self.shell = mine, shell
+        self._same, self._blank, self._macros = same, blank, macros
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._value: str | None = ""
         self._inherits = inherits
@@ -120,9 +130,11 @@ class ActionBox(QComboBox):
         self.blockSignals(True)
         self.clear()
         if self._inherits:
-            self.addItem(SAME, None)
+            self.addItem(self._same, None)
         for text, data in ACTIONS:
-            self.addItem(text, data)
+            self.addItem(text if data or not self._blank else self._blank, data)
+        for macro in self.mine.macros if self.mine and self._macros else ():
+            self.addItem(name_of(macro.id, self.mine), macro.id)
         for name in self.shell.layouts() if self.shell else ():
             self.addItem(name_of(f"layout:{name}"), f"layout:{name}")
         if self._value and self.findData(self._value) < 0:
@@ -181,7 +193,7 @@ class ListDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setFont(theme.font(13))
-        self.setStyleSheet(theme.STYLE + f"QDialog {{ background: {theme.BG}; }}")
+        self.setStyleSheet(theme.style() + f"QDialog {{ background: {theme.BG}; }}")
         self.resize(380, 460)
         self.picked: tuple[str, str] | None = None
         column = QVBoxLayout(self)
@@ -231,7 +243,7 @@ class KeysDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Atalho de teclado")
         self.setFont(theme.font(13))
-        self.setStyleSheet(theme.STYLE + f"QDialog {{ background: {theme.BG}; }}")
+        self.setStyleSheet(theme.style() + f"QDialog {{ background: {theme.BG}; }}")
         self.chord = ""
         column = QVBoxLayout(self)
         column.setSpacing(10)

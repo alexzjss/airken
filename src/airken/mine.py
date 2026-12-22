@@ -1,4 +1,4 @@
-"""O que a pessoa criou: gestos próprios e o que cada gesto faz em cada programa.
+"""O que a pessoa criou: gestos próprios, macros, os lugares do anel e as ações por programa.
 
 Fica em ``mine.json``, separado dos ajustes. De um gesto próprio guardam-se só medidas da mão
 (dedos esticados, distâncias), nunca imagem.
@@ -15,6 +15,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 MOST = 12  # gestos próprios; com mais, eles começam a se parecer entre si
+MOST_MACROS, MOST_STEPS = 24, 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +36,15 @@ class AppRules:
     actions: dict[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class Macro:
+    """Passos em ordem: ações como as dos menus, mais ``text:`` e ``wait:segundos``."""
+
+    id: str  # "macro:1"
+    name: str
+    steps: tuple[str, ...] = ()
+
+
 class Mine:
     """Lido pela thread dos gestos e mudado pela interface: cada mudança troca a tupla inteira."""
 
@@ -44,6 +54,8 @@ class Mine:
         self.gestures: tuple[OwnGesture, ...] = ()
         self.apps: tuple[AppRules, ...] = ()
         self.labels: dict[str, str] = {}  # nome dos programas escolhidos como ação
+        self.macros: tuple[Macro, ...] = ()
+        self.rings: dict[str, dict[int, str]] = {}  # menu: lugar → ação; "" = vazio
         self._load()
 
     # --- gestos ---
@@ -116,6 +128,65 @@ class Mine:
         self.labels = {**self.labels, action: label}
         self.save()
 
+    # --- anel ---
+
+    def set_slot(self, menu: str, slot: int, action: str | None) -> None:
+        """``None`` devolve o lugar ao automático."""
+        ring = {k: v for k, v in self.rings.get(menu, {}).items() if k != slot}
+        if action is not None:
+            ring[slot] = action
+        self.rings = {**self.rings, menu: ring}
+        self.save()
+
+    def reset_ring(self, menu: str) -> None:
+        self.rings = {k: v for k, v in self.rings.items() if k != menu}
+        self.save()
+
+    # --- macros ---
+
+    def macro(self, which: str) -> Macro | None:
+        return next((m for m in self.macros if m.id == which), None)
+
+    def add_macro(self, name: str, steps: tuple[str, ...] = ()) -> Macro | None:
+        if len(self.macros) >= MOST_MACROS:
+            return None
+        used = {macro.id for macro in self.macros}
+        fresh = next(f"macro:{n}" for n in range(1, MOST_MACROS + 2) if f"macro:{n}" not in used)
+        made = Macro(fresh, name.strip()[:40] or "Macro", steps[:MOST_STEPS])
+        self.macros = (*self.macros, made)
+        self.save()
+        return made
+
+    def change_macro(
+        self, which: str, name: str | None = None, steps: tuple[str, ...] | None = None
+    ) -> None:
+        def changed(macro: Macro) -> Macro:
+            title = macro.name if name is None else name.strip()[:40] or macro.name
+            return Macro(which, title, macro.steps if steps is None else steps[:MOST_STEPS])
+
+        self.macros = tuple(changed(m) if m.id == which else m for m in self.macros)
+        self.save()
+
+    def remove_macro(self, which: str) -> None:
+        """Apaga e tira de onde era usada; o número pode voltar em outra macro."""
+        self.macros = tuple(m for m in self.macros if m.id != which)
+        self.gestures = tuple(
+            replace(g, action="") if g.action == which else g for g in self.gestures
+        )
+        self.apps = tuple(
+            replace(r, actions={k: "" if v == which else v for k, v in r.actions.items()})
+            for r in self.apps
+        )
+        self.rings = {
+            menu: {slot: action for slot, action in ring.items() if action != which}
+            for menu, ring in self.rings.items()
+        }
+        self.save()
+
+    def names(self) -> dict[str, str]:
+        """Nome de cada ação que só a pessoa conhece."""
+        return {**self.labels, **{macro.id: macro.name for macro in self.macros}}
+
     # --- disco ---
 
     def _load(self) -> None:
@@ -129,6 +200,14 @@ class Mine:
                 for r in data.get("apps", ())
             )
             self.labels = _texts(data.get("labels", {}))
+            self.macros = tuple(
+                Macro(str(m["id"]), str(m["name"]), tuple(str(s) for s in m["steps"]))
+                for m in data.get("macros", ())
+            )[:MOST_MACROS]
+            self.rings = {
+                str(menu): {int(k): str(v) for k, v in ring.items() if 0 <= int(k) < 8}
+                for menu, ring in data.get("rings", {}).items()
+            }
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             log.warning("Gestos próprios ilegíveis; começando do zero", exc_info=True)
 
@@ -139,6 +218,8 @@ class Mine:
             "gestures": [asdict(g) for g in self.gestures],
             "apps": [asdict(r) for r in self.apps],
             "labels": self.labels,
+            "macros": [asdict(m) for m in self.macros],
+            "rings": self.rings,
         }
         try:
             temporary = self._path.with_suffix(".tmp")

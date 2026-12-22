@@ -246,6 +246,7 @@ class DesktopShell:
         self._system: System | None = None
         self._saved_at = 0.0
         self.on_message: Callable[[str], None] = lambda text: None
+        self.on_macro: Callable[[str], None] = lambda macro: None
         self._thread = threading.Thread(target=self._run, name="airken-shell", daemon=True)
 
     def start(self) -> None:
@@ -275,6 +276,9 @@ class DesktopShell:
         """Programa em primeiro plano, em minúsculas, como ``chrome.exe``."""
         return _exe_name(self._front)
 
+    def front_path(self) -> str:
+        return self._front
+
     def programs(self) -> Sequence[App]:
         """Tudo o que se pode abrir: os fixados e depois o menu Iniciar, sem repetir."""
         found = {app.name.lower(): app for app in (*self._installed, *self._pinned)}
@@ -299,6 +303,9 @@ class DesktopShell:
         return self._front_box
 
     def run(self, option_id: str) -> None:
+        if option_id.startswith("macro:"):
+            self.on_macro(option_id)
+            return
         self._jobs.put(lambda system: self._do(system, option_id))
 
     def ask_levels(self) -> None:
@@ -818,6 +825,7 @@ class NullShell:
     """Fora do Windows: os menus abrem, com o que não depende do sistema."""
 
     on_message: Callable[[str], None] = staticmethod(lambda text: None)
+    on_macro: Callable[[str], None] = staticmethod(lambda macro: None)
 
     def start(self) -> None: ...
 
@@ -836,6 +844,9 @@ class NullShell:
         return None
 
     def front_exe(self) -> str:
+        return ""
+
+    def front_path(self) -> str:
         return ""
 
     def programs(self) -> Sequence[App]:
@@ -858,6 +869,8 @@ class NullShell:
     def forget_layout(self, name: str) -> None: ...
 
     def run(self, option_id: str) -> None:
+        if option_id.startswith("macro:"):
+            self.on_macro(option_id)
         log.info("%s", option_id.partition(":")[0])
 
     def open(self, spoken: str) -> str:

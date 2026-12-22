@@ -232,7 +232,7 @@ class Switch(QAbstractButton):
             painter.setPen(QPen(theme.color(theme.TEXT), 2))
         else:
             painter.setPen(QPen(theme.color(edge), 1.5))
-        painter.setBrush(theme.color("#123240" if on else theme.RAISED))
+        painter.setBrush(theme.color(theme.ON if on else theme.RAISED))
         painter.drawRoundedRect(body, body.height() / 2, body.height() / 2)
 
         track = QRectF(body.x() + 7, body.center().y() - 13, 50, 26)

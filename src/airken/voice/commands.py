@@ -102,6 +102,7 @@ _LABEL = re.compile(r"(?:clica no |clique no |no |numero |botao |o )?(?:numero )
 _LAYOUT = re.compile(
     r"(?:(?:liga|ligue|ativa|ative|abre|abra|faz|inicia) )?(?:o |a )?(?:arranjo|modo|rotina) (.+)"
 )
+_MACRO = re.compile(r"(?:(?:roda|rode|executa|execute|faz|faca) (?:a )?macro|macro|roda|rode) (.+)")
 _OPEN = re.compile(r"(?:abre|abra|abrir|vai para|vai pro|vai pra|va para)(?: (?:o|a|os|as))? (.+)")
 _TIMER = re.compile(
     r"(?:(?:poe|coloca|coloque|cria|crie|faz|faca|inicia|inicie|marca|marque|liga|ligue) )?"
@@ -167,6 +168,8 @@ def understand(text: str, labels: bool = False) -> Intent | None:
         return intent
     if (match := _VOLUME.fullmatch(said)) and (level := number(match[1])) is not None:
         return Intent("volume", str(min(level, 100)))
+    if match := _MACRO.fullmatch(said):
+        return Intent("macro", match[1])
     if match := _LAYOUT.fullmatch(said):
         return Intent("layout", match[1])
     if (match := _OPEN.fullmatch(said)) and not _PART.search(said):

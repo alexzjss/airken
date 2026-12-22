@@ -78,6 +78,8 @@ SHAPES = {
     "cube": '<path d="M12 3 4.5 7v10l7.5 4 7.5-4V7zM4.5 7l7.5 4 7.5-4M12 11v10"/>',
     "space": '<rect x="7" y="8" width="10" height="8" rx="1.2"/>'
     '<path d="M4.5 10.5 2.5 11v6l5 1.5M19.5 10.5l2 .5v6l-5 1.5M8 4.5h8"/>',
+    "macro": '<path d="M5 6h9M5 12h9M5 18h5M17 4v9M14.5 10.5 17 13l2.5-2.5"/>'
+    '<circle cx="17" cy="18" r="2"/>',
     "hub": '<rect x="3" y="4" width="8" height="9" rx="1.2"/>'
     '<rect x="14" y="4" width="7" height="5" rx="1.2"/>'
     '<rect x="14" y="12" width="7" height="8" rx="1.2"/><rect x="3" y="16" width="8" height="4"'

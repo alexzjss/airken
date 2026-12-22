@@ -25,6 +25,7 @@ import gesture_hands as sim  # noqa: E402
 from airken.companion import Card, Notice, Row  # noqa: E402
 from airken.config import Config  # noqa: E402
 from airken.desktop.machine import Load  # noqa: E402
+from airken.mine import Mine  # noqa: E402
 from airken.objects.scan import png  # noqa: E402
 from airken.objects.solid import reactor  # noqa: E402
 from airken.objects.tray import Tray, files_item, image_item, text_item  # noqa: E402
@@ -46,6 +47,7 @@ from airken.ui import holo, theme  # noqa: E402
 from airken.ui.card import CardWindow  # noqa: E402
 from airken.ui.gestures import GesturesPage  # noqa: E402
 from airken.ui.objects import TrayWindow  # noqa: E402
+from airken.ui.ring_editor import RingPage  # noqa: E402
 from airken.ui.scenes import HubInfo  # noqa: E402
 from airken.ui.stage import StageWindow  # noqa: E402
 from airken.ui.tray import tile  # noqa: E402
@@ -209,13 +211,30 @@ def keyboard() -> None:
 
 def cards_page() -> None:
     page = GesturesPage(Config())
-    page.setStyleSheet(theme.STYLE)
+    page.setStyleSheet(theme.style())
     page.resize(1090, 640)
     image, painter = canvas(1130, 680)
     back(painter, 1130, 680)
     page.render(painter, QPoint(20, 20), page.rect(), QWidget.RenderFlag.DrawChildren)
     painter.end()
     image.save(str(DOCS / "meus-gestos.png"))
+
+
+def ring_page() -> None:
+    mine = Mine()
+    mine.add_macro("Bom dia", ("key:ctrl+t",))
+    mine.set_slot("actions", 4, "macro:1")
+    mine.set_slot("actions", 1, "key:win+shift+s")
+    page = RingPage(mine)
+    page.setStyleSheet(theme.style())
+    page.show_menu("actions")
+    page.canvas.choose(4)
+    page.resize(900, 500)
+    image, painter = canvas(940, 540)
+    back(painter, 940, 540)
+    page.render(painter, QPoint(20, 20), page.rect(), QWidget.RenderFlag.DrawChildren)
+    painter.end()
+    image.save(str(DOCS / "personalizar.png"))
 
 
 def scenes() -> None:
@@ -316,6 +335,7 @@ def main() -> None:
     panel()
     objects()
     cards_page()
+    ring_page()
     keyboard()
     del app
 

@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 SOURCE = "../../src/airken"
 datas = [
     (f"{SOURCE}/capture/web", "airken/capture/web"),
+    (f"{SOURCE}/ui/arrow.svg", "airken/ui"),
     # Este roda com o Python do Flyboard, então vai como arquivo comum
     (f"{SOURCE}/voice/bridge.py", "airken/voice"),
 ]

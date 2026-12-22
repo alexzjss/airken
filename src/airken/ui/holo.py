@@ -74,12 +74,13 @@ def ticks(
 
 
 def glass(
-    painter: QPainter, rect: QRectF, hex_code: str = theme.ACCENT, *, radius: float = 10,
+    painter: QPainter, rect: QRectF, hex_code: str = "", *, radius: float = 10,
     alpha: int = 236, on: bool = True,
 ) -> None:  # fmt: skip
     """Vidro escuro com a linha fina e quatro cantos acesos."""
+    hex_code = hex_code or theme.ACCENT
     painter.setPen(QPen(theme.color(hex_code if on else theme.LINE, 90 if on else 200), 1))
-    painter.setBrush(theme.color(theme.BG, alpha))
+    painter.setBrush(theme.color(theme.BG, theme.glass(alpha)))
     painter.drawRoundedRect(rect, radius, radius)
     if on:
         corners(painter, rect, radius, hex_code)
@@ -99,7 +100,7 @@ def corners(painter: QPainter, rect: QRectF, radius: float, hex_code: str, width
 
 
 def write(
-    painter: QPainter, rect: QRectF, text: str, size: float, tone: str = theme.TEXT, *,
+    painter: QPainter, rect: QRectF, text: str, size: float, tone: str = "", *,
     number: bool = False, bold: bool = True, left: bool = False, spacing: float = 0.0,
 ) -> None:  # fmt: skip
     if not text:
@@ -109,7 +110,7 @@ def write(
     if spacing:
         font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
     painter.setFont(font)
-    painter.setPen(theme.color(tone))
+    painter.setPen(theme.color(tone or theme.TEXT))
     side = Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignHCenter
     text = QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, round(rect.width()))
     painter.drawText(rect, int(side | Qt.AlignmentFlag.AlignVCenter), text)
@@ -117,12 +118,13 @@ def write(
 
 def dial(
     painter: QPainter, center: QPointF, radius: float, value: float, reading: str, caption: str,
-    tone: str = theme.ACCENT,
+    tone: str = "",
 ) -> None:  # fmt: skip
     """Mostrador de um valor de 0 a 1, com 270 graus de curso e a abertura embaixo."""
+    tone = tone or theme.ACCENT
     value = min(max(value, 0.0), 1.0)
     painter.setPen(QPen(theme.color(theme.LINE, 220), 1))
-    painter.setBrush(theme.color(theme.BG, 228))
+    painter.setBrush(theme.color(theme.BG, theme.glass(228)))
     painter.drawEllipse(center, radius, radius)
     ticks(painter, center, radius - 7, 7, 46, theme.MUTED, 110, start=-135, sweep=270, lit=value)
     inner = radius * 0.76

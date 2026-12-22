@@ -104,6 +104,18 @@ Alguns mudam conforme o aplicativo em primeiro plano:
 - **Por programa.** Em **Meus gestos**, escolha o programa no alto à direita e mude o que cada pose faz
   só nele.
 
+![Editor do anel: oito lugares e a lista de ações para arrastar](docs/personalizar.png)
+
+Em **Personalizar** ficam as outras escolhas:
+
+- **Aparência.** Cor de destaque, tamanho dos menus e avisos, quanto o fundo cobre e quanta animação. A
+  prévia muda junto.
+- **Anel.** Arraste uma ação para uma das oito direções, troque duas de lugar ou deixe uma vazia. O que
+  você não mexe continua automático.
+- **Macros.** Um gesto faz uma sequência: abrir um programa, esperar, digitar, apertar atalhos. Monte em
+  lista ou aperte **Gravar** e faça uma vez. Cliques do mouse não entram, porque os lugares mudam. F8, ou
+  chamar a macro de novo, interrompe.
+
 ### Teclado no ar
 
 Com um campo de texto em foco, está em **Ações → Teclado**; também pode ser a ação de uma pose. Pinça
@@ -254,6 +266,7 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - **Objetos:** "pega isso", "solta aqui", "manda pro celular", "mostra a bandeja", "escaneia isso",
   "desenha na tela", "apaga o desenho".
 - **No ar:** "abre a central", "janelas no espaço", "ver em 3D".
+- **Macros:** "roda" e o nome dela.
 - **Silêncio:** "não perturbe", "para de falar", "bloqueia o PC".
 - **Texto:** "escreve bom dia" ou "ditar". Para corrigir: "troca terça por quinta" ou "apaga isso".
   "Terminei" encerra.
@@ -271,11 +284,13 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - Se há alguém diante da câmera, sem guardar imagem nem saber quem é.
 - A imagem das janelas abertas, só enquanto a troca de janelas, a central ou o espaço estão na tela.
 - Quanto do processador, da memória e do disco está em uso, só com a central aberta.
+- As teclas que você aperta, só enquanto grava uma macro, e nunca em campo de senha.
 - O que você copia, só quando você pede para pegar ou mandar. A bandeja fica na memória e some ao fechar.
 
 Nada disso sai do PC, a não ser o que você mesmo manda para o seu celular, pela rede local. O airken só
 fala com a internet para baixar o modelo que reconhece mãos e para perguntar ao GitHub se há versão nova,
-sem mandar nada sobre você; a pergunta se desliga em **Ajustes**. No disco ficam só números e nomes de programas, sem títulos nem textos:
+sem mandar nada sobre você; a pergunta se desliga em **Ajustes**. No disco ficam números e nomes de
+programas, sem títulos de janela. Texto, só o dos lembretes e o que você puser numa macro:
 
 - os programas mais usados e os arranjos salvos (`menus.json`);
 - em que ponto da janela de cada programa você costuma clicar, para a mira preferir esses lugares
@@ -283,7 +298,8 @@ sem mandar nada sobre você; a pergunta se desliga em **Ajustes**. No disco fica
 - como você pinça, se o cursor passa do ponto e o que você desfaz, para ajustar o controle
   (`habit.json`);
 - quais dicas de gesto já foram aprendidas (`hints.json`);
-- os gestos que você ensinou, como medidas da mão, e o que cada um faz em cada programa (`mine.json`).
+- os gestos que você ensinou, como medidas da mão, e o que cada um faz em cada programa, os lugares do anel e as macros
+  (`mine.json`). O texto de uma macro fica sem proteção: não ponha senhas.
 
 Tudo isso se desliga em **Recursos** e **Ajustes**. Para esquecer, feche o airken e apague os arquivos em
 `%LOCALAPPDATA%\airken`.

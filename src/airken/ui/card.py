@@ -76,23 +76,31 @@ class CardWindow(QWidget):
             self._card = card
             self._fit()
         if moving or self._timer.interval() != 200:
-            self.setWindowOpacity(min(age / FADE, (self._notice.seconds - age) / FADE, 1.0))
+            self.setWindowOpacity(self._light(age))
         else:
             self.setWindowOpacity(1.0)
         self.update()
+
+    def _light(self, age: float) -> float:
+        if theme.MOTION == "none":
+            return 1.0
+        return min(age / FADE, (self._notice.seconds - age) / FADE, 1.0)
 
     def _fit(self) -> None:
         height = HEAD + ROW * len(self._card.rows) + (12 if self._card.rows else 0)
         height += TITLE if self._notice.title else 0
         area = self._screen.availableGeometry()
-        self.setGeometry(area.right() - WIDTH - MARGIN, area.top() + MARGIN, WIDTH, height)
+        width, height = round(WIDTH * theme.SCALE), round(height * theme.SCALE)
+        self.setGeometry(area.right() - width - MARGIN, area.top() + MARGIN, width, height)
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(theme.SCALE, theme.SCALE)
+        whole = QRectF(0, 0, WIDTH, self.height() / theme.SCALE)
         notice, card = self._notice, self._card
         tone = theme.WARN if notice.alert else theme.ACCENT
-        holo.glass(painter, QRectF(self.rect()).adjusted(2, 2, -2, -2), tone, radius=14)
+        holo.glass(painter, whole.adjusted(2, 2, -2, -2), tone, radius=14)
         top, inner = 0.0, WIDTH - 2 * PAD
         if notice.title:
             text = self._cut(notice.title, 16, inner)

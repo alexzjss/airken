@@ -338,3 +338,34 @@ def test_o_contorno_segue_a_mao_que_controla_e_se_desliga(app):
     app.pipeline._publish(acting=Hand("right", 1.0, hand.points, world))
     app._poll_overlay()
     assert app.overlay._hand is None
+
+
+def test_macro_e_anel_chegam_do_painel_ao_palco(app, monkeypatch):
+    from airken.macro import Press
+
+    ran = []
+    monkeypatch.setattr(app.shell, "run", ran.append)
+    page = app.panel.custom_page
+    page.macros.new_button.click()
+    page.macros._add("key:ctrl+t")
+    page.ring.put(6, "macro:1")
+    assert app.stage.rings("main")[6].label == "Macro 1"
+    app._on_macro("macro:1")
+    pump(lambda: ran == ["key:ctrl+t"])
+
+    monkeypatch.setattr(app.keys, "start", lambda: True)
+    page.macros.record_button.click()
+    assert page.macros.recording and not page.macros.test_button.isEnabled()
+    app._on_key(Press("a", text="a"))  # digitado no próprio painel
+    app._inside = False
+    monkeypatch.setattr(app.shell, "front_path", lambda: "C:\\zen.exe")
+    app._on_key(Press("b", text="b"))
+    page.macros.record_button.click()
+    assert app.mine.macros[0].steps == ("key:ctrl+t", "app:C:\\zen.exe", "text:b")
+
+
+def test_aparencia_vale_na_hora(app):
+    app.panel.custom_page.look.size.setValue(130)
+    assert app.stage.size == 1.3
+    app.panel.custom_page.look.reset.click()
+    assert app.stage.size == 1.0

@@ -52,8 +52,9 @@ def still(clip: tuple[Key, ...]) -> float:
 
 def draw_points(
     painter: QPainter, points: np.ndarray, rect: QRectF, *, span: float = SPAN, alpha: int = 200,
-    spark: tuple[int, ...] = (), tone: str = theme.ACCENT, mirror: bool = False,
+    spark: tuple[int, ...] = (), tone: str = "", mirror: bool = False,
 ) -> None:  # fmt: skip
+    tone = tone or theme.ACCENT
     size = min(rect.width(), rect.height()) / span
     sign = -1 if mirror else 1
     middle = rect.center()

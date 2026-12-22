@@ -6,10 +6,9 @@ custo de composição só pagam por ela enquanto está aberta. Nunca recebe cliq
 
 from __future__ import annotations
 
-import math
 import sys
 
-from PySide6.QtCore import QFileInfo, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QFont,
     QFontMetrics,
@@ -20,17 +19,16 @@ from PySide6.QtGui import (
     QPixmap,
     QScreen,
 )
-from PySide6.QtWidgets import QFileIconProvider, QWidget
+from PySide6.QtWidgets import QWidget
 
 from airken.objects.ink import Ink
 from airken.types import Option, StageView, Target
 
 from . import holo, icons, theme
 from .overlay import apply_win32_styles
+from .ring import Ring, text_in
 from .scenes import Scenes
 
-RING_RADIUS = 0.145  # alturas da tela, até o centro das opções
-BUBBLE = 0.042
 LENS_SIZE, LENS_ZOOM = 220, 3.0
 LENS_GAP = 70
 FRAME_MS, HUB_MS = 16, 500  # o que se move; o relógio e o processador
@@ -65,10 +63,9 @@ class StageWindow(QWidget):
         self._zoomed: QPixmap | None = None  # a tela parada, para ampliar um ponto dela
         self._drawn: tuple[tuple, QPixmap] | None = None  # riscos prontos, já pintados
         self._screen = screen
-        self._icons: dict[str, QPixmap] = {}
+        self.ring = Ring()
         self._thumbs: dict[int, QPixmap] = {}
-        self._provider = QFileIconProvider()
-        self.scenes = Scenes(self._icon, self._thumbs)
+        self.scenes = Scenes(self.ring.icon, self._thumbs)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self.set_screen(screen)
@@ -123,7 +120,8 @@ class StageWindow(QWidget):
         view = self._view
         match view.kind:
             case "ring":
-                self._ring(painter, view)
+                size = theme.SCALE
+                self.ring.paint(painter, view, self._at(*view.center), self.height() * size, size)
             case "grid":
                 self._grid(painter, view)
             case "labels":
@@ -174,7 +172,7 @@ class StageWindow(QWidget):
             rect, on = self._box(box), index == view.selected
             if box.kind == "word":
                 if option.id:
-                    self._text(painter, rect, option.label, rect.height() * 0.36,
+                    text_in(painter, rect, option.label, rect.height() * 0.36,
                                theme.ACCENT if on else theme.TEXT, fit=True)  # fmt: skip
                     if on:
                         painter.setPen(holo.pen(theme.ACCENT, 2))
@@ -185,19 +183,19 @@ class StageWindow(QWidget):
                 rect = rect.adjusted(-3, -3, 3, 3)
                 holo.glow(painter, rect.center(), rect.height() * 0.9, theme.ACCENT, 90)
             painter.setPen(holo.pen(theme.ACCENT if on else theme.BORDER, 2 if on else 1))
-            painter.setBrush(theme.color("#17465a" if on else theme.RAISED, 250))
+            painter.setBrush(theme.color(theme.PRESSED if on else theme.RAISED, 250))
             painter.drawRoundedRect(rect, 9, 9)
             tone = theme.ACCENT if on else theme.TEXT
             side = rect.height() * 0.46
             icon = QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side)
             if option.label == "FIXA" or not icons.paint(painter, option.glyph, icon, tone):
                 size = rect.height() * (0.46 if len(option.label) == 1 else 0.27)
-                self._text(painter, rect, option.label, size, tone, fit=True)
+                text_in(painter, rect, option.label, size, tone, fit=True)
         if view.reading:
             above = board.top() > self.height() / 2
             line = QRectF(board.left(), board.top() - 52 if above else board.bottom() + 12,
                           board.width(), 40)  # fmt: skip
-            self._text(painter, line, view.reading, 24, theme.TEXT, halo=True)
+            text_in(painter, line, view.reading, 24, theme.TEXT, halo=True)
 
     def _draw(self, painter: QPainter) -> None:
         done, live = self.ink.done, self.ink.live
@@ -221,7 +219,7 @@ class StageWindow(QWidget):
         width = QFontMetrics(font).horizontalAdvance(text) + 40
         pill = QRectF((self.width() - width) / 2, self.height() - 64, width, 32)
         holo.glass(painter, pill, radius=16)
-        self._text(painter, pill, text, 13, theme.MUTED)
+        text_in(painter, pill, text, 13, theme.MUTED)
 
     def _stroke(self, painter: QPainter, points) -> None:
         if not points:
@@ -244,88 +242,8 @@ class StageWindow(QWidget):
     def _box(self, box: Target) -> QRectF:
         return QRectF(self._at(box.x0, box.y0), self._at(box.x1, box.y1))
 
-    def _ring(self, painter: QPainter, view: StageView) -> None:
-        height = self.height()
-        center = self._at(*view.center)
-        radius, bubble = RING_RADIUS * height, BUBBLE * height
-        outer, inner = radius + bubble + 16, radius - bubble - 12
-        count = max(len(view.options), 1)
-        chosen = view.options[view.selected] if 0 <= view.selected < count else None
-        painter.setPen(QPen(theme.color(theme.LINE), 1))
-        painter.setBrush(theme.color(theme.BG, 218))
-        painter.drawEllipse(center, outer, outer)
-        holo.ticks(painter, center, outer - 4, 5, 72, theme.MUTED, 90)
-        if chosen is not None:
-            span = 360 / count
-            middle = 90 - view.selected * span
-            rect = QRectF(center.x() - outer, center.y() - outer, 2 * outer, 2 * outer)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(theme.color(theme.ACCENT, 34))
-            painter.drawPie(rect, round((middle - span / 2) * 16), round(span * 16))
-            holo.arc(painter, outer, middle - span / 2 + 2, span - 4, theme.ACCENT, 3.5,
-                     center=center)  # fmt: skip
-        for index, option in enumerate(view.options):
-            if not option.id:
-                continue
-            angle = math.tau * index / count
-            spot = center + QPointF(math.sin(angle), -math.cos(angle)) * radius
-            self._bubble(painter, option, spot, bubble, index == view.selected)
-        # No meio, o nome por extenso: os rótulos pequenos são só um lembrete
-        painter.setPen(QPen(theme.color(theme.LINE), 1))
-        painter.setBrush(theme.color(theme.SURFACE, 240))
-        painter.drawEllipse(center, inner, inner)
-        for middle in (45, 225):
-            holo.arc(painter, inner - 6, middle - 34, 68, theme.ACCENT, 1.8, center=center)
-        text = chosen.label if chosen else view.title or ("Escolha" if view.sticky else "")
-        area = QRectF(center.x() - inner + 12, center.y() - 24, 2 * inner - 24, 48)
-        self._text(painter, area, text, 18 if chosen else 14,
-                   theme.TEXT if chosen else theme.MUTED, fit=True)  # fmt: skip
-        if not view.sticky and view.hand != (0.0, 0.0):
-            away = min(math.hypot(*view.hand), 1.0)
-            angle = math.atan2(view.hand[1], view.hand[0])
-            tip = center + QPointF(math.cos(angle), math.sin(angle)) * away * inner
-            holo.glow(painter, tip, 18, theme.ACCENT, 170)
-            painter.setBrush(theme.color(theme.TEXT))
-            painter.drawEllipse(tip, 4.5, 4.5)
-
-    def _bubble(
-        self, painter: QPainter, option: Option, spot: QPointF, size: float, on: bool
-    ) -> None:
-        if on:
-            holo.glow(painter, spot, size * 1.15, theme.ACCENT, 80)
-        side = size * 0.95
-        icon_center = spot - QPointF(0, size * 0.24)
-        icon = QRectF(icon_center.x() - side / 2, icon_center.y() - side / 2, side, side)
-        self._icon(painter, option, icon, on)
-        line = QRectF(spot.x() - size * 1.05, spot.y() + size * 0.36, 2.1 * size, size * 0.42)
-        self._text(painter, line, option.label, max(size * 0.27, 11),
-                   theme.TEXT if on else theme.MUTED, fit=True)  # fmt: skip
-
-    def _icon(self, painter: QPainter, option: Option, area: QRectF, on: bool) -> None:
-        if option.path:
-            pixmap = self._icon_of(option.path)
-            if not pixmap.isNull():
-                painter.drawPixmap(area, pixmap, QRectF(pixmap.rect()))
-                return
-        tone = theme.ACCENT if on else theme.TEXT
-        inside = area.height() * 0.14
-        if icons.paint(
-            painter, option.glyph, area.adjusted(inside, inside, -inside, -inside), tone
-        ):
-            return
-        painter.setPen(theme.color(tone))
-        painter.setFont(theme.font(round(area.height() * 0.55), QFont.Weight.Bold))
-        painter.drawText(area, Qt.AlignmentFlag.AlignCenter, option.label[:1].upper())
-
-    def _icon_of(self, path: str) -> QPixmap:
-        if path not in self._icons:
-            if len(self._icons) > 200:
-                self._icons.clear()
-            self._icons[path] = self._provider.icon(QFileInfo(path)).pixmap(64, 64)
-        return self._icons[path]
-
     def _grid(self, painter: QPainter, view: StageView) -> None:
-        painter.fillRect(self.rect(), theme.color(theme.BG, 150))
+        painter.fillRect(self.rect(), theme.color(theme.BG, theme.glass(150)))
         if not view.boxes:
             self._pill(painter, view.title)
             return
@@ -341,10 +259,10 @@ class StageWindow(QWidget):
             icon = QRectF(
                 rect.center().x() - side / 2, rect.top() + rect.height() * 0.16, side, side
             )
-            self._icon(painter, option, icon, on)
+            self.ring.icon(painter, option, icon, on)
             low = QRectF(rect.left() + 14, icon.bottom() + 8, rect.width() - 28, 0)
             low.setBottom(rect.bottom() - 10)
-            self._text(painter, low, option.label, 15, theme.TEXT, wrap=True)
+            text_in(painter, low, option.label, 15, theme.TEXT, wrap=True)
 
     def set_thumb(self, window: int, image: QImage) -> None:
         self._thumbs[window] = QPixmap.fromImage(image)
@@ -361,15 +279,16 @@ class StageWindow(QWidget):
         painter.drawPixmap(place, picture, QRectF(picture.rect()))
         painter.setOpacity(1.0)
         icon = QRectF(rect.left() + 12, rect.bottom() - 30, 20, 20)
-        self._icon(painter, option, icon, on)
+        self.ring.icon(painter, option, icon, on)
         name = QRectF(rect.left() + 40, rect.bottom() - 32, rect.width() - 54, 24)
-        self._text(painter, name, option.label, 13, theme.TEXT if on else theme.MUTED, left=True)
+        text_in(painter, name, option.label, 13, theme.TEXT if on else theme.MUTED, left=True)
 
     def _labels(self, painter: QPainter, view: StageView) -> None:
         if not view.boxes:
             self._pill(painter, view.title)
             return
-        font = theme.font(13, QFont.Weight.Bold)
+        size = theme.SCALE
+        font = theme.font(round(13 * size), QFont.Weight.Bold)
         metrics = QFontMetrics(font)
         painter.setFont(font)
         for index, box in enumerate(view.boxes):
@@ -379,11 +298,11 @@ class StageWindow(QWidget):
                 painter.setPen(QPen(theme.color(theme.ACCENT), 3))
                 painter.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), 7, 7)
             text = str(index + 1)
-            width = metrics.horizontalAdvance(text) + 10
+            width = metrics.horizontalAdvance(text) + 10 * size
             # Na quina de cima, por fora: a etiqueta não pode tapar o que ela nomeia
             x = min(max(rect.left() - width / 2, 0), self.width() - width)
-            y = min(max(rect.top() - 10, 0), self.height() - 18)
-            tag = QRectF(x, y, width, 18)
+            y = min(max(rect.top() - 10 * size, 0), self.height() - 18 * size)
+            tag = QRectF(x, y, width, 18 * size)
             painter.setPen(QPen(theme.color(theme.ACCENT, 230), 1))
             painter.setBrush(theme.color(theme.ACCENT if on else theme.BG, 242))
             painter.drawRoundedRect(tag, 4, 4)
@@ -396,9 +315,10 @@ class StageWindow(QWidget):
         painter.setBrush(theme.color(theme.ACCENT, 40))
         painter.drawRoundedRect(rect, 16, 16)
         holo.corners(painter, rect, 16, theme.ACCENT, 5)
-        self._text(painter, rect, view.title, 22, theme.TEXT, halo=True)
+        text_in(painter, rect, view.title, 22, theme.TEXT, halo=True)
 
     def _ask(self, painter: QPainter, view: StageView) -> None:
+        self._grow(painter, QPointF(self.width() / 2, self.height() * 0.36))
         width = min(560.0, self.width() - 40)
         font = theme.font(17, QFont.Weight.DemiBold)
         inside = QRectF(0, 0, width - 48, 400)
@@ -420,12 +340,13 @@ class StageWindow(QWidget):
             filled = QRectF(bar.left(), bar.top(), bar.width() * min(view.progress, 1.0), 8)
             painter.drawRoundedRect(filled, 4, 4)
         hint = QRectF(card.left() + 16, bar.bottom() + 12, width - 32, 24)
-        self._text(painter, hint, "Segure a pinça para aprovar · feche a mão para cancelar", 14,
+        text_in(painter, hint, "Segure a pinça para aprovar · feche a mão para cancelar", 14,
                    theme.MUTED)  # fmt: skip
 
     def _listen(self, painter: QPainter, view: StageView) -> None:
         hint = "Feche a mão para cancelar" if view.sticky else "Solte os dedos quando terminar"
         center = QPointF(self.width() / 2, self.height() * 0.84)
+        self._grow(painter, center)
         card = QRectF(center.x() - 190, center.y() - 38, 380, 76)
         holo.glass(painter, card, radius=38, alpha=242)
         dot = QPointF(card.left() + 40, center.y())
@@ -434,14 +355,15 @@ class StageWindow(QWidget):
         painter.setBrush(theme.color(theme.RECORD))
         painter.drawEllipse(dot, 6, 6)
         line = QRectF(card.left() + 72, card.top() + 13, 290, 26)
-        self._text(painter, line, view.title, 18, theme.TEXT, left=True)
-        self._text(painter, line.translated(0, 26), hint, 13, theme.MUTED, left=True)
+        text_in(painter, line, view.title, 18, theme.TEXT, left=True)
+        text_in(painter, line.translated(0, 26), hint, 13, theme.MUTED, left=True)
 
     def _dial(self, painter: QPainter, view: StageView) -> None:
         center = self._at(*view.center)
+        self._grow(painter, center)
         radius = 0.115 * self.height()
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(theme.color(theme.BG, 218))
+        painter.setBrush(theme.color(theme.BG, theme.glass(218)))
         painter.drawEllipse(center, radius + 14, radius + 14)
         holo.dial(painter, center, radius, view.progress, view.reading, view.title)
         # Os outros botões, embaixo: levar a mão ao lado troca
@@ -457,40 +379,19 @@ class StageWindow(QWidget):
             icons.paint(painter, option.glyph, QRectF(x - 10, y - 10, 20, 20),
                         theme.ACCENT if on else theme.MUTED)  # fmt: skip
 
+    @staticmethod
+    def _grow(painter: QPainter, middle: QPointF) -> None:
+        """O tamanho que a pessoa escolheu, em volta de um ponto."""
+        painter.translate(middle)
+        painter.scale(theme.SCALE, theme.SCALE)
+        painter.translate(-middle)
+
     def _pill(self, painter: QPainter, text: str) -> None:
+        self._grow(painter, QPointF(self.width() / 2, self.height() * 0.45 + 22))
         width = QFontMetrics(theme.font(16)).horizontalAdvance(text) + 56
         rect = QRectF((self.width() - width) / 2, self.height() * 0.45, width, 44)
         holo.glass(painter, rect, radius=22, alpha=240)
-        self._text(painter, rect, text, 16, theme.TEXT)
-
-    @staticmethod
-    def _text(
-        painter: QPainter, area: QRectF, text: str, size: float, tone: str,
-        *, fit: bool = False, wrap: bool = False, left: bool = False, halo: bool = False,
-    ) -> None:  # fmt: skip
-        if not text:
-            return
-        font = theme.font(round(size), QFont.Weight.DemiBold)
-        metrics = QFontMetrics(font)
-        side = Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignHCenter
-        flags = int(side | Qt.AlignmentFlag.AlignVCenter)
-        if wrap:
-            flags = int(side | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap)
-            lines = max(int(area.height() // metrics.lineSpacing()), 1)
-            room = round(area.width() * lines * 0.92)
-        else:
-            if fit:
-                while metrics.horizontalAdvance(text) > area.width() and font.pixelSize() > 9:
-                    font.setPixelSize(font.pixelSize() - 1)
-                    metrics = QFontMetrics(font)
-            room = round(area.width()) + 1  # a soma dos avanços arredonda para cima
-        painter.setFont(font)
-        text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, room)
-        if halo:
-            painter.setPen(theme.color("#04080c", 200))
-            painter.drawText(area.translated(0, 2), flags, text)
-        painter.setPen(theme.color(tone))
-        painter.drawText(area, flags, text)
+        text_in(painter, rect, text, 16, theme.TEXT)
 
 
 class Lens(QWidget):

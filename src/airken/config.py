@@ -118,6 +118,16 @@ class StageConfig:
 
 
 @dataclass(slots=True)
+class LookConfig:
+    """A aparência. ``airken.ui.theme.apply`` a transforma em cores e medidas."""
+
+    accent: str = "blue"  # nome de ``theme.ACCENTS`` ou "#rrggbb"
+    size: float = 1.0  # menus no ar e avisos
+    glass: float = 1.0  # 1 = fundo cheio; menos deixa ver o que está atrás
+    motion: str = "full"  # "calm" sem efeitos, "none" sem animação
+
+
+@dataclass(slots=True)
 class PresenceConfig:
     """O que o airken faz quando você sai, volta ou fica tempo demais."""
 
@@ -157,6 +167,7 @@ class Config:
     assist: AssistConfig = field(default_factory=AssistConfig)
     big: BigConfig = field(default_factory=BigConfig)
     stage: StageConfig = field(default_factory=StageConfig)
+    look: LookConfig = field(default_factory=LookConfig)
     presence: PresenceConfig = field(default_factory=PresenceConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
     startup: StartupConfig = field(default_factory=StartupConfig)

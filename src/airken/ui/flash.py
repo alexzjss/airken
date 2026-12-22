@@ -24,7 +24,7 @@ class FlashWindow(QWidget):
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
         self.setWindowTitle("airken — teste de latência")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setStyleSheet(theme.STYLE)
+        self.setStyleSheet(theme.style())
         self.setFont(theme.font(14))
         self.resize(900, 620)
         self._bright = False

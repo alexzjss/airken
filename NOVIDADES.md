@@ -2,6 +2,12 @@
 
 O airken mostra o trecho da versão nova antes de atualizar.
 
+## 0.4.0
+
+- **Aparência.** Cor de destaque, tamanho dos menus, transparência e animação, com prévia na hora.
+- **Anel editável.** Arraste para cada direção o que você quer nela, no anel e em Ações.
+- **Macros.** Um gesto abre um programa, espera, digita e aperta atalhos. Monte em lista ou grave.
+
 ## 0.3.0
 
 - **Central completa.** Janelas, música, volume, lembretes, bandeja e o estado do PC numa tela só.

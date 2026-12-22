@@ -687,3 +687,26 @@ def test_everywhere_sees_the_form(form, source):
         return None
 
     assert until(seen, 15), f"{source.diagnosis()}"
+
+
+def test_the_keyboard_is_heard_only_while_recording():
+    from airken.desktop.keys import KeyWatcher
+    from airken.desktop.shell import chord
+
+    seen = []
+    watcher = KeyWatcher(seen.append, injected=True)
+    assert watcher.start() and watcher.active
+    api = win.CtypesApi()
+    api.send_input(chord("shift+k"))
+    api.send_input(chord("f13") or [w.KeyEvent(0x7C, True), w.KeyEvent(0x7C, False)])
+    heard = until(lambda: seen)
+    watcher.stop()
+    assert not watcher.active
+    if not heard:
+        pytest.skip("esta sessão não entrega teclas simuladas ao gancho")
+    assert (seen[0].name, seen[0].held) == ("k", {"shift"})
+    assert seen[0].text.lower() == "k" and not seen[0].dead
+    count = len(seen)
+    api.send_input(chord("k"))
+    time.sleep(0.2)
+    assert len(seen) == count

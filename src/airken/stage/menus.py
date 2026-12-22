@@ -2,14 +2,15 @@
 
 ``Option.id`` é ``tipo:valor``: ``app:`` abre um programa, ``win:`` ativa uma janela, ``key:``
 aperta um atalho, ``act:`` é uma ``Action``, ``layout:`` aplica um arranjo, ``obj:`` pega, solta,
-escaneia ou envia, ``tray:`` cola um item da bandeja e ``do:`` é interno.
+escaneia ou envia, ``tray:`` cola um item da bandeja, ``macro:`` roda uma sequência e ``do:`` é
+interno.
 O anel tem oito lugares, em sentido horário a partir de cima. Cada coisa fica sempre no mesmo
 lugar: depois de uns dias, a mão vai sem olhar.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from airken.types import Action, Context, Option, Scene
 
@@ -72,6 +73,34 @@ BY_SCENE = {
     ),
 }
 ELSEWHERE = (Option("key:ctrl+s", "Salvar", "save"), UNDO)
+
+
+KNOWN = {
+    option.id: option
+    for option in (
+        *(WINDOWS, ACTIONS, SPEAK, DICTATE, BUTTONS, QUICK, LAYOUTS, COPY, PASTE, UNDO, KEYBOARD),
+        *(OBJECTS, *OBJECT_MENU, *QUICK_MENU, *ELSEWHERE),
+        *(option for pair in BY_SCENE.values() for option in pair),
+        Option("do:panel", "Painel rápido", "panel"),
+        Option("do:present", "Apresentar", "laser"),
+        Option("do:last-window", "Janela anterior", "windows"),
+        Option("key:win+shift+s", "Capturar a tela", "camera"),
+        Option("key:enter", "Enter", "enter"),
+    )
+}
+GLYPHS = {"key": "keyboard", "layout": "routine", "macro": "macro"}
+
+
+def option_of(action: str, names: Mapping[str, str]) -> Option:
+    """Uma ação qualquer como opção de menu; ``names`` traz os nomes dados pela pessoa."""
+    if not action:
+        return EMPTY
+    if action in KNOWN:
+        return KNOWN[action]
+    kind, _, value = action.partition(":")
+    short = value.replace("/", "\\").rsplit("\\", 1)[-1].removesuffix(".exe")
+    path = value if kind == "app" and "\\" in value else ""
+    return Option(action, names.get(action) or short, GLYPHS.get(kind, ""), path=path)
 
 
 def main_menu(apps: Sequence[Option], voice: bool) -> tuple[Option, ...]:

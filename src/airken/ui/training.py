@@ -170,7 +170,7 @@ class StepTile(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         current, done = self.state == "current", self.state == "done"
         body = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        fill = "#123240" if current else theme.RAISED
+        fill = theme.ON if current else theme.RAISED
         painter.setPen(QPen(theme.color(theme.ACCENT if current else theme.BORDER), 2))
         painter.setBrush(theme.color(fill))
         painter.drawRoundedRect(body, 9, 9)

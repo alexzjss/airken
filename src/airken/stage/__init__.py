@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Protocol
 
@@ -114,6 +114,9 @@ class Stage:
         self._targets = targets
         self.config = config or StageConfig()
         self.aspect = 16 / 9
+        self.size = 1.0  # dos menus, como a pessoa escolheu
+        # O que ela pôs em cada lugar do anel: posição → opção. As outras seguem automáticas
+        self.rings: Callable[[str], Mapping[int, Option]] = lambda menu: {}
         self.neighbours: frozenset[str] = frozenset()  # lados com outro monitor
         self.can_listen = False
         # "start"; "stop" = terminou de falar; "discard" = desistiu
@@ -717,6 +720,8 @@ class Stage:
             return
         if kind == "ring":
             center = self._fit(center)
+            if own := self.rings(menu):
+                options = tuple(own.get(slot, option) for slot, option in enumerate(options))
         self._menu, self._sticky = menu, sticky
         self._origin, self._cell = self._hand, selected
         self._chosen_t = self._acted_t = self._t
@@ -751,8 +756,9 @@ class Stage:
     def _fit(self, center: tuple[float, float]) -> tuple[float, float]:
         """O anel inteiro cabe na tela, mesmo aberto na barra de tarefas."""
         x, y = center
-        side = min(RING_ROOM / self.aspect, 0.5)
-        return min(max(x, side), 1 - side), min(max(y, RING_ROOM), 1 - RING_ROOM)
+        room = min(RING_ROOM * self.size, 0.5)
+        side = min(room / self.aspect, 0.5)
+        return min(max(x, side), 1 - side), min(max(y, room), 1 - room)
 
     def _stop_listening(self, what: str) -> None:
         if self._menu == "listen":
@@ -909,6 +915,10 @@ class Stage:
         elif option_id == "do:present-clear":
             self.ink.clear()
             self._view = self._rest_view()
+        elif option_id == "do:present":
+            self._present(True)
+        elif option_id == "do:panel":
+            self.on_object(value)
         elif kind in ("obj", "tray"):
             self.on_object(value)
         else:
@@ -964,7 +974,7 @@ class Stage:
         if view.kind == "ring":
             dx, dy = (x - view.center[0]) * self.aspect, y - view.center[1]
             away = math.hypot(dx, dy)
-            if PICK_FROM <= away <= RING_ROOM * 1.25:
+            if PICK_FROM * self.size <= away <= RING_ROOM * self.size * 1.25:
                 return self._sector(dx, dy, view) if away >= DEAD else -1
         return -1
 

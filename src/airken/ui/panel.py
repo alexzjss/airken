@@ -42,6 +42,7 @@ from airken.mine import Mine
 from airken.types import CaptureStatus, EngineState, HandFrame, Mode, PipelineStats
 
 from . import theme
+from .custom import CustomPage
 from .gestures import GesturesPage
 from .learnt import LearntList
 from .live import LivePage
@@ -223,6 +224,9 @@ class ControlPanel(QMainWindow):
     learn_again_requested = Signal()
     update_requested = Signal()
     update_check_requested = Signal()
+    macro_requested = Signal(str)
+    macro_record_toggled = Signal(bool)
+    look_changed = Signal()
     routine_requested = Signal(str, str)  # save, forget ou run; nome
     config_changed = Signal()
     closing = Signal()
@@ -244,7 +248,7 @@ class ControlPanel(QMainWindow):
         self._debounce.timeout.connect(self.config_changed)
         self.setWindowTitle("airken")
         self.setFont(theme.font(13))
-        self.setStyleSheet(theme.STYLE)
+        self.setStyleSheet(theme.style())
         self.setMinimumSize(900, 620)
         self.resize(1080, 720)
 
@@ -270,12 +274,18 @@ class ControlPanel(QMainWindow):
         self.gestures_page.closed.connect(lambda: self.show_gestures(False))
         self.gestures_page.practice_requested.connect(self._practise)
         self.gestures_page.teach_requested.connect(self._teach)
+        self.custom_page = CustomPage(self.config, mine, shell)
+        self.custom_page.closed.connect(lambda: self.show_custom(False))
+        self.custom_page.look.changed.connect(self._on_look)
+        self.custom_page.macros.run_requested.connect(self.macro_requested)
+        self.custom_page.macros.record_toggled.connect(self.macro_record_toggled)
+        self.custom_page.macros.removed.connect(self._on_macro_removed)
         self.setup = SetupView(self.config)
         self.setup.step_changed.connect(self._on_setup_step)
         self.setup.profile_changed.connect(self._on_profile)
         self.setup.finished.connect(self._on_setup_finished)
         self.views = QStackedWidget()
-        for view in (self.body, self.gestures_page, self.setup):
+        for view in (self.body, self.gestures_page, self.custom_page, self.setup):
             self.views.addWidget(view)
         self.train_button.clicked.connect(self.training_requested)
         self.latency_button.clicked.connect(self.latency_test_requested)
@@ -288,6 +298,7 @@ class ControlPanel(QMainWindow):
         self.training.closed.connect(self._close_training)
         layout.addWidget(self.views, 1)
         self.setCentralWidget(root)
+        self._page_shown: QWidget = self.body
 
         escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         escape.activated.connect(self._escape)
@@ -309,6 +320,10 @@ class ControlPanel(QMainWindow):
         self.gestures_button.setCheckable(True)
         self.gestures_button.clicked.connect(self.show_gestures)
         header.addWidget(self.gestures_button)
+        self.custom_button = QPushButton("Personali&zar")
+        self.custom_button.setCheckable(True)
+        self.custom_button.clicked.connect(self.show_custom)
+        header.addWidget(self.custom_button)
 
         self.emergency_box = QWidget()
         box = QHBoxLayout(self.emergency_box)
@@ -472,7 +487,8 @@ class ControlPanel(QMainWindow):
     @staticmethod
     def _heading(column: QVBoxLayout, text: str) -> None:
         header = _label(text, "section")
-        header.setStyleSheet(f"color: {theme.ACCENT}; padding-bottom: 4px;")
+        header.setProperty("tone", "ok")
+        header.setStyleSheet("padding-bottom: 4px;")
         column.addWidget(header)
 
     @staticmethod
@@ -656,8 +672,7 @@ class ControlPanel(QMainWindow):
         column.addWidget(control)
         row = QHBoxLayout()
         for index, text in enumerate(ends):
-            end = _label(text, "muted")
-            end.setStyleSheet(f"font-size: 11px; color: {theme.FAINT};")
+            end = _label(text, "faint")
             if index:
                 row.addStretch(1)
             row.addWidget(end)
@@ -789,9 +804,36 @@ class ControlPanel(QMainWindow):
     # --- meus gestos e passo a passo ---
 
     def show_gestures(self, shown: bool = True) -> None:
-        self.gestures_button.setChecked(shown)
+        self._show_page(self.gestures_page if shown else self.body)
+        if shown:
+            self.gestures_page.reload()  # uma macro pode ter mudado de nome
+
+    def show_custom(self, shown: bool = True) -> None:
+        self._show_page(self.custom_page if shown else self.body)
+
+    def _show_page(self, page: QWidget) -> None:
+        self._page_shown = page
+        self.gestures_button.setChecked(page is self.gestures_page)
+        self.custom_button.setChecked(page is self.custom_page)
         if not self.setup.step:
-            self.views.setCurrentWidget(self.gestures_page if shown else self.body)
+            self.views.setCurrentWidget(page)
+
+    def _on_look(self) -> None:
+        before = theme.ACCENT
+        if theme.apply(self.config.look):
+            if theme.ACCENT != before:
+                self.setStyleSheet(theme.style())
+                self.custom_page.restyle()
+            self.look_changed.emit()
+            self._changed()
+
+    def _on_macro_removed(self, macro: str) -> None:
+        """Os gestos que a chamavam ficam sem ação, em vez de rodar outra com o mesmo número."""
+        for name in CHOSEN:
+            if getattr(self.config.stage, name) == macro:
+                setattr(self.config.stage, name, "")
+        self.gestures_page.reload()
+        self._changed()
 
     def start_setup(self) -> None:
         self.setup.go("profile")
@@ -818,11 +860,11 @@ class ControlPanel(QMainWindow):
         guided = step != "" and not self.setup.alone
         self.setup_bar.setVisible(guided)
         self.gestures_button.setVisible(not step)
+        self.custom_button.setVisible(not step)
         if guided:
             self.trail.set_index(SETUP_STEPS.index(step))
         if step in ("connect", "train", ""):
-            back = self.gestures_button.isChecked() and not step
-            self.views.setCurrentWidget(self.gestures_page if back else self.body)
+            self.views.setCurrentWidget(self.body if step else self._page_shown)
         else:
             self.views.setCurrentWidget(self.setup)
         self.tabs.setVisible(step not in ("connect", "train") and not self._training)
@@ -896,6 +938,9 @@ class ControlPanel(QMainWindow):
         if self.views.currentWidget() is self.gestures_page:
             self.gestures_page.go_back()
             return
+        if self.views.currentWidget() is self.custom_page:
+            self.show_custom(False)
+            return
         if not self._training:
             return
         if self.training.active:
@@ -956,9 +1001,7 @@ class ControlPanel(QMainWindow):
             "error": "Não foi possível receber o vídeo.",
         }
         self.connect_message.setText(status.message or messages[status.phase])
-        self.connect_message.setStyleSheet(
-            f"color: {theme.WARN};" if status.phase == "error" else ""
-        )
+        _tone(self.connect_message, "alert" if status.phase == "error" else "")
 
         limit = GOOD_FPS if self._slow_camera else SLOW_FPS
         self._slow_camera = status.phase == "streaming" and 0 < status.fps < limit
@@ -1022,7 +1065,7 @@ class ControlPanel(QMainWindow):
         self.emergency_label.setText(
             "Parada de emergência" if available else "Emergência indisponível"
         )
-        self.emergency_label.setStyleSheet("" if available else f"color: {theme.WARN};")
+        _tone(self.emergency_label, "" if available else "alert")
         self.emergency_key.setText(key_name)
         self.emergency_key.setVisible(available)
         self.emergency_box.setToolTip(

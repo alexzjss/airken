@@ -65,10 +65,10 @@ THROWN = 1.0  # alturas de tela por segundo ao abrir a mão
 HINT_Y = 0.9
 # O que o sinal diz: cor e se o ponto do meio está aceso
 BEACONS = {
-    "ready": (theme.MUTED, False),  # ligado, sem ver a mão
-    "hand": (theme.ACCENT, True),
-    "paused": (theme.WARN, False),
-    "listening": (theme.RECORD, True),
+    "ready": ("MUTED", False),  # ligado, sem ver a mão
+    "hand": ("ACCENT", True),
+    "paused": ("WARN", False),
+    "listening": ("RECORD", True),
 }
 
 
@@ -245,7 +245,7 @@ class Overlay(QWidget):
     def _throw(self, now: float) -> None:
         """Se a mão abriu em movimento, a janela foi jogada: um risco mostra para onde."""
         recent = [move for move in self._moves if now - move[0] < 0.12]
-        if self._hand is None or len(recent) < 2:
+        if self._hand is None or len(recent) < 2 or theme.MOTION != "full":
             return
         (t0, a), (t1, b) = recent[0], recent[-1]
         away = _length(a, b)
@@ -297,7 +297,7 @@ class Overlay(QWidget):
         if self._highlight is None:
             return None
         start, a, b, alpha_a, alpha_b = self._highlight
-        t = min(max((now - start) / HIGHLIGHT, 0.0), 1.0)
+        t = min(max((now - start) / HIGHLIGHT, 0.0), 1.0) if theme.MOTION != "none" else 1.0
         eased = 1 - (1 - t) ** 3
         alpha = alpha_a + (alpha_b - alpha_a) * eased
         if alpha <= 0.001 and alpha_b == 0:
@@ -325,7 +325,7 @@ class Overlay(QWidget):
             self._timer.start()
 
     def _leave_trail(self, now: float, state: EngineState) -> None:
-        if not self.show_trail or state.mode is not Mode.POINTING:
+        if not self.show_trail or theme.MOTION != "full" or state.mode is not Mode.POINTING:
             self._trail.clear()
             return
         here = self._to_widget(state.cursor)
@@ -374,9 +374,9 @@ class Overlay(QWidget):
         return ""
 
     def _pill_rect(self, text: str, center: QPointF) -> QRectF:
-        metrics = QFontMetrics(theme.font(14, QFont.Weight.DemiBold))
-        width = metrics.horizontalAdvance(text) + 32
-        height = 32
+        metrics = QFontMetrics(theme.font(round(14 * theme.SCALE), QFont.Weight.DemiBold))
+        width = metrics.horizontalAdvance(text) + 32 * theme.SCALE
+        height = 32 * theme.SCALE
         x = min(max(center.x() - width / 2, 8), max(self.width() - width - 8, 8))
         y = min(max(center.y() - height / 2, 8), max(self.height() - height - 8, 8))
         return QRectF(x, y, width, height)
@@ -394,7 +394,7 @@ class Overlay(QWidget):
     def _paused_rect(self) -> QRectF | None:
         if not self._paused:
             return None
-        return self._pill_rect("Pausado", QPointF(self.width() / 2, 52))
+        return self._pill_rect("Pausado", QPointF(self.width() / 2, 36 + 16 * theme.SCALE))
 
     def _signals(self) -> list[float]:
         """Onde há sinais no alto da tela: o de estado e o de gravação."""
@@ -409,7 +409,8 @@ class Overlay(QWidget):
     def _flash_rect(self) -> QRectF | None:
         if self._flash is None:
             return None
-        y = 92 if self._paused else 52  # avisos ficam abaixo de "Pausado"
+        # Avisos ficam abaixo de "Pausado"
+        y = 36 + (56 if self._paused else 16) * theme.SCALE
         return self._pill_rect(self._flash[1], QPointF(self.width() / 2, y))
 
     def _region(self) -> QRegion:
@@ -567,7 +568,8 @@ class Overlay(QWidget):
         return 1.0
 
     def _paint_beacon(self, painter: QPainter) -> None:
-        tone, lit = BEACONS[self._beacon]
+        name, lit = BEACONS[self._beacon]
+        tone = getattr(theme, name)
         center = QPointF(self.width() / 2, BEACON_Y)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(theme.color(holo.HALO, 150))
@@ -747,6 +749,6 @@ def _palm(painter, hex_code: str) -> None:
 def _pill(painter: QPainter, rect: QRectF, text: str, hex_code: str) -> None:
     holo.glass(painter, rect, hex_code, radius=rect.height() / 2, alpha=234)
     tone = hex_code if hex_code == theme.WARN else theme.TEXT
-    painter.setFont(theme.font(14, QFont.Weight.DemiBold))
+    painter.setFont(theme.font(round(14 * theme.SCALE), QFont.Weight.DemiBold))
     painter.setPen(theme.color(tone))
     painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)

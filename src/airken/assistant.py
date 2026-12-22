@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from airken.companion import Companion
 from airken.desktop.shell import DesktopShell, NullShell, best_match
@@ -39,6 +39,7 @@ class Assistant:
         self._teaching: str | None = None  # nome da rotina que está sendo mostrada
         self.on_object: Callable[[str], None] = lambda what: None
         self.on_speak: Callable[[bool], None] = lambda on: None
+        self.macros: Callable[[], Sequence[tuple[str, str]]] = lambda: ()  # id e nome
         self._stage, self._shell, self._voice = stage, shell, voice
         self._say, self._clock = say, clock
         self._mode = "command"
@@ -227,6 +228,12 @@ class Assistant:
                     self._shell.run(f"layout:{names[found]}")
             case "open":
                 return bool(self._shell.open(value))
+            case "macro":
+                known = list(self.macros())
+                found = best_match(value, [name for _, name in known])
+                if found < 0:
+                    return False
+                self._shell.run(known[found][0])
             case "layout-forget":
                 names = list(self._shell.layouts())
                 found = best_match(value, names)
