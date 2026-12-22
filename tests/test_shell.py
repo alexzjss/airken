@@ -36,7 +36,7 @@ class System:
         ]
         self.screens = [MAIN, LEFT]
         self.front, self.under = 10, 20
-        self.light = 0.5
+        self.light, self.silent = 0.5, False
         self.sent, self.launched, self.placed, self.active, self.closed = [], [], [], [], []
 
     def windows(self):
@@ -83,6 +83,13 @@ class System:
     def brightness(self, area):
         assert area == MAIN.rect
         return self.light
+
+    def quiet(self):
+        return self.silent
+
+    def set_quiet(self, on):
+        self.silent = on
+        return True
 
     def set_brightness(self, area, value):
         self.light = value
@@ -374,3 +381,39 @@ def test_last_window_skips_minimized_ones(rig):
     shell.run("do:last-window")
     done(shell)
     assert system.active == [20]
+
+
+def test_routine_opens_what_is_missing_and_puts_it_in_place(rig, monkeypatch, tmp_path):
+    monkeypatch.setattr("airken.desktop.shell.REFRESH", 0.02)
+    shell, system = rig
+    word, zen = system.open
+    system.silent = True
+    shell.save_layout("Estudo")
+    done(shell)
+    assert shell.layouts() == ["Estudo"] and shell.said[-1] == "Guardei: Estudo"
+    # Dias depois: o Word fechado, um programa a mais, som diferente
+    game = AppWindow(window(30), "Jogo", "C:\\jogo.exe")
+    system.open, system.silent, system.launched = [game, zen], False, []
+    shell.run("layout:Estudo")
+    done(shell)
+    assert system.launched == [WORD] and system.silent and 30 in system.sent
+    assert (30, Show.MINIMIZE) in [p[:2] for p in system.placed]
+    assert 20 in [p[0] for p in system.placed] and 99 not in [p[0] for p in system.placed]
+    system.open.insert(0, AppWindow(replace(word.info, hwnd=99), "Word", WORD))
+    wait(lambda: 99 in [p[0] for p in system.placed])
+    wait(lambda: shell._waiting is None)
+    # Sobrevive a fechar o airken
+    memory = Memory(tmp_path / "menus.json")
+    memory.load()
+    assert memory.layouts["Estudo"]["quiet"] is True
+    shell.forget_layout("Estudo")
+    done(shell)
+    assert shell.layouts() == []
+
+
+def test_layouts_saved_by_older_versions_still_open(tmp_path):
+    path = tmp_path / "menus.json"
+    path.write_text('{"used": {}, "layouts": {"Arranjo 1": [{"path": "a.exe"}]}}', "utf-8")
+    memory = Memory(path)
+    memory.load()
+    assert memory.layouts == {"Arranjo 1": {"windows": [{"path": "a.exe"}]}}

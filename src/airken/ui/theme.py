@@ -110,6 +110,9 @@ QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 2px; min-hei
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QComboBox {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 8px;
     padding: 6px 10px; min-height: 18px; }}
+QLineEdit {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 8px;
+  padding: 6px 10px; color: {TEXT}; }}
+QLineEdit:focus {{ border: 2px solid {ACCENT}; padding: 5px 9px; }}
 QComboBox:focus {{ border: 2px solid {ACCENT}; padding: 5px 9px; }}
 QComboBox QAbstractItemView {{ background: {RAISED}; border: 1px solid {BORDER};
     selection-background-color: {BORDER}; outline: none; }}

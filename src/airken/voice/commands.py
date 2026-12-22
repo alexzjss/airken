@@ -32,6 +32,8 @@ _SHOW = r"(?:mostra|mostre|mostrar|ver)?(?: (?:os|as))? ?"
 _THERE = r"(?:nisso|nisto|aqui|ai|nesse|nessa)"
 _LESS = r"(?:abaixa|abaixe|diminui|diminua)"
 _PLAY = r"(?:pausa|pause|pausar|toca|toque|tocar|continua|continue|play)"
+_ALARM = r"(?:timer|cronometro|temporizador|alarme|lembrete)"
+_STOP = r"(?:cancela|cancele|desliga|desligue|para|pare|tira|tire|desativa|desative|apaga|apague)"
 _RULES: tuple[tuple[str, str, str], ...] = (
     (rf"(?:fecha|feche|fechar){_WINDOW}", "window", "close"),
     (rf"(?:minimiza|minimize|minimizar|esconde|esconda){_WINDOW}", "window", "minimize"),
@@ -61,14 +63,42 @@ _RULES: tuple[tuple[str, str, str], ...] = (
     (r"(?:volta|volte|voltar)(?: (?:a )?pagina)?", "key", "alt+left"),
     (r"(?:tela|area) de trabalho|mostra a (?:tela|area) de trabalho", "key", "win+d"),
     (r"(?:guarda|guarde|salva|salve) (?:esse |este |o )?arranjo", "layout-save", ""),
+    (r"(?:(?:me )?(?:diz|diga|fala) )?(?:as horas|que horas sao)(?: agora)?", "panel", "time"),
+    (r"(?:mostra|mostre|abre|abra)?(?: o)? ?painel(?: rapido)?", "panel", ""),
+    (r"(?:quanto|como esta a|quanta)(?: (?:tem de|resta de))? ?bateria", "panel", "battery"),
+    (r"(?:que|qual)(?: e (?:a|essa))? musica(?: (?:e essa|esta tocando))?", "panel", "music"),
+    (rf"quanto (?:tempo )?falta(?: (?:para|pra|pro|no|do) (?:o )?{_ALARM})?", "timer-left", ""),
+    (rf"{_STOP} (?:o |esse |este |meu )?{_ALARM}", "timer-cancel", ""),
+    (r"(?:liga|ligue|ativa|ative|poe|coloca)?(?: (?:o|em|no))? ?nao perturbe", "quiet", "on"),
+    (rf"{_STOP} (?:o )?nao perturbe", "quiet", "off"),
+    (r"(?:pronto|(?:guarda|salva|termina) (?:a |essa )?rotina)", "taught", ""),
+    (r"(?:fica quieto|fique quieto|para de falar|pare de falar|silencia a voz)", "hush", ""),
+    (r"(?:pode falar|volta a falar|volte a falar)", "speak", ""),
+    (r"(?:bloqueia|bloqueie|trava|trave) (?:o |a |meu )?(?:pc|computador|tela)", "lock", ""),
     (r"(?:cancela|cancele|cancelar|deixa pra la|esquece|nada)", "cancel", ""),
 )
 # fmt: on
 _COMPILED = tuple((re.compile(pattern), kind, value) for pattern, kind, value in _RULES)
 _VOLUME = re.compile(r"(?:(?:poe|coloca|coloque|deixa) o )?volume (?:em |no |a |para |pra )?(.+)")
 _LABEL = re.compile(r"(?:clica no |clique no |no |numero |botao |o )?(?:numero )?(.+)")
-_LAYOUT = re.compile(r"(?:arranjo|modo) (.+)")
+_LAYOUT = re.compile(
+    r"(?:(?:liga|ligue|ativa|ative|abre|abra|faz|inicia) )?(?:o |a )?(?:arranjo|modo|rotina) (.+)"
+)
 _OPEN = re.compile(r"(?:abre|abra|abrir|vai para|vai pro|vai pra|va para)(?: (?:o|a|os|as))? (.+)")
+_TIMER = re.compile(
+    r"(?:(?:poe|coloca|coloque|cria|crie|faz|faca|inicia|inicie|marca|marque|liga|ligue) )?"
+    rf"(?:um |o )?{_ALARM}(?: (?:de|para|pra|em|daqui a))? (.+)"
+)
+_REMIND = re.compile(
+    r"\s*(?:me\s+)?(?:lembr[ae](?:r)?|avis[ae])(?:-me|\s+me|\s+eu)?[,:]?\s+(.+)", re.I | re.S
+)
+_TEACH = re.compile(
+    r"(?:ensina|ensinar|aprende|aprenda|grava|grave|cria|crie|nova|novo)"
+    r"(?: (?:a|o|uma|um|essa|esse|nova|novo))* (?:rotina|modo)(?: (.+))?"
+)
+_FORGET = re.compile(
+    r"(?:apaga|apague|esquece|esqueca|remove|remova) (?:a |o )?(?:rotina|modo|arranjo) (.+)"
+)
 _PART = re.compile(r"\b(?:e|depois)\b .*\b(?:clica|clique|digita|digite|escreve|escreva|preenche)")
 _FIX = re.compile(r"(?:troca|troque|corrige|corrija|muda|mude) (.+?) (?:por|para|pra) (.+)", re.I)
 _DROP = re.compile(r"(?:apaga|apague|desfaz|desfaca)(?: isso| isto| tudo)?")
@@ -115,12 +145,31 @@ def understand(text: str, labels: bool = False) -> Intent | None:
     for pattern, kind, value in _COMPILED:
         if pattern.fullmatch(said):
             return Intent(kind, value, here)
+    if intent := _planned(text, said):
+        return intent
     if (match := _VOLUME.fullmatch(said)) and (level := number(match[1])) is not None:
         return Intent("volume", str(min(level, 100)))
     if match := _LAYOUT.fullmatch(said):
         return Intent("layout", match[1])
     if (match := _OPEN.fullmatch(said)) and not _PART.search(said):
         return Intent("open", match[1])
+    return None
+
+
+def _planned(text: str, said: str) -> Intent | None:
+    """Timers, lembretes e rotinas."""
+    from airken.voice.when import seconds, split_reminder
+
+    if (match := _TIMER.fullmatch(said)) and (total := seconds(match[1])):
+        return Intent("timer", str(total))
+    if match := _REMIND.fullmatch(text):
+        what, wait, clock = split_reminder(match[1])
+        if what:
+            return Intent("remind", f"{seconds(wait) or ''}|{clock}|{what}")
+    if match := _FORGET.fullmatch(said):
+        return Intent("layout-forget", match[1])
+    if match := _TEACH.fullmatch(said):
+        return Intent("teach", match[1] or "")
     return None
 
 

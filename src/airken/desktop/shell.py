@@ -36,6 +36,7 @@ MAX_WINDOWS = 24
 PICTURE_WIDTH = 480  # px
 HALF_LIFE = 7 * 24 * 3600.0  # s; o hábito da semana passada vale metade
 SAVE_EVERY = 30.0
+OPEN_SECONDS = 30.0  # s esperando os programas de uma rotina abrirem
 CLOSE_ENOUGH = 0.72  # semelhança mínima entre o nome falado e o do programa
 
 KEYS = {
@@ -108,6 +109,12 @@ class System(Protocol):
         """A janela em BGRA, reduzida. De qualquer thread."""
         ...
 
+    def quiet(self) -> bool | None:
+        """O Não perturbe está ligado?"""
+        ...
+
+    def set_quiet(self, on: bool) -> bool: ...
+
     def close(self) -> None: ...
 
 
@@ -169,7 +176,7 @@ class Memory:
 
     path: Path | None = None
     used: dict[str, tuple[float, float]] = field(default_factory=dict)  # programa: pontos, quando
-    layouts: dict[str, list[dict]] = field(default_factory=dict)
+    layouts: dict[str, dict] = field(default_factory=dict)  # janelas e, nas rotinas, o resto
     dirty: bool = False
 
     def load(self) -> None:
@@ -180,7 +187,10 @@ class Memory:
             self.used = {
                 str(k): (float(v[0]), float(v[1])) for k, v in data.get("used", {}).items()
             }
-            self.layouts = {str(k): list(v) for k, v in data.get("layouts", {}).items()}
+            self.layouts = {
+                str(k): dict(v) if isinstance(v, dict) else {"windows": list(v)}
+                for k, v in data.get("layouts", {}).items()
+            }
         except (OSError, ValueError, TypeError, AttributeError, IndexError):
             log.warning("Menus salvos ilegíveis; começando do zero")
 
@@ -229,6 +239,7 @@ class DesktopShell:
         self._front_box: tuple[str, tuple[float, float, float, float]] | None = None
         self._levels: dict[str, float | None] = {}
         self._wanted: dict[str, float] = {}  # só o último valor pedido importa
+        self._waiting: _Waiting | None = None  # programas de uma rotina que ainda vão abrir
         self._system: System | None = None
         self._saved_at = 0.0
         self.on_message: Callable[[str], None] = lambda text: None
@@ -256,6 +267,13 @@ class DesktopShell:
 
     def layouts(self) -> Sequence[str]:
         return list(self._memory.layouts)
+
+    def save_layout(self, name: str) -> None:
+        """Guarda como está agora: janelas, volume e Não perturbe."""
+        self._jobs.put(lambda system: self._save_layout(system, name.strip()[:30]))
+
+    def forget_layout(self, name: str) -> None:
+        self._jobs.put(lambda system: self._forget_layout(name))
 
     def front(self) -> tuple[str, tuple[float, float, float, float]] | None:
         """Nome do programa em primeiro plano e a janela dele, em frações do monitor controlado."""
@@ -371,6 +389,8 @@ class DesktopShell:
 
     def _refresh(self, system: System) -> None:
         self._windows = tuple(system.windows()[:MAX_WINDOWS])
+        if self._waiting is not None:
+            self._place_late(system)
         now, front = self._clock(), system.foreground()
         path = next((w.path for w in self._windows if w.info.hwnd == front), "")
         if path and path != self._front:  # trocou de programa: é isso que o hábito conta
@@ -444,6 +464,11 @@ class DesktopShell:
                     self._activate(system, open_now[1].info.hwnd)
             case "look":
                 self._look(system, value)
+            case "quiet":
+                if system.set_quiet(value == "on"):
+                    self.on_message(f"Não perturbe {'ligado' if value == 'on' else 'desligado'}")
+                else:
+                    self.on_message("O Windows não deixou mudar o Não perturbe")
             case "front":
                 self._window(system, system.foreground(), value)
             case "here":
@@ -543,7 +568,7 @@ class DesktopShell:
 
     # --- arranjos ---
 
-    def _save_layout(self, system: System) -> None:
+    def _save_layout(self, system: System, name: str = "") -> None:
         monitors = system.monitors()
         saved = []
         for window in system.windows():
@@ -569,39 +594,105 @@ class DesktopShell:
             self.on_message("Nenhuma janela para guardar")
             return
         layouts = self._memory.layouts
-        free = (f"Arranjo {n}" for n in range(1, 7))
-        name = next((n for n in free if n not in layouts), "Arranjo 6")
-        layouts[name] = saved[:12]
+        layout: dict = {"windows": saved[:12]}
+        if name:  # uma rotina: além das janelas, o som e o silêncio de agora
+            layout |= {"volume": system.volume(), "quiet": system.quiet()}
+        else:
+            free = (f"Arranjo {n}" for n in range(1, 7))
+            name = next((n for n in free if n not in layouts), "Arranjo 6")
+        layouts[name] = layout
+        self._keep()
+        self.on_message(f"{name} guardado" if name.startswith("Arranjo") else f"Guardei: {name}")
+
+    def _forget_layout(self, name: str) -> None:
+        if self._memory.layouts.pop(name, None) is not None:
+            self._keep()
+
+    def _keep(self) -> None:
         self._memory.dirty = True
         self._memory.save()
-        self.on_message(f"{name} guardado")
 
     def _apply_layout(self, system: System, name: str) -> None:
-        from airken.desktop.controller import part_of, with_borders
-
-        spots = self._memory.layouts.get(name)
-        monitors = system.monitors()
-        if not spots or not monitors:
+        layout = self._memory.layouts.get(name)
+        if not layout or not system.monitors():
             return
-        left = [w for w in system.windows()]
-        missing = 0
-        for spot in reversed(spots):  # de trás para a frente, para a ordem ficar igual
+        left = list(system.windows())
+        late = []
+        for spot in reversed(layout["windows"]):  # de trás para a frente: a ordem fica igual
             found = next((w for w in left if w.path.lower() == spot["path"].lower()), None)
             if found is None:
-                missing += 1
-                system.launch(spot["path"])
+                late.append(spot)
                 continue
             left.remove(found)
-            index = spot["monitor"]
-            work = monitors[index if 0 <= index < len(monitors) else 0].work
-            measured = not (found.info.maximized or found.info.minimized)
-            rect = with_borders(part_of(work, tuple(spot["part"])), found.info, measured=measured)
-            system.place(found.info.hwnd, Show.RESTORE, rect)
-            if spot["maximized"]:
-                system.place(found.info.hwnd, Show.MAXIMIZE, rect)
-            system.activate(found.info.hwnd, False)
-        text = f"{name}: abrindo {missing}. Repita quando abrirem" if missing else name
-        self.on_message(text)
+            self._put(system, found, spot)
+        before = {w.info.hwnd for w in system.windows()}
+        for spot in late:
+            self._guard(lambda spot=spot: system.launch(self._launcher(spot["path"])))
+        self._waiting = _Waiting(late, before, time.monotonic() + OPEN_SECONDS) if late else None
+        if layout.get("volume") is not None:
+            system.set_volume(round(layout["volume"] * 100))
+        if layout.get("quiet") is not None and layout["quiet"] != system.quiet():
+            system.set_quiet(layout["quiet"])
+        if "quiet" in layout:  # rotina: a tela fica como foi mostrada, sem o que sobrou
+            for window in left:
+                if not window.info.minimized and window.path:
+                    normal = window.info.normal or window.info.rect
+                    system.place(window.info.hwnd, Show.MINIMIZE, normal)
+        self.on_message(f"{name}: abrindo {len(late)}" if late else name)
+
+    def _put(self, system: System, window: AppWindow, spot: dict) -> None:
+        from airken.desktop.controller import part_of, with_borders
+
+        monitors, info = system.monitors(), window.info
+        index = spot["monitor"]
+        work = monitors[index if 0 <= index < len(monitors) else 0].work
+        measured = not (info.maximized or info.minimized)
+        rect = with_borders(part_of(work, tuple(spot["part"])), info, measured=measured)
+        system.place(info.hwnd, Show.RESTORE, rect)
+        if spot["maximized"]:
+            system.place(info.hwnd, Show.MAXIMIZE, rect)
+        system.activate(info.hwnd, False)
+
+    def _place_late(self, system: System) -> None:
+        """Encaixa cada programa da rotina assim que a janela dele aparece."""
+        waiting = self._waiting
+        for spot in list(waiting.spots):
+            path = spot["path"].lower()
+            found = next(
+                (w for w in self._windows
+                 if w.path.lower() == path and w.info.hwnd not in waiting.known),
+                None,
+            )  # fmt: skip
+            if found is None:
+                continue
+            # Só na segunda leitura: muitos programas se reposicionam logo ao abrir
+            if found.info.hwnd not in waiting.met:
+                waiting.met.add(found.info.hwnd)
+                continue
+            waiting.known.add(found.info.hwnd)
+            waiting.spots.remove(spot)
+            self._put(system, found, spot)
+        if not waiting.spots or time.monotonic() > waiting.until:
+            self._waiting = None
+
+    def _launcher(self, path: str) -> str:
+        """Programas da loja não abrem pelo caminho do arquivo, só pelo menu Iniciar."""
+        pinned = next((a for a in self._pinned if a.path.lower() == path.lower()), None)
+        if pinned is not None:
+            return pinned.launch
+        if "\\windowsapps\\" in path.lower():
+            found = best_match(_app_name(path), [app.name for app in self._installed])
+            if found >= 0:
+                return self._installed[found].launch
+        return path
+
+
+@dataclass
+class _Waiting:
+    spots: list[dict]
+    known: set[int]  # janelas que já existiam ou já foram encaixadas
+    until: float
+    met: set[int] = field(default_factory=set)
 
 
 ACTION_CHORDS = {
@@ -673,6 +764,10 @@ class NullShell:
         return None
 
     def set_level(self, name: str, value: float) -> None: ...
+
+    def save_layout(self, name: str) -> None: ...
+
+    def forget_layout(self, name: str) -> None: ...
 
     def run(self, option_id: str) -> None:
         log.info("%s", option_id.partition(":")[0])

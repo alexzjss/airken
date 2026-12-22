@@ -188,6 +188,23 @@ def test_one_model_failing_keeps_the_other(fakes, subject):
     assert fakes.made[0].closed and fakes.made[0].calls == 3
 
 
+def test_presence_looks_for_the_body_before_saying_nobody_is_there(fakes, subject):
+    subject.set_enabled(True, False)
+    subject.presence = True
+    subject.start()
+    bright = np.full((90, 160, 3), 90, np.uint8)
+    feed(subject, 10.0, image=bright)
+    assert subject.person == (10.0, True)  # cabeça baixa: os ombros bastam
+    pose = next(f for f in fakes.made if f.name == "pose")
+    feed(subject, 10.3, image=bright)
+    assert pose.calls == 1  # uma procura por segundo
+    pose.detect_for_video = lambda image, ms: SimpleNamespace(pose_landmarks=[])
+    feed(subject, 11.1, image=bright)
+    assert subject.person == (11.1, False)
+    feed(subject, 11.2, image=np.zeros((90, 160, 3), np.uint8))
+    assert subject.person is None  # no escuro não dá para saber
+
+
 def test_download_failure_only_sets_error(monkeypatch, subject):
     def fail(progress):
         raise model.ModelError("sem internet")

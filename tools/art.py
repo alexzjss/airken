@@ -21,9 +21,11 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter  # noqa: E40
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 import gesture_hands as sim  # noqa: E402
+from airken.companion import Card, Notice, Row  # noqa: E402
 from airken.stage import cards, dial, menus  # noqa: E402
 from airken.types import Option, StageView  # noqa: E402
 from airken.ui import holo, theme  # noqa: E402
+from airken.ui.card import CardWindow  # noqa: E402
 from airken.ui.stage import StageWindow  # noqa: E402
 from airken.ui.tray import tile  # noqa: E402
 from airken.ui.widgets import CONNECTIONS  # noqa: E402
@@ -156,6 +158,18 @@ def screens() -> None:
     window.close()
 
 
+def panel() -> None:
+    timer, bell = Row("timer", "Timer", "09:41"), Row("bell", "Ligar para a Ana", "15:30")
+    rows = (timer, bell, Row("play", "Nome da música", "Banda"), Row("battery", "80%", "na tomada"))
+    window = CardWindow(QApplication.primaryScreen(), lambda: Card("14:10", "terça", rows))
+    window.show_notice(Notice())
+    image, painter = canvas(window.width(), window.height())
+    window.render(painter, QPoint(0, 0), window.rect(), QWidget.RenderFlag(0))
+    painter.end()
+    image.save(str(DOCS / "painel.png"))
+    window.close()
+
+
 def mini(index: int) -> QImage:
     image = QImage(480, 300, QImage.Format.Format_RGB32)
     light = index % 2 == 0
@@ -182,6 +196,7 @@ def main() -> None:
     banner()
     gestures()
     screens()
+    panel()
     del app
 
 

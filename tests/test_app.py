@@ -3,6 +3,7 @@
 import os
 import sys
 import time
+from dataclasses import replace
 
 if sys.platform != "win32":
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -151,3 +152,28 @@ def test_pose_escolhida_abre_janelas_ou_avisa_da_voz(app):
     app.stage.close()
     app._on_pose("do:listen")
     assert app.stage.showing == "" and said
+
+
+def test_painel_rapido_aparece_e_presenca_descansa_no_f8(app):
+    app._on_pose("do:panel")
+    pump(lambda: app.card.isVisible())
+    stream(app)
+    app._last = replace(app._last, seen=True, frame=Frame(None, 1, time.perf_counter()))
+    app._poll_presence(time.perf_counter())
+    assert app.companion.presence._here_t is not None
+    app._on_hotkey()
+    pump(lambda: app._stood_down)
+    app._poll_presence(time.perf_counter())
+    assert app.companion.presence._sat is None
+
+
+def test_rotina_guardada_pelo_painel(app):
+    asked = []
+    app.shell.save_layout = asked.append
+    app.panel.routine_name.setText("  Estudo ")
+    app.panel._save_routine()
+    assert asked == ["Estudo"] and app.panel.routine_name.text() == ""
+    app.panel.set_routines(["Estudo"])
+    assert app.panel.routine_list.count() == 1
+    app.panel.set_routines([])
+    assert app.panel.routine_list.count() == 0

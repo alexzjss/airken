@@ -33,6 +33,17 @@ from airken.voice.commands import Intent, fix_dictation, number, understand
         ("pausa a música", "key", "play_pause", False),
         ("Arranjo dois", "layout", "dois", False),
         ("cancela", "cancel", "", False),
+        ("Põe um timer de dez minutos", "timer", "600", False),
+        ("timer de uma hora e meia", "timer", "5400", False),
+        ("Me lembra de tirar o pão em 20 minutos.", "remind", "1200||tirar o pão", False),
+        ("me lembre às 15:30 de ligar pra Ana", "remind", "|15h30|ligar pra Ana", False),
+        ("cancela o timer", "timer-cancel", "", False),
+        ("Que horas são?", "panel", "time", False),
+        ("ensina a rotina estudo", "teach", "estudo", False),
+        ("liga o modo estudo", "layout", "estudo", False),
+        ("apaga a rotina estudo", "layout-forget", "estudo", False),
+        ("desliga o não perturbe", "quiet", "off", False),
+        ("bloqueia o PC", "lock", "", False),
     ],
 )
 def test_understands(said, kind, value, here):
@@ -46,6 +57,9 @@ def test_understands(said, kind, value, here):
         "clica em enviar",
         "abre o bloco de notas e digita oi",
         "volume da conversa de ontem",
+        "me lembra de comprar pão",
+        "timer",
+        "apaga a mensagem de ontem",
         "preencha nome com Ana",
         "",
         "...",
@@ -331,3 +345,24 @@ def test_installed_flyboard_is_preferred(tmp_path, monkeypatch):
     fake_flyboard(tmp_path / "flyboard", python=False)
     installed = fake_flyboard(tmp_path / "Desktop" / "flyboard")
     assert find_flyboard() == installed
+
+
+def test_a_routine_is_taught_by_showing_it():
+    rig = Rig()
+    saved = []
+    rig.shell.save_layout = saved.append
+    rig.hear("pronto")  # nada sendo ensinado: não é daqui
+    assert rig.voice.log == [("run", "pronto")]
+    rig.hear("ensina a rotina estudo")
+    rig.hear("abre o spotify")  # no meio, os outros pedidos seguem valendo
+    rig.hear("pronto")
+    assert saved == ["Estudo"]
+    rig.shell.layouts = lambda: ["Arranjo 1", "Estudo"]
+    rig.hear("modo estudo")
+    assert rig.shell.ran[-1] == "layout:Estudo"
+
+
+def test_without_the_companion_timers_go_to_flyboard():
+    rig = Rig()
+    rig.hear("timer de dez minutos")
+    assert rig.voice.log == [("run", "timer de dez minutos")]

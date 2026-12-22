@@ -10,6 +10,7 @@ import re
 import time
 from collections.abc import Callable
 
+from airken.companion import Companion
 from airken.desktop.shell import DesktopShell, NullShell, best_match
 from airken.stage import Stage
 from airken.voice import Voice
@@ -32,7 +33,11 @@ class Assistant:
         voice: Voice,
         say: Callable[[str], None],
         clock: Callable[[], float] = time.monotonic,
+        companion: Companion | None = None,
     ) -> None:
+        self._companion = companion
+        self._teaching: str | None = None  # nome da rotina que está sendo mostrada
+        self.on_speak: Callable[[bool], None] = lambda on: None
         self._stage, self._shell, self._voice = stage, shell, voice
         self._say, self._clock = say, clock
         self._mode = "command"
@@ -48,6 +53,8 @@ class Assistant:
     def on_listen(self, what: str) -> None:
         if what == "start":
             self._active = True
+            if self._companion:
+                self._companion.hush()  # o microfone não pode ouvir a própria resposta
             self._voice.listen(self._mode)
         else:
             self._voice.stop_listening(discard=what == "discard")
@@ -62,7 +69,9 @@ class Assistant:
         """Parada de emergência: nada que chegue depois disto age."""
         self._active = False
         self._mode = "command"
-        self._typed = None
+        self._typed = self._teaching = None
+        if self._companion:
+            self._companion.hush()
         self._voice.cancel()
 
     # --- da voz ---
@@ -94,10 +103,16 @@ class Assistant:
                 self._ask(event)
             case "say" if self._active:
                 self._told = True
-                self._say(str(event.get("text", ""))[:120])
+                self._answer(str(event.get("text", ""))[:120])
             case "done" if self._active and not event.get("ok") and not self._told:
                 log.info("Flyboard: %s", event.get("reason"))  # um código, não o pedido
-                self._say("Não consegui fazer isso")
+                self._answer("Não consegui fazer isso")
+
+    def _answer(self, text: str) -> None:
+        if self._companion:
+            self._companion.answer(text)
+        else:
+            self._say(text)
 
     def _ask(self, event: dict) -> None:
         question = int(event["id"])
@@ -202,13 +217,58 @@ class Assistant:
             case "layout":
                 names = list(self._shell.layouts())
                 n = number(value)
-                found = best_match(f"arranjo {value if n is None else n}", names)
+                found = best_match(value, names) if n is None else -1
                 if found < 0:
-                    self._say("Não há esse arranjo")
+                    found = best_match(f"arranjo {value if n is None else n}", names)
+                if found < 0:
+                    self._answer("Não há esse arranjo nem essa rotina")
                 else:
                     self._shell.run(f"layout:{names[found]}")
             case "open":
                 return bool(self._shell.open(value))
+            case "layout-forget":
+                names = list(self._shell.layouts())
+                found = best_match(value, names)
+                if found >= 0:
+                    self._shell.forget_layout(names[found])
+                self._answer(f"Apaguei: {names[found]}" if found >= 0 else "Não há essa rotina")
+            case "teach":
+                self._teaching = value.capitalize() or f"Rotina {len(self._shell.layouts()) + 1}"
+                self._answer("Arrume a tela como quer e diga: pronto")
+            case "taught" if self._teaching:
+                self._shell.save_layout(self._teaching)
+                self._teaching = None
+            case "taught":
+                return False
+            case "quiet":
+                self._shell.run(f"quiet:{value}")
+            case "speak" | "hush":
+                self.on_speak(intent.kind == "speak")
+                self._say("Vou responder falando" if intent.kind == "speak" else "Fico em silêncio")
             case "cancel":
+                self._teaching = None
                 self._stage.close()
+            case _ if self._companion:
+                return self._ask_companion(intent)
+            case _:
+                return False
+        return True
+
+    def _ask_companion(self, intent: Intent) -> bool:
+        companion, value = self._companion, intent.value
+        match intent.kind:
+            case "timer":
+                companion.timer(int(value))
+            case "remind":
+                return companion.remind(*value.split("|", 2))
+            case "timer-cancel":
+                companion.cancel_timer()
+            case "timer-left":
+                companion.time_left()
+            case "panel":
+                companion.ask(value)
+            case "lock":
+                companion.lock()
+            case _:
+                return False
         return True

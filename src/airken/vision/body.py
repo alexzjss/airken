@@ -28,6 +28,8 @@ log = logging.getLogger(__name__)
 _MAX_SIDE = 480  # lado maior da imagem entregue aos modelos
 _MAX_FAILURES = 3  # inferências seguidas com erro antes de desistir do modelo
 _HEAD_MAX_AGE_S = 1.0  # por quanto tempo a cabeça vista pelo corpo ainda orienta o recorte
+_DARK = 12  # brilho médio (0 a 255) de uma câmera tapada ou sem luz
+_FACE_LOST_S, _LOOK_AGAIN_S = 1.5, 1.0  # s sem rosto até procurar o corpo; s entre procuras
 _NAMES = {"face": "do rosto", "pose": "do corpo"}
 
 Box = tuple[int, int, int, int]  # x0, y0, largura, altura em pixels
@@ -137,6 +139,11 @@ def _lower_priority() -> None:
         log.debug("Não foi possível baixar a prioridade: %s", error)
 
 
+def _is_person(pose: np.ndarray) -> bool:
+    """Ombros ou cabeça à vista. Só um deles basta: na mesa, o resto fica fora da imagem."""
+    return bool(max(pose[0, 2], pose[11, 2], pose[12, 2]) >= 0.5)
+
+
 class BodyTracker:
     def __init__(
         self, face: bool = True, pose: bool = True, rate_hz: float = 10, delegate: str = "cpu"
@@ -148,6 +155,9 @@ class BodyTracker:
         self._generation = 0  # descarta resultados calculados antes de um set_enabled
         self._pending: Frame | None = None
         self._latest: BodyFrame | None = None
+        self.presence = False  # procura o corpo quando o rosto some: abaixar a cabeça não é sair
+        self.person: tuple[float, bool] | None = None  # quando se olhou e se havia alguém
+        self._face_t = self._looked_t = 0.0
         self._condition = threading.Condition()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -185,7 +195,7 @@ class BodyTracker:
                     self.error = ""
             self._enabled = wanted
             self._generation += 1
-            self._latest = None
+            self._latest = self.person = None
             self._condition.notify()
 
     def close(self) -> None:
@@ -247,11 +257,30 @@ class BodyTracker:
                     self._fail(name, error)
         if not names:
             return
+        if self.presence:
+            self._see(frame, face, pose)
         with self._condition:
             if generation == self._generation and not self._stop.is_set():
                 self._latest = BodyFrame(
                     t=frame.t_recv, aspect=width / height, face=face, pose=pose
                 )
+
+    def _see(self, frame: Frame, face: Face | None, pose: np.ndarray | None) -> None:
+        t = frame.t_recv
+        if frame.image[::16, ::16].mean() < _DARK:
+            self.person = None
+        elif face is not None:
+            self._face_t, self.person = t, (t, True)
+        elif pose is not None:
+            self.person = (t, _is_person(pose))
+        elif t - self._face_t < _FACE_LOST_S or t - self._looked_t < _LOOK_AGAIN_S:
+            return
+        elif self._ready("pose"):
+            self._looked_t = t
+            pose = self._pose(frame)
+            self.person = (t, pose is not None and _is_person(pose))
+        else:
+            self.person = None  # sem o modelo do corpo não dá para ter certeza
 
     def _ready(self, name: str) -> bool:
         if name in self._failed:

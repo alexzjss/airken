@@ -125,6 +125,20 @@ mesmo lugar, então com o tempo a mão vai sem olhar.
 
 Soltar no meio deixa o anel aberto para escolher com calma. Fechar a mão ou puxá-la para si cancela.
 
+### Assistente
+
+- **Percebe se você saiu.** Dez segundos sem ninguém na câmera pausam a mídia; dois minutos bloqueiam o
+  PC, com um aviso 15 s antes. Na volta, você entra com a senha e o que tocava continua. Se a câmera
+  estava no escuro ou mal apontada, ele não faz nada.
+- **Painel rápido.** Só o mínimo esticado mostra hora, música, bateria, timers e lembretes por alguns
+  segundos. Dois toques do polegar no mínimo, com a mão na mesa, fazem o mesmo.
+- **Rotinas.** Deixe os programas, as janelas e o volume como quer e guarde com um nome em
+  **Recursos → Rotinas**. Depois, um toque ali, no anel (Ações → Arranjos) ou a frase "modo estudo" refaz
+  tudo: abre o que falta, encaixa cada janela, minimiza o resto e volta o som e o Não perturbe.
+- **Descanso.** Um aviso discreto depois de 50 minutos sentado ou de cinco minutos curvado.
+
+<img src="docs/painel.png" width="340" alt="O painel rápido com hora, timer, lembrete, música e bateria">
+
 ### Voz
 
 Opcional, desligada por padrão. Usa o [Flyboard](https://github.com/alexzjss/flyboard) instalado no
@@ -138,6 +152,10 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
   que está sob o cursor.
 - **Botões:** "clica aqui", "mostra os botões" e depois só o número.
 - **Som:** "volume em trinta", "pausa a música".
+- **Tempo:** "timer de dez minutos", "me lembra às 15h30 de ligar para a Ana", "quanto falta",
+  "cancela o timer", "que horas são".
+- **Rotinas:** "ensina a rotina estudo", arrume a tela e diga "pronto". Depois, "modo estudo".
+- **Silêncio:** "não perturbe", "para de falar", "bloqueia o PC".
 - **Texto:** "escreve bom dia" ou "ditar". Para corrigir: "troca terça por quinta" ou "apaga isso".
   "Terminei" encerra.
 - **O resto**, como "clica em Próximo" ou "preencha Nome com Ana", vai para o Flyboard. Se ele pedir
@@ -149,6 +167,9 @@ mesmo PC e o microfone do PC; a fala é reconhecida ali mesmo.
 - Posição e tipo dos botões. Quando o programa não informa, eles são procurados na imagem da tela,
   que fica na memória só durante a busca.
 - Nomes de programas e títulos de janelas, para mostrar no anel e reconhecer na fala.
+- O título da música que toca, só para o painel rápido.
+- Os lembretes que você cria ficam em `reminders.json`, no PC, e são apagados quando tocam.
+- Se há alguém diante da câmera, sem guardar imagem nem saber quem é.
 - A imagem das janelas abertas, só enquanto a troca de janelas está na tela.
 
 Nada disso sai do PC. No disco ficam só números e nomes de programas, sem títulos nem textos:

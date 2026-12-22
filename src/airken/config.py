@@ -108,12 +108,25 @@ class StageConfig:
     # Poses livres e o que cada uma faz (``Option.id`` de ``airken.stage.menus``); vazio = nada
     horns: str = ""  # indicador e mínimo
     three: str = ""  # indicador, médio e anelar
-    pinky: str = ""  # só o mínimo
+    pinky: str = "do:panel"  # só o mínimo
+
+
+@dataclass(slots=True)
+class PresenceConfig:
+    """O que o airken faz quando você sai, volta ou fica tempo demais."""
+
+    pause: bool = True  # pausa a mídia ~10 s depois de você sair
+    lock: bool = True  # bloqueia o PC, com aviso antes
+    lock_minutes: float = 2.0
+    resume: bool = True  # na volta, continua a mídia que ele pausou e mostra o painel rápido
+    rest: bool = True  # lembra de descansar e de endireitar as costas
+    rest_minutes: float = 50.0
 
 
 @dataclass(slots=True)
 class VoiceConfig:
     enabled: bool = False
+    speak: bool = True  # responde com a voz do Windows
     flyboard: str = ""  # pasta do Flyboard; vazio = procurar
 
 
@@ -132,6 +145,7 @@ class Config:
     assist: AssistConfig = field(default_factory=AssistConfig)
     big: BigConfig = field(default_factory=BigConfig)
     stage: StageConfig = field(default_factory=StageConfig)
+    presence: PresenceConfig = field(default_factory=PresenceConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
     startup: StartupConfig = field(default_factory=StartupConfig)
 

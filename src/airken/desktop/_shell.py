@@ -211,6 +211,18 @@ class WindowsSystem:
             log.debug("Volume indisponível", exc_info=True)
             return None
 
+    # --- Não perturbe ---
+
+    def quiet(self) -> bool | None:
+        from airken.desktop import _quiet
+
+        return _quiet.read()
+
+    def set_quiet(self, on: bool) -> bool:
+        from airken.desktop import _quiet
+
+        return _quiet.write(on)
+
     # --- brilho ---
 
     def brightness(self, area: Rect) -> float | None:

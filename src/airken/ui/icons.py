@@ -41,6 +41,9 @@ SHAPES = {
     "expand": '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
     "save": '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M4.5 16v3.5h15V16"/>',
     "tray": '<path d="M4 13.5 6.5 5h11L20 13.5V19H4zM4 13.5h4.5l1.5 2.5h4l1.5-2.5H20"/>',
+    "pause": '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
+    "battery": '<rect x="3" y="7.5" width="15.5" height="9" rx="1.8"/>'
+    '<path d="M21 10.5v3M6 10.5v3M9 10.5v3"/>',
     "timer": '<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M9.5 2.5h5"/>',
     "panel": '<path d="M4.5 17.5a8.5 8.5 0 1 1 15 0M12 13.5l4-4"/>'
     '<circle cx="12" cy="13.5" r="1.2"/>',

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QProgressBar,
     QPushButton,
@@ -26,7 +27,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from airken.config import AssistConfig, BigConfig, Config, GestureConfig, StageConfig
+from airken.config import (
+    AssistConfig,
+    BigConfig,
+    Config,
+    GestureConfig,
+    PresenceConfig,
+    StageConfig,
+    VoiceConfig,
+)
 from airken.types import CaptureStatus, EngineState, HandFrame, Mode, PipelineStats
 
 from . import theme
@@ -100,6 +109,16 @@ GUIDE = (
         ),
     ),
     (
+        "Assistente",
+        (
+            ("Só o mínimo esticado", "Painel rápido: hora, música, bateria e timers"),
+            ("“Timer de dez minutos”", "Conta o tempo e avisa"),
+            ("“Me lembra às 15h30 de ligar para a Ana”", "Guarda um lembrete"),
+            ("“Ensina a rotina estudo”… “pronto”", "Guarda programas, janelas e som de agora"),
+            ("“Modo estudo”", "Deixa tudo como naquela hora"),
+        ),
+    ),
+    (
         "Conforme o app",
         (
             ("Vídeo em tela cheia: dois dedos para cima / baixo", "Volume"),
@@ -162,6 +181,15 @@ LIMBS = (
     ("gaze", "stage", "Olhar escolhe a janela", "Virar o rosto leva o teclado para lá"),
     ("desk", "stage", "Atalhos na mesa", "Dois toques do polegar, com a mão apoiada"),
 )
+
+ASSISTANT = (
+    ("pause", "presence", "Pausar ao sair", "Para a música ou o vídeo 10 s depois"),
+    ("lock", "presence", "Bloquear ao sair", "Avisa 15 s antes; volta com a sua senha"),
+    ("resume", "presence", "Retomar ao voltar", "Continua o que ele pausou e mostra o painel"),
+    ("rest", "presence", "Lembrar de descansar", "Um aviso discreto, também sobre a postura"),
+    ("speak", "voice", "Responder falando", "Voz do Windows, curta, para timers e respostas"),
+)
+LOCK_AFTER = (("1 minuto", 1.0), ("2 minutos", 2.0), ("5 minutos", 5.0), ("10 minutos", 10.0))
 
 SCREEN = (
     ("beacon", "stage", "Sinal no alto", "Um ponto: vendo a mão, pausado ou ouvindo"),
@@ -330,6 +358,7 @@ class ControlPanel(QMainWindow):
     startup_changed = Signal()
     voice_changed = Signal()
     forget_requested = Signal()
+    routine_requested = Signal(str, str)  # save, forget ou run; nome
     config_changed = Signal()
     closing = Signal()
 
@@ -601,6 +630,11 @@ class ControlPanel(QMainWindow):
         self._add_switches(column, "ATALHOS", SHORTCUTS)
         self._add_switches(column, "CORPO", LIMBS)
 
+        self._add_switches(column, "ASSISTENTE", ASSISTANT)
+        self.lock_combo = self._combo(column, "Bloquear depois de", LOCK_AFTER)
+        self.lock_combo.currentIndexChanged.connect(self._on_lock_after)
+        self._build_routines(column)
+
         self._heading(column, "COMANDOS GRANDES")
         self.big_switches: dict[str, OptionSwitch] = {}
         for name, title, help_text in BIG:
@@ -632,6 +666,60 @@ class ControlPanel(QMainWindow):
         column.addWidget(self.voice_folder)
         column.addStretch(1)
         return page
+
+    def _build_routines(self, column: QVBoxLayout) -> None:
+        self._heading(column, "ROTINAS")
+        note = "Deixe os programas, as janelas e o som como quer, dê um nome e guarde."
+        help_text = _label(note, "muted", wrap=True)
+        help_text.setStyleSheet("font-size: 11px;")
+        column.addWidget(help_text)
+        row = QHBoxLayout()
+        self.routine_name = QLineEdit()
+        self.routine_name.setPlaceholderText("Estudo")
+        self.routine_name.setMaxLength(30)
+        self.routine_name.setAccessibleName("Nome da rotina")
+        self.routine_name.returnPressed.connect(self._save_routine)
+        save = QPushButton("Guardar")
+        save.clicked.connect(self._save_routine)
+        row.addWidget(self.routine_name, 1)
+        row.addWidget(save)
+        column.addLayout(row)
+        self.routine_list = QVBoxLayout()
+        self.routine_list.setSpacing(4)
+        column.addLayout(self.routine_list)
+        column.addSpacing(12)
+        self._routines: list[str] = []
+
+    def _save_routine(self) -> None:
+        if name := self.routine_name.text().strip():
+            self.routine_name.clear()
+            self.routine_requested.emit("save", name)
+
+    def set_routines(self, names: list[str]) -> None:
+        if names == self._routines:
+            return
+        self._routines = names
+        while item := self.routine_list.takeAt(0):
+            item.widget().deleteLater()
+        for name in names:
+            line = QWidget()
+            row = QHBoxLayout(line)
+            row.setContentsMargins(0, 0, 0, 0)
+            run, forget = QPushButton(name.replace("&", "&&")), QPushButton("×")
+            run.setToolTip("Abrir agora")
+            forget.setToolTip("Apagar")
+            forget.setAccessibleName(f"Apagar {name}")
+            forget.setFixedWidth(34)
+            forget.setStyleSheet("padding: 0; font-size: 16px;")
+            for button, what in ((run, "run"), (forget, "forget")):
+                button.clicked.connect(lambda _, w=what, n=name: self.routine_requested.emit(w, n))
+            row.addWidget(run, 1)
+            row.addWidget(forget)
+            self.routine_list.addWidget(line)
+
+    def _on_lock_after(self) -> None:
+        self.config.presence.lock_minutes = self.lock_combo.currentData()
+        self._changed()
 
     def _build_settings(self) -> QWidget:
         page, column = self._page()
@@ -736,6 +824,7 @@ class ControlPanel(QMainWindow):
         gestures = self.config.gestures
         values = (
             (self.hand_combo, max(self.hand_combo.findData(gestures.control_side), 0)),
+            (self.lock_combo, self._lock_index()),
             (self.monitor_combo, max(self.monitor_combo.findData(self.config.desktop.monitor), 0)),
             *(
                 (box, max(box.findData(getattr(self.config.stage, name)), 0))
@@ -754,7 +843,7 @@ class ControlPanel(QMainWindow):
             self.slider_values[name].setText(text(control.value() / scale))
         for name, switch in self.big_switches.items():
             switch.setChecked(getattr(self.config.big, name))
-        for name, section, *_ in (*SHORTCUTS, *LIMBS, *SCREEN):
+        for name, section, *_ in (*SHORTCUTS, *LIMBS, *ASSISTANT, *SCREEN):
             value = getattr(getattr(self.config, section), name)
             self.shortcut_switches[name].setChecked(value)
         self.voice_switch.setChecked(self.config.voice.enabled)
@@ -765,6 +854,11 @@ class ControlPanel(QMainWindow):
         self.train_button.setToolTip(
             "Refazer o treino" if gestures.trained else "Leva um minuto e facilita muito o clique"
         )
+
+    def _lock_index(self) -> int:
+        minutes = self.config.presence.lock_minutes
+        near = min(LOCK_AFTER, key=lambda item: abs(item[1] - minutes))
+        return LOCK_AFTER.index(near)
 
     def _changed(self) -> None:
         self._debounce.start()
@@ -822,8 +916,9 @@ class ControlPanel(QMainWindow):
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         for name, _, _ in BIG:
             setattr(self.config.big, name, getattr(BigConfig(), name))
-        defaults["stage"] = StageConfig()
-        for name, section, *_ in (*SHORTCUTS, *LIMBS, *SCREEN):
+        defaults |= {"stage": StageConfig(), "presence": PresenceConfig(), "voice": VoiceConfig()}
+        self.config.presence.lock_minutes = defaults["presence"].lock_minutes
+        for name, section, *_ in (*SHORTCUTS, *LIMBS, *ASSISTANT, *SCREEN):
             setattr(getattr(self.config, section), name, getattr(defaults[section], name))
         self.reload_config()
         self._changed()

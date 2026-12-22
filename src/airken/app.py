@@ -12,9 +12,11 @@ from logging.handlers import RotatingFileHandler
 
 import numpy as np
 
+from airken.companion import Companion
 from airken.config import Config, data_dir
 from airken.desktop import create_desktop, cursor_position, set_dpi_awareness
 from airken.desktop.activity import seconds_since_input
+from airken.desktop.room import create_room
 from airken.desktop.shell import create_shell
 from airken.desktop.targets import create_target_source
 
@@ -35,6 +37,7 @@ from airken.hints import Hints  # noqa: E402
 from airken.output import OutputDriver  # noqa: E402
 from airken.output.places import Places  # noqa: E402
 from airken.pipeline import Pipeline, Snapshot  # noqa: E402
+from airken.reminders import Reminders  # noqa: E402
 from airken.session import SessionRecorder  # noqa: E402
 from airken.stage import Stage  # noqa: E402
 from airken.startup import set_start_with_windows  # noqa: E402
@@ -47,6 +50,7 @@ from airken.types import (  # noqa: E402
     StageView,
     Target,
 )
+from airken.ui.card import CardWindow  # noqa: E402
 from airken.ui.flash import FlashWindow  # noqa: E402
 from airken.ui.overlay import Overlay  # noqa: E402
 from airken.ui.panel import ControlPanel  # noqa: E402
@@ -59,6 +63,7 @@ from airken.vision.latency import FlashLatencyMeter  # noqa: E402
 from airken.vision.model import ensure_model  # noqa: E402
 from airken.vision.tracker import HandTracker  # noqa: E402
 from airken.voice import Voice  # noqa: E402
+from airken.voice.speaker import Speaker  # noqa: E402
 
 VK_F9 = 0x78
 
@@ -67,6 +72,8 @@ log = logging.getLogger("airken")
 POLL_MS = 8
 PREVIEW_SECONDS = 1 / 24
 STATS_SECONDS = 0.5
+PRESENCE_SECONDS = 0.3
+SEEN_FRESH = 3.0  # s; sem notícia mais nova da câmera, não se sabe se há alguém
 LENS_WAIT, LENS_SECONDS = 0.25, 0.1  # s parado para abrir a lupa; s entre imagens dela
 LENS_STILL = 0.004  # alturas de tela
 LENS_TINY = 22  # px lógicos
@@ -82,6 +89,8 @@ class App(QObject):
     said = Signal(str)
     voice_status = Signal(str)
     thumbed = Signal(int, object)
+    noticed = Signal(object)
+    speak_chosen = Signal(bool)
 
     def __init__(self, config: Config) -> None:
         super().__init__()
@@ -110,7 +119,22 @@ class App(QObject):
         self.sounds.enabled = config.stage.sounds
         self.stage.on_sound = self.sounds.play
         self.voice = Voice(lambda event: self.assistant.on_event(event))
-        self.assistant = Assistant(self.stage, self.shell, self.voice, self.said.emit)
+        self.room = create_room()
+        self.speaker = Speaker()
+        self.speaker.enabled = config.voice.speak
+        self.companion = Companion(
+            config,
+            self.room,
+            Reminders(data_dir() / "reminders.json"),
+            self.speaker,
+            self.noticed.emit,
+            self.said.emit,
+            self.sounds.play,
+        )
+        self.assistant = Assistant(
+            self.stage, self.shell, self.voice, self.said.emit, companion=self.companion
+        )
+        self.assistant.on_speak = self.speak_chosen.emit
         self.assistant.on_status = self.voice_status.emit
         self.hints = Hints(data_dir() / "hints.json")
         self.hints.enabled = config.stage.hints
@@ -148,6 +172,11 @@ class App(QObject):
         self.overlay.show_trail = config.stage.trail
         self.thumbed.connect(self.stage_window.set_thumb, Qt.ConnectionType.QueuedConnection)
         self._thumbs_for: tuple = ()
+        self.card = CardWindow(controlled_screen(config.desktop.monitor), self.companion.card)
+        self.noticed.connect(self.card.show_notice, Qt.ConnectionType.QueuedConnection)
+        self.speak_chosen.connect(self._on_speak, Qt.ConnectionType.QueuedConnection)
+        self._presence_at = 0.0
+        self._stood_down = False  # F8: ninguém é observado até o controle ligar de novo
         self.lens = Lens()
         self._lens_spot = (0.0, 0.0)
         self._lens_since = self._lens_at = 0.0
@@ -179,6 +208,7 @@ class App(QObject):
         self.panel.voice_changed.connect(self._on_voice)
         self.said.connect(self.overlay.flash, Qt.ConnectionType.QueuedConnection)
         self.voice_status.connect(self.panel.set_voice_status, Qt.ConnectionType.QueuedConnection)
+        self.panel.routine_requested.connect(self._on_routine)
         self.panel.forget_requested.connect(self._forget_phones)
         self.panel.closing.connect(QApplication.quit)
         self.tray.show_requested.connect(self._show_panel)
@@ -193,6 +223,8 @@ class App(QObject):
         self._apply_screen()
         self.desktop.start()
         self.shell.start()
+        self.room.start()
+        self.body.presence = self._watches()
         if self.config.voice.enabled:
             self._on_voice()
         self.hotkey.start()
@@ -215,6 +247,8 @@ class App(QObject):
         self.capture.stop()
         self.hotkey.stop()
         self.voice.close()
+        self.speaker.close()
+        self.room.close()
         self.shell.close()
         self.desktop.close()
         if self.targets:
@@ -225,6 +259,7 @@ class App(QObject):
         self.overlay.close()
         self.stage_window.close()
         self.lens.close()
+        self.card.close()
         self.hints.save()
         self.habit.save()
         self.places.save()
@@ -246,6 +281,7 @@ class App(QObject):
 
     def _choose_control(self, enabled: bool) -> None:
         self._may_autostart = enabled
+        self._stood_down = self._stood_down and not enabled
         self._set_control(enabled)
 
     def _show_control(self, enabled: bool) -> None:
@@ -267,6 +303,8 @@ class App(QObject):
         self.pipeline.set_enabled(False)
         self._emergency_pending = False
         self._may_autostart = False
+        self._stood_down = True
+        self.companion.stand_down()
         self._show_control(False)
         self.overlay.flash("Controle parado")
 
@@ -297,10 +335,37 @@ class App(QObject):
         self.overlay.show_trail = stage.trail
         big = self.config.big
         self.body.set_enabled(self._needs_face(), big.body)
+        self.body.presence = self._watches()
+        self.speaker.enabled = self.config.voice.speak
         self._apply_screen()
 
     def _needs_face(self) -> bool:
-        return self.config.big.head or self.config.big.body or self.config.stage.gaze
+        big = self.config.big
+        return big.head or big.body or self.config.stage.gaze or self._watches()
+
+    def _watches(self) -> bool:
+        presence = self.config.presence
+        return presence.pause or presence.lock or presence.rest
+
+    def _on_speak(self, enabled: bool) -> None:
+        self.config.voice.speak = enabled
+        self.panel.reload_config()
+        self._on_config()
+
+    def _poll_presence(self, now: float) -> None:
+        body, person = self.body.latest(), self.body.person
+        watching = self._watches() and self._streaming and not self._stood_down
+        if not watching:
+            self.companion.stand_down()
+        seen = None
+        frame = self._last.frame
+        if watching and self._last.seen and frame and now - frame.t_recv < SEEN_FRESH:
+            seen = True
+        elif watching and person and now - person[0] < SEEN_FRESH:
+            seen = person[1]
+        face = body.face if watching and body and now - body.t < SEEN_FRESH else None
+        idle = seconds_since_input() if watching else math.inf
+        self.companion.tick(now, seen, idle, face)
 
     def _on_voice(self) -> None:
         self.config.save()
@@ -324,7 +389,7 @@ class App(QObject):
             return
         self.sounds.play("choose")
         if value == "panel":
-            self.said.emit(time.strftime("%H:%M"))
+            self.companion.panel()
         elif kind == "do" and value != "last-window":
             if value != "listen" or self.stage.can_listen:
                 self.stage.show(value)
@@ -332,6 +397,14 @@ class App(QObject):
                 self.said.emit("Ligue os comandos falados em Recursos")
         else:
             self.shell.run(option_id)
+
+    def _on_routine(self, what: str, name: str) -> None:
+        if what == "save":
+            self.shell.save_layout(name)
+        elif what == "forget":
+            self.shell.forget_layout(name)
+        else:
+            self.shell.run(f"layout:{name}")
 
     def _on_startup(self) -> None:
         self.config.save()
@@ -351,6 +424,7 @@ class App(QObject):
         aspect = size.width() / max(size.height(), 1)
         self.overlay.set_screen(screen)
         self.stage_window.set_screen(screen)
+        self.card.set_screen(screen)
         x = size.center().x()
         centers = [other.geometry().center().x() for other in ordered_screens()]
         self.stage.neighbours = frozenset(
@@ -446,6 +520,9 @@ class App(QObject):
             if not self.recorder.active:  # atingiu o limite de tempo
                 self._finish_recording()
             self._show_recording()
+        if now - self._presence_at >= PRESENCE_SECONDS:
+            self._presence_at = now
+            self._poll_presence(now)
         snap, last = self.pipeline.snapshot(), self._last
         if self._autostart and snap.ready:
             self._autostart = False
@@ -475,6 +552,7 @@ class App(QObject):
         if now - self._stats_at >= STATS_SECONDS:
             self._stats_at = now
             self.panel.set_stats(snap.stats)
+            self.panel.set_routines(list(self.shell.layouts()))
 
     def _poll_overlay(self) -> None:
         """O cursor exibido vem da saída a 120 Hz, não do quadro da câmera."""

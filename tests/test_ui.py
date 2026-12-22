@@ -603,7 +603,8 @@ def test_sounds_are_short_and_quiet(tmp_path):
     for name in TONES:
         with wave.open(str(tmp_path / f"{name}.wav")) as file:
             samples = np.frombuffer(file.readframes(file.getnframes()), "<i2")
-            assert 0 < file.getnframes() / file.getframerate() < 0.15
+            longest = 0.7 if name == "alarm" else 0.15  # o do timer chama quem está longe
+            assert 0 < file.getnframes() / file.getframerate() < longest
             assert 0 < np.abs(samples).max() < 0.2 * 32767
 
 

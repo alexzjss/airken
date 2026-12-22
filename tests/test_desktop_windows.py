@@ -590,6 +590,52 @@ def test_shell_lists_acts_on_and_types_into_real_windows(target):
     in_own_thread(act)
 
 
+def test_quiet_hours_go_on_and_back():
+    def act(system):
+        before = system.quiet()
+        if before is None:
+            pytest.skip("este Windows não tem o Não perturbe")
+        try:
+            assert system.set_quiet(not before) and system.quiet() is not before
+        finally:
+            system.set_quiet(before)
+
+    in_own_thread(act)
+
+
+def test_room_answers_without_media_or_battery():
+    from airken.desktop.room import create_room
+
+    room = create_room()
+    battery = room.battery()
+    assert battery is None or 0 <= battery[0] <= 100
+    assert room.locked() in (True, False)  # o runner pode não ter uma tela
+    room.start()
+    try:
+        assert room.track is None
+        assert until(lambda: room.ready)
+        room.pause()
+        room.resume()
+        answered = []
+        room._jobs.put(lambda player: answered.append(player.pause()))
+        assert until(lambda: answered)  # nada caiu no caminho
+    finally:
+        room.close()
+
+
+def test_windows_voice_is_found_or_reported():
+    from airken.voice.speaker import Speaker
+
+    speaker = Speaker()
+    speaker.enabled = True
+    speaker.say("")
+    assert speaker.available is None  # nada a dizer: nem carrega
+    speaker.say("Teste")
+    assert until(lambda: speaker.available is not None)
+    speaker.hush()
+    speaker.close()
+
+
 def test_installed_apps_are_listed():
     apps = in_own_thread(lambda system: system.installed())
     assert apps and all(app.name and app.launch.startswith("shell:AppsFolder") for app in apps)
